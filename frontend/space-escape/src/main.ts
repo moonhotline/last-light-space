@@ -67,7 +67,8 @@ import { HudController } from "./hud-controller";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const text = (id: string, s: string) => {
-  if ($(id).textContent !== s) $(id).textContent = s;
+  const el = $(id);
+  if (el && el.textContent !== s) el.textContent = s;
 };
 
 const canvas = $<HTMLCanvasElement>("world");
@@ -787,7 +788,6 @@ function updateViewfinderVisibility() {
 
 function camera() {
   view.toggleCamera();
-  text("viewMode", view.thirdPerson ? "第三人称" : "第一人称");
   updateViewfinderVisibility();
 }
 

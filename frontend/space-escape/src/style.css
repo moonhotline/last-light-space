@@ -565,6 +565,51 @@ body[data-phase] .landing-caption {
   justify-content: space-between;
   gap: 20px;
 }
+.telemetry-minimal {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+.telemetry-primary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 11px ui-monospace, monospace;
+  color: rgba(226, 232, 240, 0.88);
+}
+.telemetry-primary > b {
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+.telemetry-unit {
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.9);
+  margin-right: 6px;
+}
+.coords-readout {
+  font: 11px ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  color: rgba(186, 230, 253, 0.85);
+}
+.physics-telemetry {
+  font: 10px ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  color: rgba(148, 163, 184, 0.82);
+  white-space: nowrap;
+}
+.physics-telemetry.reentry-hot {
+  color: #fdba74;
+  text-shadow: 0 0 10px rgba(249, 115, 22, 0.65);
+}
+body.aboard .weapon-hud,
+body.aboard #controlsHint {
+  display: none;
+}
 .vitals {
   width: 280px;
   flex-shrink: 0;
@@ -1052,12 +1097,17 @@ body[data-paused="true"] .reticle {
   .controls-hud {
     font-size: 9px;
   }
-  .control-row,
   #controlsHint {
     gap: 10px;
   }
-  .vitals {
-    width: 215px;
+  .telemetry-minimal {
+    min-width: 0;
+    max-width: 48%;
+    flex-shrink: 1;
+  }
+  .physics-telemetry {
+    white-space: normal;
+    font-size: 9px;
   }
   .radar {
     width: 110px;
@@ -1068,9 +1118,6 @@ body[data-paused="true"] .reticle {
   }
   .topline {
     padding: 0 25px;
-  }
-  .objective {
-    left: 25px;
   }
 }
 @media (max-width: 760px) {
@@ -1171,21 +1218,6 @@ body[data-paused="true"] .reticle {
   #hud {
     top: 58px;
   }
-  .objective {
-    left: 16px;
-    top: 17px;
-    padding-left: 10px;
-    max-width: 65%;
-  }
-  .objective h2 {
-    font-size: 16px;
-  }
-  .objective p {
-    font-size: 10px;
-  }
-  .objective > span {
-    font-size: 9px;
-  }
   .team {
     right: 14px;
     top: 18px;
@@ -1198,23 +1230,22 @@ body[data-paused="true"] .reticle {
     bottom: 19px;
     gap: 9px;
   }
-  .vitals {
-    width: 205px;
+  .telemetry-minimal {
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 1;
   }
-  .pack-label {
-    font-size: 9px;
+  .telemetry-primary {
+    flex-wrap: wrap;
+    gap: 6px;
   }
-  .pack-label b {
-    font-size: 18px;
-  }
-  .pack-footer {
-    font-size: 8px;
-  }
-  .telemetry {
-    margin-top: 10px;
-  }
-  .telemetry > b {
+  .telemetry-primary > b {
     font-size: 24px;
+  }
+  .physics-telemetry {
+    white-space: normal;
+    font-size: 9px;
+    line-height: 1.35;
   }
   .controls-hud,
   .radar {

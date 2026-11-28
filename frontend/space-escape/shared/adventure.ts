@@ -24,7 +24,17 @@ import {
 } from "./adventure-data";
 import { groundAt, distance3, distance, HALF, clamp, type Vec } from "./map";
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
-import { HOME_COLLAR_RADIUS } from "./home-planet";
+import { HOME_COLLAR_RADIUS, homeSphereRadiusAt } from "./home-planet";
+import {
+  HOME_KARMAN_ALTITUDE,
+  HOME_SCALE_HEIGHT,
+  HOME_SURFACE_DENSITY,
+  HOME_SURFACE_GRAVITY,
+  aerodynamicDragAccel,
+  atmosphericDensity,
+  bodyAtmosphereProfile,
+  inverseSquareGravity,
+} from "./astrophysics";
 import { eyePosition, viewDirection, FOOT_OFFSET, surfaceOrientation } from "./surface";
 import {
   SOLAR_SYSTEM,
@@ -549,8 +559,48 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     const vyDamping = i.brake ? 1.5 : (isClimbing ? 0.9 : 1.8);
     // X brakes lateral travel while actively descending; the floor resolves contact.
     const descentForce = i.brake ? (inDeepSpace ? 170 : 85) : 0;
-    const gravity = frame.capture
-      ? frame.capture.body.gravity * frame.capture.weight : 3;
+    // Newton's inverse-square gravity g(r) = g0 * (R / r)^2 with smooth atmospheric drag
+    let gravity = 3;
+    let atmoDrag = 0;
+    if (frame.capture) {
+      const capBody = frame.capture.body;
+      const capR = capBody.radius + Math.max(0, frame.capture.altitude);
+      gravity = inverseSquareGravity(capBody.gravity, capBody.radius, capR) * frame.capture.weight;
+      const profile = bodyAtmosphereProfile(capBody);
+      const rho = atmosphericDensity(
+        frame.capture.altitude,
+        profile.surfaceDensity,
+        profile.scaleHeight,
+        profile.karmanAltitude,
+      );
+      atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00012);
+    } else {
+      const hdx = s.x - HOME_PLANET_SPHERE.center.x;
+      const hdy = s.y - HOME_PLANET_SPHERE.center.y;
+      const hdz = s.z - HOME_PLANET_SPHERE.center.z;
+      const homeDist = Math.hypot(hdx, hdy, hdz) || HOME_PLANET_SPHERE.radius;
+      const homeAlt = Math.max(
+        0,
+        homeDist - homeSphereRadiusAt(hdx / homeDist, hdy / homeDist, hdz / homeDist),
+      );
+      const homeG = inverseSquareGravity(HOME_SURFACE_GRAVITY, HOME_PLANET_SPHERE.radius, homeDist);
+      // Scale smoothly so basin hover feel remains light while orbital gravity decays naturally
+      gravity = Math.min(3.4, homeG * 0.45);
+      const rho = atmosphericDensity(
+        homeAlt,
+        HOME_SURFACE_DENSITY,
+        HOME_SCALE_HEIGHT,
+        HOME_KARMAN_ALTITUDE,
+      );
+      atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00009);
+    }
+    // Aerodynamic drag naturally decelerates unboosted / reentry craft in dense atmosphere;
+    // active afterburner thrust overcomes atmospheric drag so top speed remains attainable.
+    if (atmoDrag > 0 && !boosting && tangent.lengthSq() > 1) {
+      const speedBeforeDrag = tangent.length();
+      const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
+      tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
+    }
     let radial = radialSpeed * Math.exp(-vyDamping * DT) +
       (climbForce - descentForce - (frame.capture ? 0 : gravity)) * DT;
 
@@ -629,7 +679,12 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         s.z = proposed.z;
         s.grounded = false;
       }
-    } else if (proposed.y > 650 || Math.abs(proposed.x) > HALF - 10 || Math.abs(proposed.z) > HALF - 10) {
+    } else if (
+      proposed.y > 650 ||
+      proposed.y < -250 ||
+      Math.abs(proposed.x) > HALF - 10 ||
+      Math.abs(proposed.z) > HALF - 10
+    ) {
       // Beyond the basin the stitched cap triangles decide the floor. Farther
       // around the planet, continue resolving landings against the spherical shell.
       const home = HOME_PLANET_SPHERE;
@@ -643,14 +698,14 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         s.grounded = true;
         if (s.vy < 0) s.vy = 0;
       } else {
-      // Deep space / interplanetary navigation + solid spherical crust of the converged home planet
+      // Deep space / interplanetary navigation + 3D displaced spherical crust of the home planet
       const hx = proposed.x - HOME_PLANET_SPHERE.center.x;
       const hy = proposed.y - HOME_PLANET_SPHERE.center.y;
       const hz = proposed.z - HOME_PLANET_SPHERE.center.z;
       const hDist = Math.hypot(hx, hy, hz) || 1;
-      const homeFloor = HOME_PLANET_SPHERE.radius + 2.0;
+      const nx = hx / hDist, ny = hy / hDist, nz = hz / hDist;
+      const homeFloor = homeSphereRadiusAt(nx, ny, nz) + 2.0;
       if (hDist < homeFloor) {
-        const nx = hx / hDist, ny = hy / hDist, nz = hz / hDist;
         s.x = HOME_PLANET_SPHERE.center.x + nx * homeFloor;
         s.y = HOME_PLANET_SPHERE.center.y + ny * homeFloor;
         s.z = HOME_PLANET_SPHERE.center.z + nz * homeFloor;
