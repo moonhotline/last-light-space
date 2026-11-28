@@ -3,11 +3,16 @@ import { AdventureView, optimizeModel, type FiringTool } from "./adventure-view"
 import { missionObjective } from "../shared/objectives";
 import { celestialCockpitPose, celestialFlightFrame } from "../shared/celestial-flight";
 import { InterplanetarySystem, computeCelestialAlignment } from "./interplanetary";
-import { buildAtmosphereMaterial } from "./celestial-visuals";
+import {
+  PBR_TEXTURE_PATHS,
+  buildAtmosphereMaterial,
+  buildHorizonLimbMaterial,
+  buildPlanetCloudMaterial,
+} from "./celestial-visuals";
 import { cosmicAudio } from "./sound-engine";
-import { HOME_PLANET_SPHERE } from "../shared/colliders";
+import { HOME_COLLAR_RADIUS, HOME_PLANET_SPHERE } from "../shared/home-planet";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createGltfLoader } from "./gltf-loader";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -388,6 +393,7 @@ export class GameView {
   };
   private homePlanetCloudUniforms: { time: { value: number }; opacity: { value: number } } | null = null;
   private homePlanetAtmoUniforms: { intensity: { value: number } } | null = null;
+  private homePlanetLimbUniforms: { intensity: { value: number } } | null = null;
   private skyStarUniforms: { time: { value: number } } | null = null;
   private skyDomeUniforms: { spaceFactor: { value: number } } | null = null;
   private lastShipCollisionId = 0;
@@ -669,6 +675,12 @@ export class GameView {
       snow = new THREE.Color(0xdce9ee),
       redRock = new THREE.Color(0x8d4d3d),
       blueIce = new THREE.Color(0x9fc4cf),
+      oceanDeep = new THREE.Color(0x114972),
+      oceanShoal = new THREE.Color(0x2884a8),
+      goldCoast = new THREE.Color(0xb88b52),
+      oliveHighland = new THREE.Color(0x4f6448),
+      coastalColor = new THREE.Color(),
+      landColor = new THREE.Color(),
       temp = new THREE.Color();
     for (let i = 0; i < vertices.length / 3; i++) {
       const x = vertices[i * 3],
@@ -692,47 +704,56 @@ export class GameView {
       temp.lerp(snow, north * 0.32);
       temp.lerp(redRock, west * 0.34);
       temp.lerp(blueIce, east * 0.28);
+      // Beyond the playable basin, smoothly transition the outer spherical collar into golden continents & sapphire seas
+      const radialXZ = Math.hypot(x, z);
+      if (radialXZ > 1450) {
+        const collarBlend = smooth((radialXZ - 1450) / 950);
+        const continent =
+          noise(x * 0.00095 + 3.1, z * 0.00095 - 1.7) * 0.68 +
+          noise(x * 0.0024 - 4.2, z * 0.0024 + 2.8) * 0.32;
+        coastalColor.copy(oceanDeep).lerp(oceanShoal, smooth((continent - 0.32) / 0.2));
+        landColor.copy(goldCoast).lerp(oliveHighland, smooth((continent - 0.52) / 0.28));
+        coastalColor.lerp(landColor, smooth((continent - 0.45) / 0.14));
+        temp.lerp(coastalColor, collarBlend * 0.92);
+      }
       temp.toArray(colors, i * 3);
       uv[i * 2] = x / 35;
       uv[i * 2 + 1] = z / 35;
     }
     g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    const n = 512,
-      data = new Uint8Array(n * n * 4);
-    for (let z = 0; z < n; z++)
-      for (let x = 0; x < n; x++) {
-        const i = (z * n + x) * 4;
-        const strata = Math.sin(z * 0.14 + Math.sin(x * 0.05) * 2.2) * 14;
-        const v = clamp(
-          Math.round(
-            128 +
-              strata +
-              48 * noise(x * 0.032, z * 0.032) +
-              28 * noise(x * 0.12, z * 0.12) +
-              18 * noise(x * 0.36, z * 0.36) +
-              14 * hash(x, z),
-          ),
-          30,
-          255,
-        );
-        data[i] = data[i + 1] = data[i + 2] = v;
-        data[i + 3] = 255;
-      }
-    const tex = new THREE.DataTexture(data, n, n);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.needsUpdate = true;
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = 16;
+
+    // Baked 1024x1024 seamless PBR terrain/rock textures (replaces CPU DataTexture loop at boot)
+    const loadPbrMap = (url: string, isColor: boolean, repeat = 1, clampV = false) => {
+      if (typeof document === "undefined") return null;
+      const t = new THREE.TextureLoader().load(url);
+      if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = clampV ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+      if (repeat !== 1) t.repeat.set(repeat, repeat);
+      t.generateMipmaps = true;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.magFilter = THREE.LinearFilter;
+      t.anisotropy = 16;
+      return t;
+    };
+    const fallbackTex = new THREE.DataTexture(new Uint8Array(4 * 4 * 4).fill(180), 4, 4);
+    fallbackTex.wrapS = fallbackTex.wrapT = THREE.RepeatWrapping;
+    fallbackTex.needsUpdate = true;
+
+    const terrainAlbedo = loadPbrMap(PBR_TEXTURE_PATHS.terrainAlbedo, true) ?? fallbackTex;
+    const terrainNormal = loadPbrMap(PBR_TEXTURE_PATHS.terrainNormal, false);
+    const terrainRoughness = loadPbrMap(PBR_TEXTURE_PATHS.terrainRoughness, false);
+
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.89,
-      metalness: 0.09,
-      map: tex,
-      bumpMap: tex,
-      bumpScale: 0.28,
+      roughness: 0.9,
+      metalness: 0.08,
+      map: terrainAlbedo,
+      ...(terrainNormal
+        ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.85, 0.85) }
+        : { bumpMap: terrainAlbedo, bumpScale: 0.28 }),
+      ...(terrainRoughness ? { roughnessMap: terrainRoughness } : {}),
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -755,9 +776,11 @@ export class GameView {
       new THREE.MeshStandardMaterial({
         color: 0x586977,
         roughness: 0.9,
-        map: tex,
-        bumpMap: tex,
-        bumpScale: 0.28,
+        map: terrainAlbedo,
+        ...(terrainNormal
+          ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.95, 0.95) }
+          : { bumpMap: terrainAlbedo, bumpScale: 0.28 }),
+        ...(terrainRoughness ? { roughnessMap: terrainRoughness } : {}),
       }),
       ROCKS.length,
     );
@@ -776,119 +799,84 @@ export class GameView {
     homePlanetGroup.name = "converged-home-planet";
     const { center: hpCenter, radius: hpRadius, cloudRadius: hpCloudR, atmosphereRadius: hpAtmoR } = HOME_PLANET_SPHERE;
 
-    // Polar shelf lives in the same indexed terrainMesh() as Rapier collision.
-    // No separate visual-only skirt; do not obscure the integrated camera changes.
+    // 2. High-poly spherical home planet globe with baked 2048x1024 PBR ocean/continent maps
+    const homeAlbedo = loadPbrMap(PBR_TEXTURE_PATHS.homeAlbedo, true, 1, true) ?? fallbackTex;
+    const homeNormal = loadPbrMap(PBR_TEXTURE_PATHS.homeNormal, false, 1, true);
+    const homeRoughness = loadPbrMap(PBR_TEXTURE_PATHS.homeRoughness, false, 1, true);
+    const homeClouds = loadPbrMap(PBR_TEXTURE_PATHS.homeClouds, false, 1, true);
 
-    // 2. Full high-poly spherical home planet globe (144 x 96 = 27,648 tris) with crisp 512x256 multi-biome crust texture
-    const globeW = 512;
-    const globeH = 256;
-    const globeData = new Uint8Array(globeW * globeH * 4);
-    const globeBump = new Uint8Array(globeW * globeH * 4);
-    const cOcean = new THREE.Color(0x162b3d).convertLinearToSRGB();
-    const cSlate = new THREE.Color(0x3a5266).convertLinearToSRGB();
-    const cRed = new THREE.Color(0x7c4536).convertLinearToSRGB();
-    const cIce = new THREE.Color(0xcadfe8).convertLinearToSRGB();
-    const gc = new THREE.Color();
-    for (let row = 0; row < globeH; row++) {
-      const lat = (row / (globeH - 1) - 0.5) * Math.PI;
-      const cosLat = Math.cos(lat);
-      const sinLat = Math.sin(lat);
-      for (let col = 0; col < globeW; col++) {
-        const lon = (col / (globeW - 1)) * Math.PI * 2;
-        const sx = -Math.cos(lon) * cosLat;
-        const sy = sinLat;
-        const sz = Math.sin(lon) * cosLat;
-        const cont =
-          Math.sin(sx * 4.5 + sy * 3.8 + sz * 3.1) * 0.45 +
-          Math.sin(sy * 11.2 - sz * 9.5 + sx * 7.8) * 0.25 +
-          Math.sin(sz * 27.0 + sx * 21.0 - sy * 17.0) * 0.14;
-        const elev = 0.5 + cont * 0.54;
-        if (elev < 0.44) {
-          gc.copy(cOcean).lerp(cSlate, clamp(elev / 0.44, 0, 1) * 0.45);
-        } else if (elev < 0.72) {
-          gc.copy(cSlate).lerp(cRed, clamp((sx + 0.4) * 0.65, 0, 1) * 0.45);
-        } else {
-          gc.copy(cSlate).lerp(cIce, clamp((elev - 0.72) / 0.28, 0, 1));
-        }
-        if (Math.abs(sy) > 0.78) {
-          gc.lerp(cIce, clamp((Math.abs(sy) - 0.78) / 0.18, 0, 1) * 0.85);
-        }
-        const off = (row * globeW + col) * 4;
-        globeData[off] = (gc.r * 255) | 0;
-        globeData[off + 1] = (gc.g * 255) | 0;
-        globeData[off + 2] = (gc.b * 255) | 0;
-        globeData[off + 3] = 255;
-        const bVal = (clamp(elev, 0, 1) * 255) | 0;
-        globeBump[off] = globeBump[off + 1] = globeBump[off + 2] = bVal;
-        globeBump[off + 3] = 255;
-      }
+    // Start the lower spherical globe cleanly at the terrain collar edge so there is zero overlap/Z-fighting
+    const collarTheta = Math.asin(Math.min(0.99, HOME_COLLAR_RADIUS / hpRadius));
+    const globeThetaStart = Math.max(0, collarTheta - 0.015);
+    const globeThetaLen = Math.PI - globeThetaStart;
+    const planetGlobeGeo = new THREE.SphereGeometry(
+      hpRadius - 1.0,
+      144,
+      72,
+      0,
+      Math.PI * 2,
+      globeThetaStart,
+      globeThetaLen,
+    );
+    // Remap V to true equirectangular latitude [globeThetaStart..PI] so the polar ice band never wraps onto the collar seam
+    const globeUv = planetGlobeGeo.getAttribute("uv");
+    for (let i = 0; i < globeUv.count; i++) {
+      const localV = globeUv.getY(i);
+      const trueTheta = globeThetaStart + (1 - localV) * globeThetaLen;
+      globeUv.setY(i, 1 - trueTheta / Math.PI);
     }
-    const globeTex = new THREE.DataTexture(globeData, globeW, globeH);
-    globeTex.colorSpace = THREE.SRGBColorSpace;
-    globeTex.wrapS = THREE.RepeatWrapping;
-    globeTex.generateMipmaps = true;
-    globeTex.minFilter = THREE.LinearMipmapLinearFilter;
-    globeTex.anisotropy = 16;
-    globeTex.needsUpdate = true;
-
-    const globeBumpTex = new THREE.DataTexture(globeBump, globeW, globeH);
-    globeBumpTex.wrapS = THREE.RepeatWrapping;
-    globeBumpTex.generateMipmaps = true;
-    globeBumpTex.minFilter = THREE.LinearMipmapLinearFilter;
-    globeBumpTex.needsUpdate = true;
-
+    globeUv.needsUpdate = true;
     const planetGlobe = new THREE.Mesh(
-      new THREE.SphereGeometry(hpRadius, 144, 96),
+      planetGlobeGeo,
       new THREE.MeshStandardMaterial({
-        map: globeTex,
-        bumpMap: globeBumpTex,
-        bumpScale: 12,
+        map: homeAlbedo,
+        ...(homeNormal
+          ? { normalMap: homeNormal, normalScale: new THREE.Vector2(1.4, 1.4) }
+          : { bumpMap: homeAlbedo, bumpScale: 10 }),
+        ...(homeRoughness ? { roughnessMap: homeRoughness } : {}),
         roughness: 0.88,
         metalness: 0.08,
-        emissive: 0x0b1926,
-        emissiveIntensity: 0.22,
+        emissive: 0x0a1c2e,
+        emissiveIntensity: 0.24,
+        polygonOffset: true,
+        polygonOffsetFactor: 4,
+        polygonOffsetUnits: 4,
       }),
     );
     planetGlobe.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
     planetGlobe.name = "home-planet-globe";
     homePlanetGroup.add(planetGlobe);
 
-    // 3. Animated Orbital Cloud Deck (fades cleanly when down inside the basin, blooms from orbit)
-    this.homePlanetCloudUniforms = { time: { value: 0 }, opacity: { value: 0 } };
+    // 3. Multi-layered Swirling Orbital Cloud Deck (sunlit cumulus + clear polar eye over Kepler basin)
+    const cloudMat = buildPlanetCloudMaterial({
+      cloudMap: homeClouds,
+      opacity: 0,
+      polarClear: true,
+      seed: 2087,
+      tint: 0xf4faff,
+    });
+    this.homePlanetCloudUniforms = cloudMat.uniforms as { time: { value: number }; opacity: { value: number } };
     const cloudShell = new THREE.Mesh(
-      new THREE.SphereGeometry(hpCloudR, 128, 96),
-      new THREE.ShaderMaterial({
-        uniforms: this.homePlanetCloudUniforms,
-        vertexShader: `
-          varying vec3 vUnit;
-          void main() {
-            vUnit = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }`,
-        fragmentShader: `
-          uniform float time;
-          uniform float opacity;
-          varying vec3 vUnit;
-          void main() {
-            // Keep the north polar basin opening subtle at low altitude
-            float polarClear = smoothstep(0.82, 0.52, vUnit.y);
-            float swirl = sin(vUnit.x * 11.0 + time * 0.04 + sin(vUnit.z * 9.0)) * 0.5
-                        + sin(vUnit.y * 19.0 + vUnit.z * 14.0 - time * 0.03) * 0.3
-                        + sin(vUnit.x * 31.0 - vUnit.y * 23.0 + time * 0.06) * 0.2;
-            float cloud = smoothstep(0.08, 0.72, swirl * 0.5 + 0.5);
-            float alpha = cloud * opacity * (0.28 + 0.72 * polarClear);
-            gl_FragColor = vec4(vec3(0.84, 0.92, 0.98), alpha);
-          }`,
-        transparent: true,
-        depthWrite: false,
-      }),
+      new THREE.SphereGeometry(hpCloudR, 144, 96),
+      cloudMat,
     );
     cloudShell.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
     cloudShell.name = "home-planet-clouds";
     homePlanetGroup.add(cloudShell);
 
-    // 4. Fresnel Rayleigh Atmosphere Limb Shell wrapping the converged home planet (fades to 0 inside basin so zenith stars stay crystal clear)
-    const homeAtmoMat = buildAtmosphereMaterial(0x52b6f0, 0, false);
+    // 4a. Crisp Electric-Cyan Orbital Horizon Limb (FrontSide Fresnel Rayleigh rim against deep space)
+    const homeLimbMat = buildHorizonLimbMaterial(0x4be3ff, 0);
+    this.homePlanetLimbUniforms = homeLimbMat.uniforms as { intensity: { value: number } };
+    const homeLimb = new THREE.Mesh(
+      new THREE.SphereGeometry(hpRadius * 1.008, 128, 96),
+      homeLimbMat,
+    );
+    homeLimb.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
+    homeLimb.name = "home-planet-horizon-limb";
+    homePlanetGroup.add(homeLimb);
+
+    // 4b. Outer Rayleigh Atmosphere Limb Halo (BackSide soft feather fading to 0 inside basin)
+    const homeAtmoMat = buildAtmosphereMaterial(0x48c9ff, 0, false);
     this.homePlanetAtmoUniforms = homeAtmoMat.uniforms as { intensity: { value: number } };
     const homeAtmo = new THREE.Mesh(
       new THREE.SphereGeometry(hpAtmoR, 128, 96),
@@ -1253,7 +1241,7 @@ export class GameView {
   }
   async load() {
     THREE.DefaultLoadingManager.onError = () => {};
-    const loader = new GLTFLoader(),
+    const loader = createGltfLoader(),
       textureLoader = new THREE.TextureLoader();
     const loadGltf = async (url: string) => {
       let error: unknown;
@@ -1878,23 +1866,31 @@ export class GameView {
         .add(new THREE.Vector3(-240, 190, -140));
     }
     this.camera.updateMatrixWorld();
+    if (s && typeof this.interplanetary.syncCosmosSeed === "function") {
+      this.interplanetary.syncCosmosSeed(s.seed);
+    }
     this.interplanetary.step(dt, me || { x: 0, y: 0, z: 0 });
-    // Update home planet orbital clouds, atmosphere limb fade, sky space-factor & starfield scintillation
+    // Update home planet orbital clouds, dual Rayleigh atmosphere limb fade, sky space-factor & starfield scintillation
+    const hpC = HOME_PLANET_SPHERE.center;
+    const homeRadialDist = Math.hypot(
+      this.camera.position.x - hpC.x,
+      this.camera.position.y - hpC.y,
+      this.camera.position.z - hpC.z,
+    );
     if (this.homePlanetCloudUniforms) {
       this.homePlanetCloudUniforms.time.value = t;
-      const camAlt = Math.max(0, this.camera.position.y - 160);
-      this.homePlanetCloudUniforms.opacity.value = clamp(camAlt / 680, 0, 0.65);
+      const camAlt = Math.max(0, homeRadialDist - (HOME_PLANET_SPHERE.radius + 95));
+      this.homePlanetCloudUniforms.opacity.value = clamp(camAlt / 520, 0, 0.88);
+    }
+    if (this.homePlanetLimbUniforms) {
+      // Crisp electric-cyan horizon scattering emerges cleanly as the ship climbs to orbit
+      const limbFade = smooth((homeRadialDist - (HOME_PLANET_SPHERE.radius + 260)) / 540);
+      this.homePlanetLimbUniforms.intensity.value = limbFade * 0.92;
     }
     if (this.homePlanetAtmoUniforms) {
       // Strictly 0 while camera is inside or near the home planet atmosphere shell (prevents cyan washout over zenith stars)
-      const c = HOME_PLANET_SPHERE.center;
-      const radialDist = Math.hypot(
-        this.camera.position.x - c.x,
-        this.camera.position.y - c.y,
-        this.camera.position.z - c.z,
-      );
-      const orbitFade = smooth((radialDist - (HOME_PLANET_SPHERE.atmosphereRadius + 90)) / 420);
-      this.homePlanetAtmoUniforms.intensity.value = orbitFade * 0.62;
+      const orbitFade = smooth((homeRadialDist - (HOME_PLANET_SPHERE.atmosphereRadius + 90)) / 420);
+      this.homePlanetAtmoUniforms.intensity.value = orbitFade * 0.72;
     }
     if (this.skyDomeUniforms) {
       const altSpace = clamp((this.camera.position.y - 120) / 700, 0, 1);

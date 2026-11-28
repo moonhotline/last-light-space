@@ -9,7 +9,14 @@ import {
   type ItemId,
 } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
-import { SOLAR_SYSTEM, celestialCapture } from "../shared/celestial";
+import {
+  DEFAULT_COSMOS_SEED,
+  SOLAR_SYSTEM,
+  celestialCapture,
+  getActiveCosmosSeed,
+  normalizeCosmosSeed,
+  syncCosmosSeed,
+} from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { missionObjective } from "../shared/objectives";
 import { distance3 } from "../shared/map";
@@ -286,6 +293,8 @@ async function loadSimulation() {
   await initPhysicsFn();
 }
 function receive(next: Snapshot) {
+  // Synchronize live SOLAR_SYSTEM before client-side movement prediction runs
+  syncCosmosSeed(next.seed);
   const previous = state?.phase;
   const previousCompleted = state?.completedAt ?? -1;
   const previousWarp = state?.adventure.ship.warpUntil ?? 0;
@@ -375,21 +384,29 @@ function receive(next: Snapshot) {
   document.body.dataset.phase = state.phase;
   document.body.dataset.players = String(state.players.length);
 }
-async function practice() {
+async function practice(requestedSeed?: number) {
   releaseSession();
   mode = "practice";
   text("entryStatus", "正在准备着陆…");
   $<HTMLButtonElement>("launch").disabled = true;
   try {
     await loadSimulation();
-    sim = new SimulationCtor!(2087);
+    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+    const seed = normalizeCosmosSeed(
+      typeof requestedSeed === "number" && Number.isFinite(requestedSeed)
+        ? requestedSeed
+        : Number.isFinite(urlSeed) && urlSeed > 0
+          ? urlSeed
+          : DEFAULT_COSMOS_SEED,
+    );
+    sim = new SimulationCtor!(seed);
     sim.add("local", callsign());
     sim.start("local");
     receive(sim.snapshot());
     show(null);
     lock();
     unlockAudio();
-    text("linkState", "独自探索");
+    text("linkState", `独自探索 · SEED ${seed}`);
   } catch (e) {
     console.error(e);
     text("entryStatus", "着陆失败，请刷新重试");
@@ -1606,8 +1623,30 @@ function handleChatCommand(cmdText: string) {
     }
     return;
   }
+  if (cmd === "/seed") {
+    const nextSeed = Number(parts[1]);
+    if (!Number.isFinite(nextSeed) || nextSeed <= 0) {
+      notice(`当前星系种子: ${state?.seed ?? getActiveCosmosSeed()} · 用法: /seed 4201`);
+      return;
+    }
+    if (sim) {
+      const clean = sim.setCosmosSeed(nextSeed);
+      view.interplanetary.syncCosmosSeed(clean);
+      receive(sim.snapshot());
+      text("linkState", `独自探索 · SEED ${clean}`);
+      notice(`星系已按种子 ${clean} 重新生成外星球`);
+    } else {
+      notice("联机模式下星系种子由房间统一同步");
+    }
+    return;
+  }
+  if (cmd === "/planets") {
+    const exo = Object.values(SOLAR_SYSTEM).filter((b) => b.procedural);
+    notice(`SEED ${state?.seed ?? getActiveCosmosSeed()} · 共 ${Object.values(SOLAR_SYSTEM).filter((b) => b.landable !== false).length} 颗可着陆星球 (${exo.length} 颗程序化外星)`);
+    return;
+  }
   if (cmd === "/help") {
-    notice("可用指令: /boost (加速), /mercury (跃迁水星), /repair (修复飞船)");
+    notice("可用指令: /boost (加速), /mercury (跃迁水星), /repair (修复), /seed <数字> (切换星系种子), /planets");
     return;
   }
   notice(`未知指令: ${cmd} · 输入 /help 查看`);
@@ -1741,6 +1780,15 @@ Object.assign(window, {
     endpoint: () => endpoint?.url ?? "",
     view: () => view,
     solarSystem: SOLAR_SYSTEM,
+    seed: () => state?.seed ?? getActiveCosmosSeed(),
+    setSeed: (nextSeed: number) => {
+      if (sim && Number.isFinite(nextSeed) && nextSeed > 0) {
+        const clean = sim.setCosmosSeed(nextSeed);
+        view.interplanetary.syncCosmosSeed(clean);
+        receive(sim.snapshot());
+        text("linkState", `独自探索 · SEED ${clean}`);
+      }
+    },
     rendering: () => ({
       frames: view.frames,
       fps: Math.round(fps),

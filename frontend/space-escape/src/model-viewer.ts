@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from './gltf-loader';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const titleEl = document.getElementById('title') as HTMLElement;
@@ -50,7 +50,7 @@ scene.add(grid);
 const modelGroup = new THREE.Group();
 scene.add(modelGroup);
 
-const loader = new GLTFLoader();
+const loader = createGltfLoader();
 
 declare global {
   interface Window {

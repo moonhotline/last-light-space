@@ -1,6 +1,6 @@
 import { weatherMaterials } from "./weathering";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createGltfLoader } from "./gltf-loader";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   LAB,
@@ -30,6 +30,21 @@ const glow = (color: number, opacity = 1) =>
     opacity,
     depthWrite: opacity === 1,
   });
+function promoteAttributeToFloat32(geometry: THREE.BufferGeometry, name: string) {
+  const attr = geometry.getAttribute(name);
+  if (!attr) return;
+  if (attr instanceof THREE.BufferAttribute && attr.array instanceof Float32Array) return;
+  const itemSize = attr.itemSize;
+  const out = new Float32Array(attr.count * itemSize);
+  for (let i = 0; i < attr.count; i++) {
+    out[i * itemSize] = attr.getX(i);
+    if (itemSize > 1) out[i * itemSize + 1] = attr.getY(i);
+    if (itemSize > 2) out[i * itemSize + 2] = attr.getZ(i);
+    if (itemSize > 3) out[i * itemSize + 3] = attr.getW(i);
+  }
+  geometry.setAttribute(name, new THREE.BufferAttribute(out, itemSize));
+}
+
 // Collapse static siblings by material while keeping articulation and named effects intact.
 export function optimizeModel(root: THREE.Object3D) {
   for (const child of [...root.children])
@@ -55,7 +70,12 @@ export function optimizeModel(root: THREE.Object3D) {
       const mat = meshes[0].material;
       const geometries = meshes.map((m) => {
         m.updateMatrix();
-        return m.geometry.clone().applyMatrix4(m.matrix);
+        const cloned = m.geometry.clone();
+        // KHR_mesh_quantization (gltfpack -cc) uses Uint16/Int8 buffers; promote to Float32 before matrix transforms
+        promoteAttributeToFloat32(cloned, "position");
+        promoteAttributeToFloat32(cloned, "normal");
+        promoteAttributeToFloat32(cloned, "tangent");
+        return cloned.applyMatrix4(m.matrix);
       });
       const geometry = mergeGeometries(geometries);
       geometries.forEach((g) => g.dispose());
@@ -97,7 +117,7 @@ export class AdventureView {
     private readonly muzzle?: (kind: FiringTool, color: number) => THREE.Vector3 | undefined,
   ) {}
   async load() {
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     const load = async (url: string) => {
       let error: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {

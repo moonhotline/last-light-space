@@ -24,7 +24,7 @@ import { groundAt, distance3, distance, HALF, clamp, type Vec } from "./map";
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
 import { HOME_COLLAR_RADIUS } from "./home-planet";
 import { eyePosition, viewDirection, FOOT_OFFSET, surfaceOrientation } from "./surface";
-import { SOLAR_SYSTEM, celestialCapture, geodesicArcDistance, projectToSphere, type SpaceshipKind } from "./celestial";
+import { SOLAR_SYSTEM, celestialCapture, geodesicArcDistance, projectToSphere, syncCosmosSeed, type SpaceshipKind } from "./celestial";
 import { celestialFlightFrame } from "./celestial-flight";
 import { Vector3 } from "three";
 import type { Simulation } from "./simulation";
@@ -445,6 +445,7 @@ function tickWarpGates(sim: Simulation, previous: Vec, inputs: Map<string, Input
 }
 
 export function tickShip(sim: Simulation, inputs: Map<string, Input>) {
+  syncCosmosSeed(sim.s.seed);
   if (tickFighterRecall(sim)) return;
   const s = sim.s.adventure.ship;
   const previous = { x: s.x, y: s.y, z: s.z };

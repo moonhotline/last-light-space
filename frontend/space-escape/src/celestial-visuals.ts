@@ -3,8 +3,26 @@ import { landmarkPosition, type CelestialBody, type CelestialLandmark } from "..
 
 const planetTextures = new Map<string, THREE.DataTexture>();
 const planetBumpTextures = new Map<string, THREE.DataTexture>();
-let warpHullTexture: THREE.DataTexture | null = null;
-let warpHullEmissiveTexture: THREE.DataTexture | null = null;
+let warpHullTextures: {
+  map: THREE.Texture;
+  normalMap?: THREE.Texture;
+  roughnessMap?: THREE.Texture;
+  emissiveMap: THREE.Texture;
+} | null = null;
+
+export const PBR_TEXTURE_PATHS = {
+  homeAlbedo: "/assets/textures/home-planet-albedo.jpg",
+  homeNormal: "/assets/textures/home-planet-normal.jpg",
+  homeRoughness: "/assets/textures/home-planet-roughness.jpg",
+  homeClouds: "/assets/textures/home-planet-clouds.jpg",
+  terrainAlbedo: "/assets/textures/terrain-albedo.jpg",
+  terrainNormal: "/assets/textures/terrain-normal.jpg",
+  terrainRoughness: "/assets/textures/terrain-roughness.jpg",
+  warpgateAlbedo: "/assets/textures/warpgate-albedo.jpg",
+  warpgateNormal: "/assets/textures/warpgate-normal.jpg",
+  warpgateRoughness: "/assets/textures/warpgate-roughness.jpg",
+  warpgateEmissive: "/assets/textures/warpgate-emissive.jpg",
+} as const;
 
 const SOLAR_TEXTURE_PATHS: Record<string, string> = {
   venus: "/assets/models/solar_system/textures/Venus_baseColor.png",
@@ -222,32 +240,40 @@ export function buildLandmark(body: CelestialBody, landmark: CelestialLandmark) 
     uniforms: {
       color: { value: new THREE.Color(landmark.color) },
       kind: { value: landmark.kind === "storm" ? 1 : landmark.kind === "canyon" ? 2 : 0 },
+      maxAlpha: { value: body.procedural ? 0.42 : 0.94 },
       sunDir: { value: new THREE.Vector3(-0.65, 0.52, -0.55).normalize() },
     },
     vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec2 vUv;
       varying vec3 vNormalWorld;
       void main() {
         vUv = uv;
         vNormalWorld = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       varying vec2 vUv;
       varying vec3 vNormalWorld;
       uniform vec3 color;
       uniform float kind;
+      uniform float maxAlpha;
       uniform vec3 sunDir;
       void main() {
+        #include <logdepthbuf_fragment>
         vec2 p = (vUv - 0.5) * 2.0;
         float radius = length(p);
         float angle = atan(p.y, p.x);
-        float detail = 0.5 + 0.5 * sin(radius * 38.0 + sin(angle * 5.0) * 1.8);
-        if (kind > 1.5) detail = 0.5 + 0.5 * sin(p.y * 28.0 + sin(p.x * 16.0));
-        else if (kind > 0.5) detail = 0.5 + 0.5 * sin(radius * 30.0 - angle * 4.0 + sin(radius * 12.0));
+        float detail = 0.5 + 0.5 * sin(radius * 14.0 + sin(p.x * 7.0 + p.y * 5.0) * 1.4);
+        if (kind > 1.5) detail = 0.5 + 0.5 * sin(p.y * 22.0 + sin(p.x * 12.0));
+        else if (kind > 0.5) detail = 0.5 + 0.5 * sin(radius * 22.0 - angle * 2.0 + sin(radius * 9.0));
         float lit = 0.38 + 0.68 * max(0.0, dot(normalize(vNormalWorld), sunDir));
-        float alpha = (1.0 - smoothstep(0.68, 0.99, radius)) * 0.94;
-        vec3 shaded = color * (0.72 + detail * 0.45) * lit;
+        float alpha = (1.0 - smoothstep(0.35, 0.96, radius)) * maxAlpha;
+        vec3 shaded = color * (0.76 + detail * 0.32) * lit;
         gl_FragColor = vec4(shaded, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -271,33 +297,395 @@ export function buildAtmosphereMaterial(color: number, intensity = 0.55, _fog = 
     uniforms: {
       tint: { value: new THREE.Color(color) },
       intensity: { value: intensity },
+      sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
     },
     vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vNormalView;
+      varying vec3 vNormalWorld;
       varying vec3 vViewDir;
       void main() {
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vNormalView = normalize(normalMatrix * normal);
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
+        #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 tint;
       uniform float intensity;
+      uniform vec3 sunDir;
       varying vec3 vNormalView;
+      varying vec3 vNormalWorld;
       varying vec3 vViewDir;
       void main() {
+        #include <logdepthbuf_fragment>
         // On a BackSide outer halo sphere, ndv -> 0 at the outer geometric boundary
         // and rises smoothly toward the planet limb: feather smoothly to 0 at outer edge!
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float outerFeather = smoothstep(0.0, 0.58, ndv);
-        float glow = pow(clamp(ndv, 0.0, 1.0), 3.2) * outerFeather;
-        gl_FragColor = vec4(tint * (1.15 + glow * 0.65), glow * intensity);
+        float outerFeather = smoothstep(0.0, 0.54, ndv);
+        float glow = pow(clamp(ndv, 0.0, 1.0), 3.0) * outerFeather;
+        float sunWrap = smoothstep(-0.35, 0.65, dot(normalize(vNormalWorld), normalize(sunDir)));
+        vec3 scatter = mix(tint * 0.72, mix(tint, vec3(0.82, 0.97, 1.0), 0.35), sunWrap);
+        gl_FragColor = vec4(scatter * (1.15 + glow * 0.85), glow * intensity * (0.42 + 0.58 * sunWrap));
       }`,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
+    fog: false,
+  });
+}
+
+/**
+ * Crisp orbital Fresnel horizon scattering shell (FrontSide).
+ * Produces the razor-bright cyan-blue Rayleigh limb hugging planetary curvature against deep space.
+ */
+export function buildHorizonLimbMaterial(color: number, intensity = 0.85) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      tint: { value: new THREE.Color(color) },
+      intensity: { value: intensity },
+      sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
+    },
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vNormalView;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 tint;
+      uniform float intensity;
+      uniform vec3 sunDir;
+      varying vec3 vNormalView;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+      void main() {
+        #include <logdepthbuf_fragment>
+        float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 3.6);
+        float innerHaze = pow(1.0 - ndv, 1.8) * 0.22;
+        float sunSide = smoothstep(-0.28, 0.72, dot(normalize(vNormalWorld), normalize(sunDir)));
+        vec3 col = mix(tint, vec3(0.84, 0.98, 1.0), fresnel * 0.55);
+        float alpha = clamp((fresnel * 1.15 + innerHaze) * intensity * (0.28 + 0.72 * sunSide), 0.0, 0.95);
+        gl_FragColor = vec4(col * (1.25 + fresnel * 0.75), alpha);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    fog: false,
+  });
+}
+
+/**
+ * Multi-layered sunlit orbital cloud shell supporting both baked PBR cloud maps
+ * (for the Home Planet) and GPU 3D spherical FBM clouds (for procedural exoplanets).
+ */
+export function buildPlanetCloudMaterial(options: {
+  cloudMap?: THREE.Texture | null;
+  opacity?: number;
+  polarClear?: boolean;
+  seed?: number;
+  tint?: number;
+}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      time: { value: 0 },
+      opacity: { value: options.opacity ?? 0.82 },
+      cloudMap: { value: options.cloudMap ?? null },
+      hasMap: { value: options.cloudMap ? 1.0 : 0.0 },
+      polarClear: { value: options.polarClear ? 1.0 : 0.0 },
+      seed: { value: ((options.seed ?? 2087) % 997) * 0.137 },
+      tint: { value: new THREE.Color(options.tint ?? 0xf4f9ff) },
+      sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
+    },
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vUv;
+      varying vec3 vUnit;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vUnit = normalize(position);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform float time;
+      uniform float opacity;
+      uniform sampler2D cloudMap;
+      uniform float hasMap;
+      uniform float polarClear;
+      uniform float seed;
+      uniform vec3 tint;
+      uniform vec3 sunDir;
+      varying vec2 vUv;
+      varying vec3 vUnit;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+
+      float h3(vec3 p) {
+        p = fract(p * vec3(127.1, 311.7, 74.7));
+        p += dot(p, p.yzx + 19.19);
+        return fract((p.x + p.y) * p.z);
+      }
+      float n3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * n3(p);
+          p = p * 2.08 + vec3(1.7, -2.3, 1.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        #include <logdepthbuf_fragment>
+        float density = 0.0;
+        float thickness = 0.5;
+        if (hasMap > 0.5) {
+          // Avoid fract() before texture2D so hardware mipmap derivatives stay continuous across RepeatWrapping
+          vec2 driftUv = vec2(vUv.x + time * 0.0014, vUv.y);
+          vec3 sampleVal = texture2D(cloudMap, driftUv).rgb;
+          float wisp = fbm3(vUnit * 10.0 + vec3(time * 0.02, 0.0, -time * 0.018));
+          float billow = smoothstep(0.36, 0.78, fbm3(vUnit * 4.5 + vec3(seed * 0.2 + time * 0.012, 0.0, -seed * 0.15)));
+          density = clamp(sampleVal.r * (0.78 + 0.36 * wisp) + billow * 0.42, 0.0, 1.0);
+          thickness = clamp(sampleVal.g * 0.7 + billow * 0.45, 0.0, 1.0);
+        } else {
+          // Rotate local spherical coordinates BEFORE adding seed offset to avoid large-radius swirl aliasing
+          vec3 seedOff = vec3(seed, -seed * 0.6, seed * 0.8);
+          vec3 baseP = vUnit * 3.1;
+          float swirl = (fbm3(baseP * 0.85 + seedOff + vec3(time * 0.012)) - 0.5) * 1.6;
+          float cs = cos(swirl);
+          float sn = sin(swirl);
+          vec3 wp = vec3(baseP.x * cs - baseP.z * sn, baseP.y * 1.25, baseP.x * sn + baseP.z * cs) + seedOff;
+          float macro = fbm3(wp + vec3(time * 0.016, 0.0, 0.0));
+          float detail = fbm3(wp * 2.4 - vec3(0.0, time * 0.012, time * 0.016));
+          density = smoothstep(0.44, 0.74, macro * 0.72 + detail * 0.28);
+          thickness = macro;
+        }
+
+        if (polarClear > 0.5) {
+          // Keep the playable Kepler north polar basin opening clear like an atmospheric storm eye
+          float eye = smoothstep(0.985, 0.78, vUnit.y);
+          density *= (0.04 + 0.96 * eye);
+        }
+
+        if (density < 0.015 || opacity < 0.005) discard;
+
+        vec3 n = normalize(vNormalWorld);
+        vec3 s = normalize(sunDir);
+        float ndl = dot(n, s);
+        float lit = smoothstep(-0.22, 0.78, ndl);
+        // Backlit silver-lining scattering around thin cloud edges
+        float silver = pow(max(0.0, dot(normalize(vViewDir), -s)), 3.0) * (1.0 - thickness * 0.65) * 0.35;
+        vec3 shadowCol = vec3(0.18, 0.28, 0.42);
+        vec3 brightCol = tint * (0.92 + 0.18 * thickness) + vec3(0.24, 0.32, 0.42) * silver;
+        vec3 col = mix(shadowCol, brightCol, 0.28 + 0.72 * lit);
+
+        float alpha = clamp(density * opacity, 0.0, 0.94);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+}
+
+/**
+ * GPU-evaluated 3D spherical biome material for seeded procedural exoplanets.
+ * Zero CPU DataTexture cost at boot; deterministic per-planet seed & biome visuals.
+ */
+export function buildProceduralPlanetMaterial(body: CelestialBody) {
+  const biomeIndexMap: Record<string, number> = {
+    oceanic: 0,
+    arid_canyon: 1,
+    cryo_ice: 2,
+    volcanic: 3,
+    emerald_biosphere: 4,
+    ringed_giant: 5,
+  };
+  const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      baseColor: { value: new THREE.Color(body.color) },
+      accentColor: { value: new THREE.Color(body.accentColor ?? body.atmosphereColor) },
+      atmoColor: { value: new THREE.Color(body.atmosphereColor) },
+      seed: { value: ((body.seed ?? 2087) % 997) * 0.173 },
+      biome: { value: biomeId },
+      sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
+    },
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vUnit;
+      varying vec3 vNormalWorld;
+      varying vec3 vWorldPos;
+      void main() {
+        vUnit = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 baseColor;
+      uniform vec3 accentColor;
+      uniform vec3 atmoColor;
+      uniform float seed;
+      uniform float biome;
+      uniform vec3 sunDir;
+      varying vec3 vUnit;
+      varying vec3 vNormalWorld;
+      varying vec3 vWorldPos;
+
+      float h3(vec3 p) {
+        p = fract(p * vec3(127.1, 311.7, 74.7));
+        p += dot(p, p.yzx + 19.19);
+        return fract((p.x + p.y) * p.z);
+      }
+      float n3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+      float fbm(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 5; i++) {
+          v += a * n3(p);
+          p = p * 2.06 + vec3(1.9, -1.3, 2.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+      float ridged(vec3 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          float r = 1.0 - abs(n3(p) * 2.0 - 1.0);
+          v += a * r * r;
+          p = p * 2.15 + vec3(-2.1, 1.4, 0.8);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main() {
+        #include <logdepthbuf_fragment>
+        vec3 p = vUnit * 2.6 + vec3(seed, -seed * 0.7, seed * 0.4);
+        vec3 warp = vec3(fbm(p + 1.3), fbm(p - 2.7), fbm(p + 4.1)) * 0.65;
+        float elev = fbm(p + warp);
+        float ridge = ridged(p * 2.2 + warp);
+        float micro = fbm(vUnit * 18.0 + seed);
+
+        vec3 n = normalize(vNormalWorld);
+        vec3 s = normalize(sunDir);
+        vec3 v = normalize(cameraPosition - vWorldPos);
+        float ndl = dot(n, s);
+        float diffuse = smoothstep(-0.18, 0.85, ndl);
+        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.4);
+
+        vec3 albedo = baseColor;
+        float specMask = 0.0;
+        vec3 emissive = vec3(0.0);
+
+        if (biome < 0.5) {
+          // Oceanic: sapphire sea + golden sandy archipelagos + snow peaks
+          float land = smoothstep(0.49, 0.53, elev);
+          vec3 sea = mix(baseColor * 0.55, baseColor * 1.25, smoothstep(0.32, 0.50, elev));
+          vec3 coast = mix(accentColor, vec3(0.24, 0.38, 0.28), smoothstep(0.54, 0.74, elev));
+          coast = mix(coast, vec3(0.86, 0.91, 0.95), smoothstep(0.76, 0.92, elev + ridge * 0.2));
+          albedo = mix(sea, coast * (0.8 + 0.35 * micro), land);
+          specMask = (1.0 - land) * 0.65;
+        } else if (biome < 1.5) {
+          // Arid Canyon: ochre mesas & carved terracotta rift valleys
+          float strata = 0.5 + 0.5 * sin(elev * 36.0 + micro * 3.0);
+          albedo = mix(baseColor * 0.62, accentColor, smoothstep(0.32, 0.78, elev)) * (0.78 + 0.26 * strata + 0.14 * ridge);
+        } else if (biome < 2.5) {
+          // Cryo Ice: bright glacial plains & deep cyan crevasses
+          float crack = smoothstep(0.68, 0.92, ridge);
+          albedo = mix(baseColor, accentColor, smoothstep(0.35, 0.75, elev));
+          albedo = mix(albedo, vec3(0.18, 0.48, 0.68), crack * 0.65);
+          specMask = 0.35 * (1.0 - crack);
+        } else if (biome < 3.5) {
+          // Volcanic: obsidian crust with glowing molten lava fissures
+          float lava = smoothstep(0.72, 0.91, ridge) * smoothstep(0.35, 0.72, 1.0 - elev);
+          albedo = mix(baseColor * 0.7, baseColor * 1.4, micro) * (0.75 + 0.35 * ridge);
+          emissive = mix(vec3(1.0, 0.24, 0.04), vec3(1.0, 0.76, 0.25), smoothstep(0.78, 0.94, ridge)) * lava * 2.1;
+        } else if (biome < 4.5) {
+          // Emerald Biosphere: turquoise oceans + jade forest continents
+          float land = smoothstep(0.45, 0.51, elev);
+          vec3 sea = vec3(0.06, 0.28, 0.38);
+          vec3 jungle = mix(baseColor, accentColor, smoothstep(0.48, 0.82, elev + micro * 0.2));
+          albedo = mix(sea, jungle * (0.82 + 0.28 * ridge), land);
+          specMask = (1.0 - land) * 0.5;
+        } else {
+          // Ringed Gas/Ice Giant: swirling zonal atmospheric bands
+          float bandCoord = vUnit.y * 12.0 + warp.x * 2.2 + fbm(vec3(vUnit.x * 4.0, vUnit.y * 16.0, vUnit.z * 4.0)) * 1.4;
+          float bands = 0.5 + 0.5 * sin(bandCoord * 3.14159);
+          albedo = mix(baseColor, accentColor, bands) * (0.85 + 0.25 * micro);
+        }
+
+        // Polar frost caps on temperate/icy worlds
+        if (biome < 2.5 || (biome > 3.5 && biome < 4.5)) {
+          float pole = smoothstep(0.78, 0.94, abs(vUnit.y) + (micro - 0.5) * 0.08);
+          albedo = mix(albedo, vec3(0.86, 0.92, 0.96), pole * 0.75);
+        }
+
+        vec3 halfVec = normalize(s + v + vec3(1e-5));
+        float spec = pow(max(0.0, dot(n, halfVec)), 36.0) * specMask * diffuse;
+        vec3 ambient = albedo * 0.14 + atmoColor * 0.05;
+        vec3 col = ambient + albedo * diffuse * 1.08 + vec3(0.95, 0.98, 1.0) * spec + atmoColor * rim * 0.45 * (0.3 + 0.7 * diffuse) + emissive;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
     fog: false,
   });
 }
@@ -389,83 +777,63 @@ export function buildPlanetaryRings(body: CelestialBody) {
   return group;
 }
 
-/** Procedural 512x512 high-detail metallic hull armor plating & glowing energy conduit texture for Warp Gates. */
+/** Baked 1024x1024 PBR metallic hull armor plating & glowing energy conduit textures for Warp Gates. */
 function getWarpHullTextures() {
-  if (warpHullTexture && warpHullEmissiveTexture) {
-    return { map: warpHullTexture, emissiveMap: warpHullEmissiveTexture };
+  if (warpHullTextures) {
+    return warpHullTextures;
   }
-  const size = 512;
-  const colorData = new Uint8Array(size * size * 4);
-  const emissiveData = new Uint8Array(size * size * 4);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      const gx = x % 64;
-      const gy = y % 64;
-      const seam = gx < 2 || gy < 2 ? 0.55 : gx < 4 || gy < 4 ? 0.82 : 1.0;
-      const subSeam = x % 16 === 0 || y % 32 === 0 ? 0.88 : 1.0;
-      const panelTone = 0.86 + (((Math.floor(x / 64) * 17 + Math.floor(y / 64) * 31) % 7) / 7) * 0.22;
-      const grain = 0.94 + ((Math.sin(x * 0.7 + y * 1.3) * 0.5 + 0.5) * 0.12);
-      const v = seam * subSeam * panelTone * grain;
-
-      colorData[idx] = Math.round(Math.min(255, 118 * v));
-      colorData[idx + 1] = Math.round(Math.min(255, 138 * v));
-      colorData[idx + 2] = Math.round(Math.min(255, 158 * v));
-      colorData[idx + 3] = 255;
-
-      // Recessed glowing energy conduits running along structural seams
-      const conduit = (y % 64 >= 30 && y % 64 <= 33 && x % 16 < 12) || (x % 128 >= 62 && x % 128 <= 65);
-      emissiveData[idx] = conduit ? 56 : 8;
-      emissiveData[idx + 1] = conduit ? 198 : 22;
-      emissiveData[idx + 2] = conduit ? 255 : 38;
-      emissiveData[idx + 3] = 255;
-    }
+  const configure = (tex: THREE.Texture, isColor: boolean) => {
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(8, 3);
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.anisotropy = 16;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  if (typeof document !== "undefined") {
+    const loader = new THREE.TextureLoader();
+    warpHullTextures = {
+      map: configure(loader.load(PBR_TEXTURE_PATHS.warpgateAlbedo), true),
+      normalMap: configure(loader.load(PBR_TEXTURE_PATHS.warpgateNormal), false),
+      roughnessMap: configure(loader.load(PBR_TEXTURE_PATHS.warpgateRoughness), false),
+      emissiveMap: configure(loader.load(PBR_TEXTURE_PATHS.warpgateEmissive), true),
+    };
+    return warpHullTextures;
   }
-
-  warpHullTexture = new THREE.DataTexture(colorData, size, size);
-  warpHullTexture.colorSpace = THREE.SRGBColorSpace;
-  warpHullTexture.wrapS = warpHullTexture.wrapT = THREE.RepeatWrapping;
-  warpHullTexture.repeat.set(8, 3);
-  warpHullTexture.generateMipmaps = true;
-  warpHullTexture.minFilter = THREE.LinearMipmapLinearFilter;
-  warpHullTexture.anisotropy = 16;
-  warpHullTexture.needsUpdate = true;
-
-  warpHullEmissiveTexture = new THREE.DataTexture(emissiveData, size, size);
-  warpHullEmissiveTexture.colorSpace = THREE.SRGBColorSpace;
-  warpHullEmissiveTexture.wrapS = warpHullEmissiveTexture.wrapT = THREE.RepeatWrapping;
-  warpHullEmissiveTexture.repeat.set(8, 3);
-  warpHullEmissiveTexture.generateMipmaps = true;
-  warpHullEmissiveTexture.minFilter = THREE.LinearMipmapLinearFilter;
-  warpHullEmissiveTexture.needsUpdate = true;
-
-  return { map: warpHullTexture, emissiveMap: warpHullEmissiveTexture };
+  // Lightweight 4x4 fallback for headless Node test environments without DOM
+  const fallbackMap = configure(new THREE.DataTexture(new Uint8Array(4 * 4 * 4).fill(140), 4, 4), true);
+  const fallbackEmissive = configure(new THREE.DataTexture(new Uint8Array(4 * 4 * 4).fill(64), 4, 4), true);
+  warpHullTextures = { map: fallbackMap, emissiveMap: fallbackEmissive };
+  return warpHullTextures;
 }
 
 export function buildWarpGate(body: CelestialBody) {
   const group = new THREE.Group();
   group.name = "warp-gate-structure";
 
-  const { map: hullMap, emissiveMap: hullEmissive } = getWarpHullTextures();
+  const { map: hullMap, normalMap: hullNormal, roughnessMap: hullRoughness, emissiveMap: hullEmissive } = getWarpHullTextures();
 
   const titanium = new THREE.MeshStandardMaterial({
-    color: 0xb8cad8,
+    color: 0xc8d8e6,
     map: hullMap,
-    bumpMap: hullMap,
-    bumpScale: 1.8,
-    roughness: 0.36,
+    ...(hullNormal ? { normalMap: hullNormal, normalScale: new THREE.Vector2(1.2, 1.2) } : { bumpMap: hullMap, bumpScale: 1.8 }),
+    ...(hullRoughness ? { roughnessMap: hullRoughness } : {}),
+    roughness: 0.42,
     metalness: 0.88,
     emissive: 0x38bdf8,
     emissiveMap: hullEmissive,
-    emissiveIntensity: 0.55,
+    emissiveIntensity: 0.65,
   });
 
   const darkArmor = new THREE.MeshStandardMaterial({
-    color: 0x374759,
+    color: 0x3f5062,
     map: hullMap,
-    roughness: 0.48,
-    metalness: 0.82,
+    ...(hullNormal ? { normalMap: hullNormal, normalScale: new THREE.Vector2(1.0, 1.0) } : {}),
+    ...(hullRoughness ? { roughnessMap: hullRoughness } : {}),
+    roughness: 0.52,
+    metalness: 0.84,
     emissive: 0x0c2438,
     emissiveIntensity: 0.25,
   });
