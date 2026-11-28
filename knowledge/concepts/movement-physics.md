@@ -8,7 +8,7 @@ tags:
   - rapier3d
   - movement
   - character-controller
-timestamp: 2026-11-28T16:40:41.179Z
+timestamp: 2026-11-28T16:42:07.639Z
 sources:
   - "frontend/space-escape/shared/physics.ts"
 ---

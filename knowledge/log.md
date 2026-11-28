@@ -63,3 +63,4 @@
 | 2026-11-28 15:31 | PR #50 (93a1b6b) | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(space-escape): meshopt asset compression, baked PBR home planet visuals, an |
 | 2026-11-28 15:34 | Commit 626a530 | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(space-escape): meshopt asset compression, baked PBR home planet visuals, an |
 | 2026-11-28 16:40 | PR #51 (9603ae4) | moonhotline | 运动物理系统 | feat(space): astrophysics formula engine, 3D spherical home planet relief, and m |
+| 2026-11-28 16:42 | Commit 2babd86 | moonhotline | 运动物理系统 | feat(space): astrophysics formula engine, 3D spherical home planet relief, and m |
