@@ -829,7 +829,10 @@ export class MovementWorld {
       SHIP_SWEEP_GROUPS,
       undefined,
       undefined,
-      (col) => col.handle !== this.terrainCollider.handle && col.handle !== selfHandle,
+      (col) =>
+        col.handle !== this.terrainCollider.handle &&
+        col.handle !== this.homeGlobeCollider.handle &&
+        col.handle !== selfHandle,
     );
 
     if (solidHit && solidHit.time_of_impact < length + 0.35) {
@@ -918,7 +921,10 @@ export class MovementWorld {
             SHIP_SWEEP_GROUPS,
             undefined,
             undefined,
-            (col) => col.handle !== this.terrainCollider.handle && col.handle !== selfHandle,
+            (col) =>
+        col.handle !== this.terrainCollider.handle &&
+        col.handle !== this.homeGlobeCollider.handle &&
+        col.handle !== selfHandle,
           );
           const slideFrac = slideHit
             ? Math.max(0, slideHit.time_of_impact - 0.2) / slideLen

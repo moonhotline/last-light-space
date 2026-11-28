@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { ITEMS, LORE, REPAIR, RESOURCE_SITES, type ItemId } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
+import { sampleAstrophysicsTelemetry } from "../shared/astrophysics";
 import { celestialCapture } from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
-import { distance, distance3, groundAt, sector } from "../shared/map";
+import { distance, distance3, sector } from "../shared/map";
 import { missionObjective } from "../shared/objectives";
 import type { MovementWorld } from "../shared/physics";
 import { nextPortalColor } from "../shared/portals";
-import { fuelCapacity, MAX_PLAYERS, PLAYER_COLORS, type Player, type Snapshot } from "../shared/types";
+import { MAX_PLAYERS, PLAYER_COLORS, type Player, type Snapshot } from "../shared/types";
 import type { GameView } from "./scene";
 import type { StuntTracker } from "./stunt-tracker";
 
@@ -222,39 +223,40 @@ export class HudController {
       $<HTMLButtonElement>("begin").disabled = state.host !== roomSessionId;
     }
     const p = predicted || me;
+    const ship = state.adventure.ship;
     const target = missionObjective(state, me);
-    const cap = fuelCapacity(p.level);
 
     setText("clock", formatClock(state.time));
     setText("sector", sector(p.z, p.x));
-    setText("fuel", String(Math.ceil(p.fuel)));
-    $<HTMLProgressElement>("fuelBar").max = cap;
-    $<HTMLProgressElement>("fuelBar").value = p.fuel;
-    setText("healthValue", `${Math.ceil(me.health)}`);
-    $<HTMLProgressElement>("healthBar").value = me.health;
     document.body.classList.toggle("aboard", me.seat >= 0);
 
     if (panel === "inventory") {
       this.paintInventory(state, me, mode, ctx.openLore);
     }
 
-    setText("packLevel", `ION PACK ${p.level >= 1 ? "II" : "I"}`);
-    setText("speed", Math.round(Math.hypot(p.vx, p.vz)).toString().padStart(2, "0"));
-    const alt = Math.round(Math.max(0, p.y - groundAt(p.x, p.z) - 0.85));
-    setText("altitude", `${alt} m`);
+    const activePos = me.seat >= 0 ? ship : p;
+    const activeVel =
+      me.seat >= 0
+        ? { x: ship.vx, y: ship.vy, z: ship.vz }
+        : { x: p.vx, y: p.vy, z: p.vz };
+    const tel = sampleAstrophysicsTelemetry(activePos, activeVel);
 
-    const layerEl = document.getElementById("layerBadge");
-    if (layerEl) {
-      if (p.y > 6000) layerEl.textContent = "DEEP SPACE // 深空";
-      else if (p.y > 2500) layerEl.textContent = "ORBIT // 轨道";
-      else if (p.y > 850) layerEl.textContent = "STRATO // 平流层";
-      else if (p.y > 350) layerEl.textContent = "TROPO // 对流层";
-      else layerEl.textContent = "BASIN // 地表";
+    setText("speed", Math.round(tel.speed).toString().padStart(2, "0"));
+    setText(
+      "coords",
+      `X ${Math.round(activePos.x)} · Y ${Math.round(activePos.y)} · Z ${Math.round(activePos.z)}`,
+    );
+    const physEl = document.getElementById("physicsTelemetry");
+    if (physEl) {
+      const heatSuffix =
+        tel.reentryHeat > 0.12 ? ` · 热流 ${Math.round(tel.reentryHeat * 100)}%` : "";
+      const text = `${tel.bodyLabel} · g ${tel.gravity.toFixed(2)} m/s² · h ${Math.round(tel.altitude)} m · v/vₑ ${tel.escapeRatio.toFixed(2)} · ${tel.temperatureK} K${heatSuffix}`;
+      if (physEl.textContent !== text) physEl.textContent = text;
+      physEl.classList.toggle("reentry-hot", tel.reentryHeat > 0.25);
     }
 
     const flightModeEl = document.getElementById("flightModeBadge");
     if (flightModeEl && me.seat >= 0) {
-      const ship = state.adventure.ship;
       const isPilot = me.seat === 0 && ship.seats?.[0] === me.id;
       const isBraking = isPilot ? keys.has("KeyX") : Boolean(ship.braking);
       const isBoosting = isPilot
@@ -267,12 +269,11 @@ export class HudController {
         flightModeEl.textContent = "AFTERBURNER // 超燃加力";
         flightModeEl.className = "flight-mode-badge boost";
       } else {
-        flightModeEl.textContent = "CRUISE // 巡航推进";
+        flightModeEl.textContent = `CRUISE // ${tel.regime}`;
         flightModeEl.className = "flight-mode-badge cruise";
       }
     }
 
-    setText("cargo", `${me.crystals.toString().padStart(2, "0")} 晶体 · 特技 ${me.trickScore || stunts.localTrickScore}`);
     const banner = stunts.activeBanner(performance.now());
     if (banner) {
       setText("combo", banner);
@@ -283,21 +284,21 @@ export class HudController {
       $("combo").classList.toggle("visible", me.combo >= 2);
     }
 
-    setText("dashStatus", p.grapple ? "牵引中 · Q 松开" : "瞄准岩壁");
     const canEquipPortal = p.seat < 0 && !!state.portals;
     const portalHeld = canEquipPortal && view.activeWeapon === "portal";
-    $("wepPortal").hidden = !canEquipPortal;
-    $("touchPortal").hidden = !canEquipPortal;
-    $("touchPortalFire").hidden = !portalHeld;
-    $("touchPortalUndo").hidden = !portalHeld;
-    $("touchFire").hidden = portalHeld;
-    $("touchRecallFighter").hidden = p.seat >= 0;
-    $("portalHint").hidden = !portalHeld;
-    $("toolHint").hidden = portalHeld;
+    const setHidden = (id: string, hidden: boolean) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = hidden;
+    };
+    setHidden("wepPortal", !canEquipPortal);
+    setHidden("touchPortal", !canEquipPortal);
+    setHidden("touchPortalFire", !portalHeld);
+    setHidden("touchPortalUndo", !portalHeld);
+    setHidden("touchFire", portalHeld);
+    setHidden("touchRecallFighter", p.seat >= 0);
     if (portalHeld) {
       const color = nextPortalColor(state.portals!, state.lastPortalColor);
       view.setPortalColor(color);
-      setText("portalNext", color === "blue" ? "放蓝门" : "放红门");
     }
 
     setText("weaponAmmo", playerReloadTime > 0 ? "换弹中... (R)" : `${playerAmmo} / 24`);
@@ -305,7 +306,6 @@ export class HudController {
     const reticleEl = document.querySelector(".reticle");
     reticleEl?.classList.toggle("grapple-ready", !!anchor);
 
-    const ship = state.adventure.ship;
     const nearbyBody = celestialCapture(me);
     const isOnPlanet = !!nearbyBody && nearbyBody.altitude < 60;
     const boarding = shipBoardingTarget(me, ship);
@@ -324,17 +324,9 @@ export class HudController {
       me.seat < 0 && !!boarding && (!boarding.active || ship.grounded || isOnPlanet) && isAimingAtShip;
     reticleEl?.classList.toggle("board-ready", boardReady);
 
-    if (!p.grapple && anchor) {
-      setText("dashStatus", `${Math.round(distance3(p, anchor))} m 可挂接`);
-    }
-    setText("viewMode", view.thirdPerson ? "第三人称" : "第一人称");
-    setText("thermalStatus", me.level >= 2 ? "上升气流已开启" : "晶体补充燃料");
     this.renderCrewList("team", state.players.filter((v) => v.id !== me.id), state.host, me);
 
     if (target) {
-      setText("objectiveIndex", target.index);
-      setText("objective", target.title);
-      setText("objectiveDetail", target.detail);
       const isShipTarget =
         target.title.includes("游隼号") ||
         target.title.includes("飞船") ||
@@ -344,7 +336,7 @@ export class HudController {
         target.title.toLowerCase().includes("fighter") ||
         target.title.includes("登舰");
       const point = !isShipTarget ? view.project(target.p) : null;
-      $("targetMarker").hidden = !point;
+      setHidden("targetMarker", !point);
       if (point) {
         $("targetMarker").style.left = `${point.x}px`;
         $("targetMarker").style.top = `${point.y}px`;
@@ -368,12 +360,13 @@ export class HudController {
     );
 
     const near = computeInteractionPrompt(state, me);
-    $("interaction").hidden = !near.label;
+    setHidden("interaction", !near.label);
     setText("interactionText", near.label);
-    $<HTMLProgressElement>("interactionProgress").value = near.progress;
+    const prog = document.getElementById("interactionProgress") as HTMLProgressElement | null;
+    if (prog) prog.value = near.progress;
 
     view.minimap($<HTMLCanvasElement>("map"), state, { ...me, ...p });
-    $("controlsHint").hidden = state.time > 90;
+    setHidden("controlsHint", state.time > 12);
     document.body.dataset.camera = view.thirdPerson ? "third" : "first";
 
     if (view.activeWeapon === "camera") {

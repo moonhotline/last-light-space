@@ -117,7 +117,7 @@ test("mobile layout exposes movement, flight and camera controls within the view
   await expect.poll(async () => (await rendering(page)).camera).toBe("first");
   await page.screenshot({ path: "docs/space-escape/planet-mobile-game.png" });
   const rects = await page
-    .locator(".vitals,.touch-action,.dpad,.top-tools")
+    .locator(".telemetry-minimal,.touch-action,.dpad,.top-tools")
     .evaluateAll((nodes) =>
       nodes.map((n) => {
         const r = n.getBoundingClientRect();

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { HOME_COLLAR_RADIUS, HOME_PLANET_SPHERE } from "../shared/home-planet";
+import { HOME_COLLAR_RADIUS, HOME_PLANET_SPHERE, homeSphereRelief } from "../shared/home-planet";
 import {
   clamp,
   hash,
@@ -187,40 +187,74 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const homeRoughness = loadPbrMap(PBR_TEXTURE_PATHS.homeRoughness, false, 1, true);
   const homeClouds = loadPbrMap(PBR_TEXTURE_PATHS.homeClouds, false, 1, true);
 
-  // Start the lower spherical globe cleanly at the terrain collar edge so there is zero overlap/Z-fighting
+  // Start the lower spherical globe cleanly at the terrain collar edge and sculpt genuine 3D relief
   const collarTheta = Math.asin(Math.min(0.99, HOME_COLLAR_RADIUS / hpRadius));
   const globeThetaStart = Math.max(0, collarTheta - 0.015);
   const globeThetaLen = Math.PI - globeThetaStart;
   const planetGlobeGeo = new THREE.SphereGeometry(
     hpRadius - 1.0,
-    144,
-    72,
+    192,
+    96,
     0,
     Math.PI * 2,
     globeThetaStart,
     globeThetaLen,
   );
-  // Remap V to true equirectangular latitude [globeThetaStart..PI] so the polar ice band never wraps onto the collar seam
+  // Displace vertices along unit normals with shared 3D tectonic/crater relief & elevation shading
+  const globePos = planetGlobeGeo.getAttribute("position");
   const globeUv = planetGlobeGeo.getAttribute("uv");
-  for (let i = 0; i < globeUv.count; i++) {
+  const globeColors = new Float32Array(globePos.count * 3);
+  const gSea = new THREE.Color(0x527a96);
+  const gCoast = new THREE.Color(0xc4b59c);
+  const gRidge = new THREE.Color(0xd7d2c8);
+  const gPeak = new THREE.Color(0xf2f7fa);
+  const gTemp = new THREE.Color();
+
+  for (let i = 0; i < globePos.count; i++) {
+    const px = globePos.getX(i);
+    const py = globePos.getY(i);
+    const pz = globePos.getZ(i);
+    const len = Math.hypot(px, py, pz) || 1;
+    const nx = px / len;
+    const ny = py / len;
+    const nz = pz / len;
+    const relief = homeSphereRelief(nx, ny, nz);
+    const displacedR = hpRadius - 1.0 + relief;
+    globePos.setXYZ(i, nx * displacedR, ny * displacedR, nz * displacedR);
+
+    // Remap V to true equirectangular latitude [globeThetaStart..PI]
     const localV = globeUv.getY(i);
     const trueTheta = globeThetaStart + (1 - localV) * globeThetaLen;
     globeUv.setY(i, 1 - trueTheta / Math.PI);
+
+    // Modulate baked PBR albedo gently by real 3D elevation (basins deeper, peaks crisp)
+    if (relief < -6) {
+      gTemp.copy(gSea).lerp(gCoast, clamp((relief + 42) / 36, 0, 1));
+    } else if (relief < 75) {
+      gTemp.copy(gCoast).lerp(gRidge, clamp((relief + 6) / 81, 0, 1));
+    } else {
+      gTemp.copy(gRidge).lerp(gPeak, clamp((relief - 75) / 110, 0, 1));
+    }
+    gTemp.toArray(globeColors, i * 3);
   }
+  planetGlobeGeo.setAttribute("color", new THREE.BufferAttribute(globeColors, 3));
+  globePos.needsUpdate = true;
   globeUv.needsUpdate = true;
+  planetGlobeGeo.computeVertexNormals();
 
   const planetGlobe = new THREE.Mesh(
     planetGlobeGeo,
     new THREE.MeshStandardMaterial({
+      vertexColors: true,
       map: homeAlbedo,
       ...(homeNormal
-        ? { normalMap: homeNormal, normalScale: new THREE.Vector2(1.4, 1.4) }
-        : { bumpMap: homeAlbedo, bumpScale: 10 }),
+        ? { normalMap: homeNormal, normalScale: new THREE.Vector2(1.5, 1.5) }
+        : { bumpMap: homeAlbedo, bumpScale: 14 }),
       ...(homeRoughness ? { roughnessMap: homeRoughness } : {}),
-      roughness: 0.88,
+      roughness: 0.86,
       metalness: 0.08,
       emissive: 0x0a1c2e,
-      emissiveIntensity: 0.24,
+      emissiveIntensity: 0.22,
       polygonOffset: true,
       polygonOffsetFactor: 4,
       polygonOffsetUnits: 4,
@@ -244,10 +278,10 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   cloudShell.name = "home-planet-clouds";
   homePlanetGroup.add(cloudShell);
 
-  // 4a. Crisp Electric-Cyan Orbital Horizon Limb (FrontSide Fresnel Rayleigh rim against deep space)
+  // 4a. Crisp Electric-Cyan Orbital Horizon Limb (FrontSide Fresnel Rayleigh rim above 3D mountain peaks)
   const homeLimbMat = buildHorizonLimbMaterial(0x4be3ff, 0);
   const limbUniforms = homeLimbMat.uniforms as { intensity: { value: number } };
-  const homeLimb = new THREE.Mesh(new THREE.SphereGeometry(hpRadius * 1.008, 128, 96), homeLimbMat);
+  const homeLimb = new THREE.Mesh(new THREE.SphereGeometry(hpRadius + 195, 128, 96), homeLimbMat);
   homeLimb.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
   homeLimb.name = "home-planet-horizon-limb";
   homePlanetGroup.add(homeLimb);

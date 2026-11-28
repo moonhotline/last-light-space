@@ -325,13 +325,6 @@
       ><small>艺术化宇宙 · 自由探索</small>
     </div>
     <section id="hud" hidden aria-label="远征状态">
-      <div class="objective">
-        <div class="tactical-bracket-tl" aria-hidden="true"></div>
-        <div class="tactical-bracket-br" aria-hidden="true"></div>
-        <span id="objectiveIndex">01 / 03</span>
-        <h2 id="objective">曙光之门</h2>
-        <p id="objectiveDetail">沿晶体光点穿过峡谷</p>
-      </div>
       <div id="team" class="team"></div>
       <div id="enemyLabels"></div>
       <div class="reticle" aria-hidden="true">
@@ -395,50 +388,28 @@
         </form>
       </div>
       <div class="bottom-hud">
-        <div class="vitals">
-          <div class="health-line">
-            <span>SUIT / 护盾</span><b id="healthValue">100</b>
+        <div class="telemetry-minimal" aria-label="速度与物理遥测">
+          <div class="telemetry-primary">
+            <b id="speed">00</b><span class="telemetry-unit">m/s</span>
+            <span id="coords" class="coords-readout">X 0 · Y 0 · Z 0</span>
           </div>
-          <progress id="healthBar" max="100" value="100"></progress>
-          <div class="pack-label">
-            <i data-lucide="wind"></i><span id="packLevel">ION PACK I</span
-            ><b><span id="fuel">100</span><small> FUEL</small></b>
-          </div>
-          <progress id="fuelBar" max="100" value="100"></progress>
-          <div class="pack-footer">
-            <span id="thermalStatus">晶体补充燃料</span
-            ><span id="cargo">00 晶体</span>
-          </div>
-          <div class="telemetry">
-            <b id="speed">00</b><span>m/s</span><i></i
-            ><span>高程 <b id="altitude">0 m</b></span>
-            <span id="layerBadge" class="layer-badge">BASIN // 地表</span>
+          <div id="physicsTelemetry" class="physics-telemetry">
+            KEPLER-07 · g 7.50 m/s² · h 0 m · v/vₑ 0.00 · 262 K
           </div>
         </div>
         <div class="controls-hud">
           <div class="flight-controls">
-            <span id="flightModeBadge" class="flight-mode-badge">CRUISE // 巡航</span>
-            <span><kbd>WASD</kbd> 推进</span><span><kbd>空格</kbd> 上升</span
-            ><span><kbd>X</kbd> 刹停下降</span><span><kbd>Shift</kbd> 超燃加力</span
-            ><span><kbd>V</kbd> 座舱视角</span>
+            <span id="flightModeBadge" class="flight-mode-badge cruise">CRUISE // 巡航</span>
           </div>
           <div id="controlsHint">
-            <span><kbd>WASD</kbd> 移动</span
-            ><span><kbd>空格</kbd> 长按喷射</span><span><kbd>E</kbd> 交互</span>
+            <span>WASD 移动 · Space 喷射 · E 交互 · H 隐显 · Esc 键位</span>
           </div>
           <div class="weapon-hud">
-            <button id="wepRifle" class="wep-slot" type="button"><kbd>1</kbd> HMG-379电磁枪</button>
-            <button id="wepGrapple" class="wep-slot" type="button"><kbd>2</kbd> DX5机动钩索</button>
-            <button id="wepCamera" class="wep-slot" type="button"><kbd>3</kbd> 复古相机</button>
-            <button id="wepPortal" class="wep-slot" type="button" hidden><kbd>F</kbd> 传送枪</button>
+            <button id="wepRifle" class="wep-slot" type="button"><kbd>1</kbd> 步枪</button>
+            <button id="wepGrapple" class="wep-slot" type="button"><kbd>2</kbd> 钩索</button>
+            <button id="wepCamera" class="wep-slot" type="button"><kbd>3</kbd> 相机</button>
+            <button id="wepPortal" class="wep-slot" type="button" hidden><kbd>F</kbd> 传送</button>
             <span id="weaponAmmo" class="weapon-ammo">24 / 24</span>
-          </div>
-          <div class="control-row">
-            <span><kbd>Q</kbd> 钩锁 <b id="dashStatus">就绪</b></span
-            ><span><kbd>V</kbd> <b id="viewMode">第三人称</b></span
-            ><span id="toolHint"><kbd>左键</kbd> 工具</span>
-            <span id="portalHint" hidden><kbd>左键</kbd> <b id="portalNext">放蓝门</b> <kbd>右键</kbd> 撤回</span>
-            <span><kbd>Y</kbd> 召回游枭号</span>
           </div>
         </div>
         <div class="radar">
