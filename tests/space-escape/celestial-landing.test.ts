@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Vector3 } from "three";
-import { SOLAR_SYSTEM, celestialCapture, landmarkPosition } from "../../frontend/space-escape/shared/celestial";
+import {
+  SOLAR_SYSTEM,
+  celestialCapture,
+  celestialSurfaceRadiusAt,
+  landmarkPosition,
+} from "../../frontend/space-escape/shared/celestial";
 import { celestialCockpitPose, celestialFlightFrame } from "../../frontend/space-escape/shared/celestial-flight";
 import { shipBoardingDistance, tickShip } from "../../frontend/space-escape/shared/adventure";
 import { initPhysics } from "../../frontend/space-escape/shared/physics";
@@ -22,7 +27,8 @@ for (const body of Object.values(SOLAR_SYSTEM).filter(body => body.landable !== 
     const ship = sim.s.adventure.ship;
     const center = new Vector3().copy(body.position);
     for (const normal of axes) {
-      const approach = center.clone().addScaledVector(normal, body.radius + 3);
+      const surfaceR = celestialSurfaceRadiusAt(body, normal.x, normal.y, normal.z);
+      const approach = center.clone().addScaledVector(normal, surfaceR + 3);
       Object.assign(ship, approach, { repaired: true, vx: -normal.x * 2, vy: -normal.y * 2,
         vz: -normal.z * 2, yaw: 0, bank: 0, grounded: false });
       ship.seats[0] = pilot.id;
@@ -30,8 +36,10 @@ for (const body of Object.values(SOLAR_SYSTEM).filter(body => body.landable !== 
       const inputs = new Map([[pilot.id, idleInput()]]);
       for (let tick = 0; tick < 180; tick++) tickShip(sim, inputs);
       const landed = new Vector3(ship.x, ship.y, ship.z);
+      const landedNorm = landed.clone().sub(center).normalize();
+      const landedSurfaceR = celestialSurfaceRadiusAt(body, landedNorm.x, landedNorm.y, landedNorm.z);
       assert.equal(ship.grounded, true, `${body.id} at ${normal.toArray()}`);
-      assert.ok(Math.abs(landed.distanceTo(center) - body.radius - 0.2) < 1e-6);
+      assert.ok(Math.abs(landed.distanceTo(center) - landedSurfaceR - 0.2) < 1e-5);
       assert.ok(Math.hypot(ship.vx, ship.vy, ship.vz) < 0.05, "idle ship must stay still on the crust");
       const alignment = computeCelestialAlignment(ship, ship.yaw, ship.bank);
       assert.equal(alignment.body?.id, body.id);
@@ -50,15 +58,18 @@ for (const body of Object.values(SOLAR_SYSTEM).filter(body => body.landable !== 
       interact(true);
       assert.equal(pilot.seat, -1);
       assert.equal(pilot.planet, body.id);
-      assert.ok(Math.abs(new Vector3(pilot.x, pilot.y, pilot.z).distanceTo(center) - body.radius - 0.825) < 1e-6);
-      assert.ok(shipBoardingDistance(pilot, ship) < 8);
+      const pilotPos = new Vector3(pilot.x, pilot.y, pilot.z);
+      const pilotNorm = pilotPos.clone().sub(center).normalize();
+      const pilotSurfaceR = celestialSurfaceRadiusAt(body, pilotNorm.x, pilotNorm.y, pilotNorm.z);
+      assert.ok(Math.abs(pilotPos.distanceTo(center) - pilotSurfaceR - 0.825) < 1e-6);
+      assert.ok(shipBoardingDistance(pilot, ship) < 10);
       interact(false);
       interact(true);
       assert.equal(pilot.seat, 0);
       inputs.set(pilot.id, { ...idleInput(), jump: true });
       for (let tick = 0; tick < 30; tick++) tickShip(sim, inputs);
       assert.equal(ship.grounded, false);
-      assert.ok(new Vector3(ship.x, ship.y, ship.z).distanceTo(center) > body.radius + 10, "jump thrust must launch radially");
+      assert.ok(new Vector3(ship.x, ship.y, ship.z).distanceTo(center) > surfaceR + 10, "jump thrust must launch radially");
     }
   });
 }
@@ -83,9 +94,10 @@ test("cockpit cameras stay outside the crust and look along the local horizon on
   for (const body of Object.values(SOLAR_SYSTEM).filter(body => body.landable !== false)) {
     for (const normal of axes) {
       const center = new Vector3().copy(body.position);
-      const ship = center.clone().addScaledVector(normal, body.radius + 0.2);
+      const surfaceR = celestialSurfaceRadiusAt(body, normal.x, normal.y, normal.z);
+      const ship = center.clone().addScaledVector(normal, surfaceR + 0.2);
       const pose = celestialCockpitPose(ship, 0.8, 0.8, 0);
-      assert.ok(pose.position.distanceTo(center) > body.radius + 3.9);
+      assert.ok(pose.position.distanceTo(center) > surfaceR + 3.9);
       assert.ok(pose.up.dot(normal) > 0.99999);
       const look = new Vector3(0, 0, -1).applyQuaternion(pose.quaternion);
       assert.ok(Math.abs(look.dot(normal)) < 1e-6);

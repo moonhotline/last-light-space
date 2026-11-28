@@ -947,6 +947,90 @@ kbd {
   font-weight: bold;
   transform: scale(1.08);
 }
+.seed-field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.seed-field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.seed-rand-btn {
+  width: auto;
+  flex: 0 0 auto;
+  height: 38px;
+  min-height: 38px;
+  margin-top: 0;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.genesis-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+.genesis-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: #030712;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 48px;
+}
+.genesis-overlay[hidden] {
+  display: none;
+}
+#genesisCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.genesis-hud {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  max-width: 560px;
+  padding: 0 20px;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.9);
+}
+.genesis-seed {
+  margin: 0;
+  font: 10px ui-monospace, monospace;
+  letter-spacing: 0.22em;
+  color: rgba(125, 211, 252, 0.85);
+}
+.genesis-hud h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: #f8fafc;
+}
+.genesis-age {
+  margin: 0;
+  font: 11px ui-monospace, monospace;
+  color: rgba(186, 230, 253, 0.88);
+}
+.genesis-formula {
+  font: 11px ui-monospace, monospace;
+  color: #fde68a;
+  letter-spacing: 0.04em;
+}
+#genesisProgress {
+  width: 260px;
+  max-width: 80vw;
+  height: 3px;
+  margin: 6px 0 8px;
+}
 .camera-flash {
   position: fixed;
   inset: 0;

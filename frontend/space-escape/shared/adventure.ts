@@ -40,6 +40,7 @@ import {
   SOLAR_SYSTEM,
   WARP_GATE_IDS,
   celestialCapture,
+  celestialSurfaceRadiusAt,
   geodesicArcDistance,
   projectToSphere,
   syncCosmosSeed,
@@ -660,8 +661,9 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     if (capture) {
       const body = capture.body;
       const norm = capture.normal;
-      const distance = capture.altitude + body.radius;
-      const surfaceFloor = body.radius + 0.2;
+      const surfaceR = celestialSurfaceRadiusAt(body, norm.x, norm.y, norm.z);
+      const distance = capture.altitude + surfaceR;
+      const surfaceFloor = surfaceR + 0.2;
       if (distance <= surfaceFloor) {
         s.grounded = true;
         s.x = body.position.x + norm.x * surfaceFloor;

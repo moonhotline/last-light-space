@@ -64,6 +64,7 @@ import { StuntTracker } from "./stunt-tracker";
 import { setupFeedbackPanel } from "./feedback-panel";
 import { setupChatConsole } from "./chat-console";
 import { HudController } from "./hud-controller";
+import { playSingularityGenesis } from "./singularity-genesis";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const text = (id: string, s: string) => {
@@ -210,6 +211,10 @@ function chooseMode(next: typeof mode) {
   $("practiceTab").setAttribute("aria-selected", String(mode === "practice"));
   $("coopTab").setAttribute("aria-selected", String(mode === "coop"));
   $("coopForm").hidden = mode !== "coop";
+  const soloSeedForm = $("soloSeedForm");
+  if (soloSeedForm) soloSeedForm.hidden = mode !== "practice";
+  const launchGenesisBtn = $("launchGenesis");
+  if (launchGenesisBtn) launchGenesisBtn.hidden = mode !== "practice";
   text("launch", mode === "practice" ? "降落星球" : "创建房间");
   text(
     "entryStatus",
@@ -219,6 +224,15 @@ function chooseMode(next: typeof mode) {
         ? "邀请伙伴，一起点亮星图。"
         : "联机频道未接通 · 仍可独自探索",
   );
+}
+
+function selectedSoloSeed(): number {
+  const input = $("cosmosSeed") as HTMLInputElement | null;
+  const inputVal = input ? Number(input.value) : NaN;
+  if (Number.isFinite(inputVal) && inputVal > 0) return normalizeCosmosSeed(inputVal);
+  const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+  if (Number.isFinite(urlSeed) && urlSeed > 0) return normalizeCosmosSeed(urlSeed);
+  return DEFAULT_COSMOS_SEED;
 }
 
 const callsign = () => {
@@ -389,16 +403,17 @@ async function practice(requestedSeed?: number) {
   mode = "practice";
   text("entryStatus", "正在准备着陆…");
   $<HTMLButtonElement>("launch").disabled = true;
+  const genesisBtn = $("launchGenesis") as HTMLButtonElement | null;
+  if (genesisBtn) genesisBtn.disabled = true;
   try {
     await loadSimulation();
-    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
     const seed = normalizeCosmosSeed(
       typeof requestedSeed === "number" && Number.isFinite(requestedSeed)
         ? requestedSeed
-        : Number.isFinite(urlSeed) && urlSeed > 0
-          ? urlSeed
-          : DEFAULT_COSMOS_SEED,
+        : selectedSoloSeed(),
     );
+    const seedInput = $("cosmosSeed") as HTMLInputElement | null;
+    if (seedInput) seedInput.value = String(seed);
     sim = new SimulationCtor!(seed);
     sim.add("local", callsign());
     sim.start("local");
@@ -412,12 +427,15 @@ async function practice(requestedSeed?: number) {
     text("entryStatus", "着陆失败，请刷新重试");
   } finally {
     $<HTMLButtonElement>("launch").disabled = false;
+    if (genesisBtn) genesisBtn.disabled = false;
   }
 }
 
 function applySoloCosmosSeed(nextSeed: number): number | null {
   if (!sim || !Number.isFinite(nextSeed) || nextSeed <= 0) return null;
   const clean = sim.setCosmosSeed(nextSeed);
+  const seedInput = $("cosmosSeed") as HTMLInputElement | null;
+  if (seedInput) seedInput.value = String(clean);
   view.interplanetary.syncCosmosSeed(clean);
   receive(sim.snapshot());
   text("linkState", `独自探索 · SEED ${clean}`);
@@ -704,9 +722,32 @@ function frame(now: number) {
 
 $("practiceTab").onclick = () => chooseMode("practice");
 $("coopTab").onclick = () => chooseMode("coop");
+$("randomizeSeed") &&
+  ($("randomizeSeed").onclick = () => {
+    const input = $("cosmosSeed") as HTMLInputElement | null;
+    if (input) {
+      input.value = String(Math.floor(1 + Math.random() * 999999));
+    }
+  });
 $("launch").onclick = () => {
-  if (!loading) mode === "practice" ? void practice() : void connect(true);
+  if (!loading) mode === "practice" ? void practice(selectedSoloSeed()) : void connect(true);
 };
+$("launchGenesis") &&
+  ($("launchGenesis").onclick = async () => {
+    if (loading || mode !== "practice") return;
+    const seed = selectedSoloSeed();
+    const launchBtn = $<HTMLButtonElement>("launch");
+    const genesisBtn = $<HTMLButtonElement>("launchGenesis");
+    launchBtn.disabled = true;
+    genesisBtn.disabled = true;
+    try {
+      await playSingularityGenesis(seed);
+      await practice(seed);
+    } finally {
+      launchBtn.disabled = false;
+      genesisBtn.disabled = false;
+    }
+  });
 $("join").onclick = () => {
   if (!loading) void connect(false);
 };
@@ -1094,7 +1135,14 @@ void Promise.all([
     endpoint = resolveRoomEndpoint(config, import.meta.env.VITE_ROOM_URL);
     loading = false;
     $<HTMLButtonElement>("launch").disabled = false;
+    const genesisBtn = $("launchGenesis") as HTMLButtonElement | null;
+    if (genesisBtn) genesisBtn.disabled = false;
     canvas.dataset.ready = "true";
+    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+    const seedInput = $("cosmosSeed") as HTMLInputElement | null;
+    if (seedInput && Number.isFinite(urlSeed) && urlSeed > 0) {
+      seedInput.value = String(normalizeCosmosSeed(urlSeed));
+    }
     try {
       const savedCallsign = localStorage.getItem("last_light_callsign");
       if (savedCallsign) $<HTMLInputElement>("callsign").value = savedCallsign;

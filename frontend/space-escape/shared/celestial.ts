@@ -2,6 +2,7 @@
  * Celestial Bodies, Spherical Gravity, Interplanetary Spaceflight & Mineral Samples.
  * Pure mathematical and behavioral definitions, fully decoupled from DOM & WebGL.
  */
+import { celestialSurfaceRadiusAt } from "./cosmos-genesis";
 import {
   DEFAULT_COSMOS_SEED,
   DEFAULT_PROCEDURAL_PLANET_COUNT,
@@ -15,6 +16,7 @@ import {
 
 export {
   DEFAULT_COSMOS_SEED,
+  celestialSurfaceRadiusAt,
   generateSeededPlanets,
   normalizeCosmosSeed,
   type CelestialBody,
@@ -267,17 +269,22 @@ export function celestialCapture(pos: Vec3, bodies: readonly CelestialBody[] = O
     }
   }
   if (!nearest) return null;
-  const t = Math.max(0, Math.min(1, (nearest.atmosphereRadius + 220 - nearestDistance) /
-    (nearest.atmosphereRadius + 220 - nearest.radius - 2)));
+  const normal =
+    nearestDistance > 0.0001
+      ? {
+          x: (pos.x - nearest.position.x) / nearestDistance,
+          y: (pos.y - nearest.position.y) / nearestDistance,
+          z: (pos.z - nearest.position.z) / nearestDistance,
+        }
+      : { x: 0, y: 1, z: 0 };
+  const surfaceR = celestialSurfaceRadiusAt(nearest, normal.x, normal.y, normal.z);
+  const denom = Math.max(1, nearest.atmosphereRadius + 220 - surfaceR - 2);
+  const t = Math.max(0, Math.min(1, (nearest.atmosphereRadius + 220 - nearestDistance) / denom));
   return {
     body: nearest,
-    altitude: nearestDistance - nearest.radius,
+    altitude: nearestDistance - surfaceR,
     weight: t * t * (3 - 2 * t),
-    normal: nearestDistance > 0.0001 ? {
-      x: (pos.x - nearest.position.x) / nearestDistance,
-      y: (pos.y - nearest.position.y) / nearestDistance,
-      z: (pos.z - nearest.position.z) / nearestDistance,
-    } : { x: 0, y: 1, z: 0 },
+    normal,
   };
 }
 
@@ -435,7 +442,8 @@ export function sphericalGravity(
   const ny = dy / dist;
   const nz = dz / dist;
 
-  const altitude = dist - planet.radius;
+  const surfaceR = celestialSurfaceRadiusAt(planet, nx, ny, nz);
+  const altitude = dist - surfaceR;
 
   // Atmospheric falloff: inside atmosphere full gravity, outside tapers smoothly
   let factor = 1.0;
@@ -465,13 +473,16 @@ export function projectToSphere(
   const dx = pos.x - planet.position.x;
   const dy = pos.y - planet.position.y;
   const dz = pos.z - planet.position.z;
-  const dist = Math.hypot(dx, dy, dz) || 1;
-  const targetDist = planet.radius + heightOffset;
+  const dist = Math.hypot(dx, dy, dz);
+  const nx = dist > 1e-6 ? dx / dist : 0;
+  const ny = dist > 1e-6 ? dy / dist : 1;
+  const nz = dist > 1e-6 ? dz / dist : 0;
+  const targetDist = celestialSurfaceRadiusAt(planet, nx, ny, nz) + heightOffset;
 
   return {
-    x: planet.position.x + (dx / dist) * targetDist,
-    y: planet.position.y + (dy / dist) * targetDist,
-    z: planet.position.z + (dz / dist) * targetDist,
+    x: planet.position.x + nx * targetDist,
+    y: planet.position.y + ny * targetDist,
+    z: planet.position.z + nz * targetDist,
   };
 }
 

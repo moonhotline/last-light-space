@@ -12,6 +12,7 @@ import {
   type Vec,
 } from "./map";
 import {
+  celestialSurfaceRadiusAt,
   projectToSphere,
   sphericalGravity,
   SOLAR_SYSTEM,
@@ -452,7 +453,11 @@ export class MovementWorld {
       ALL_SOLID_FOR_PLAYER,
     );
     const next = position.clone().add(this.controller.computedMovement());
-    const landed = radial <= 0 && next.distanceTo(center) <= planet.radius + FOOT_OFFSET + 0.08;
+    const nextDir = next.clone().sub(center);
+    const nextDist = nextDir.length();
+    const nextNorm = nextDist > 1e-6 ? nextDir.clone().divideScalar(nextDist) : up;
+    const surfaceR = celestialSurfaceRadiusAt(planet, nextNorm.x, nextNorm.y, nextNorm.z);
+    const landed = radial <= 0 && nextDist <= surfaceR + FOOT_OFFSET + 0.08;
     const resolved = landed ? new Vector3().copy(projectToSphere(next, planet, FOOT_OFFSET)) : next;
     p.vx = movement.x / DT;
     p.vy = movement.y / DT;

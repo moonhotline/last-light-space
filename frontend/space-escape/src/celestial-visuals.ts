@@ -1,5 +1,10 @@
 import * as THREE from "three";
-import { landmarkPosition, type CelestialBody, type CelestialLandmark } from "../shared/celestial";
+import {
+  celestialSurfaceRadiusAt,
+  landmarkPosition,
+  type CelestialBody,
+  type CelestialLandmark,
+} from "../shared/celestial";
 
 const planetTextures = new Map<string, THREE.DataTexture>();
 const planetBumpTextures = new Map<string, THREE.DataTexture>();
@@ -230,8 +235,9 @@ export function buildLandmark(body: CelestialBody, landmark: CelestialLandmark) 
       body.radius,
     )
       .applyQuaternion(rotation)
-      .normalize()
-      .multiplyScalar(body.radius + Math.max(0.35, elevation));
+      .normalize();
+    const surfaceR = celestialSurfaceRadiusAt(body, point.x, point.y, point.z);
+    point.multiplyScalar(surfaceR + Math.max(0.35, elevation));
     vertices.setXYZ(i, point.x, point.y, point.z);
   }
   patch.computeVertexNormals();
@@ -550,16 +556,21 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       atmoColor: { value: new THREE.Color(body.atmosphereColor) },
       seed: { value: ((body.seed ?? 2087) % 997) * 0.173 },
       biome: { value: biomeId },
+      baseRadius: { value: Math.max(1, body.radius) },
       sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
     },
     vertexShader: `
       #include <common>
       #include <logdepthbuf_pars_vertex>
+      uniform float baseRadius;
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
+      varying float vRelief;
       void main() {
-        vUnit = normalize(position);
+        float r = length(position);
+        vUnit = position / max(1e-5, r);
+        vRelief = (r - baseRadius) / max(1.0, baseRadius);
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         vNormalWorld = normalize(mat3(modelMatrix) * normal);
@@ -578,6 +589,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
+      varying float vRelief;
 
       float h3(vec3 p) {
         p = fract(p * vec3(127.1, 311.7, 74.7));
@@ -636,38 +648,43 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         vec3 emissive = vec3(0.0);
 
         if (biome < 0.5) {
-          // Oceanic: sapphire sea + golden sandy archipelagos + snow peaks
-          float land = smoothstep(0.49, 0.53, elev);
-          vec3 sea = mix(baseColor * 0.55, baseColor * 1.25, smoothstep(0.32, 0.50, elev));
-          vec3 coast = mix(accentColor, vec3(0.24, 0.38, 0.28), smoothstep(0.54, 0.74, elev));
-          coast = mix(coast, vec3(0.86, 0.91, 0.95), smoothstep(0.76, 0.92, elev + ridge * 0.2));
-          albedo = mix(sea, coast * (0.8 + 0.35 * micro), land);
+          // Oceanic: recessed 3D ocean basins + sandy shores + snow-capped volcanic peaks
+          float land = smoothstep(-0.008, 0.005, vRelief);
+          float seaDepth = smoothstep(-0.022, -0.006, vRelief);
+          vec3 sea = mix(baseColor * 0.52, baseColor * 1.25, seaDepth);
+          vec3 coast = mix(accentColor, vec3(0.24, 0.38, 0.28), smoothstep(0.006, 0.032, vRelief));
+          coast = mix(coast, vec3(0.86, 0.91, 0.95), smoothstep(0.042, 0.066, vRelief + micro * 0.006));
+          albedo = mix(sea, coast * (0.82 + 0.32 * micro), land);
           specMask = (1.0 - land) * 0.65;
         } else if (biome < 1.5) {
-          // Arid Canyon: ochre mesas & carved terracotta rift valleys
-          float strata = 0.5 + 0.5 * sin(elev * 36.0 + micro * 3.0);
-          albedo = mix(baseColor * 0.62, accentColor, smoothstep(0.32, 0.78, elev)) * (0.78 + 0.26 * strata + 0.14 * ridge);
+          // Arid Canyon: carved 3D canyons & sedimentary terracotta mesa strata
+          float elevNorm = clamp((vRelief + 0.048) / 0.11, 0.0, 1.0);
+          float strata = 0.5 + 0.5 * sin(vRelief * 420.0 + micro * 2.4);
+          albedo = mix(baseColor * 0.58, accentColor, smoothstep(0.18, 0.85, elevNorm)) * (0.76 + 0.24 * strata + 0.12 * micro);
         } else if (biome < 2.5) {
-          // Cryo Ice: bright glacial plains & deep cyan crevasses
-          float crack = smoothstep(0.68, 0.92, ridge);
-          albedo = mix(baseColor, accentColor, smoothstep(0.35, 0.75, elev));
-          albedo = mix(albedo, vec3(0.18, 0.48, 0.68), crack * 0.65);
+          // Cryo Ice: bright glacial shelves & deep cyan 3D carved crevasses
+          float crack = smoothstep(-0.004, -0.026, vRelief);
+          float crest = smoothstep(0.0, 0.045, vRelief);
+          albedo = mix(baseColor, accentColor, crest);
+          albedo = mix(albedo, vec3(0.14, 0.44, 0.68), crack * 0.72);
           specMask = 0.35 * (1.0 - crack);
         } else if (biome < 3.5) {
-          // Volcanic: obsidian crust with glowing molten lava fissures
-          float lava = smoothstep(0.72, 0.91, ridge) * smoothstep(0.35, 0.72, 1.0 - elev);
-          albedo = mix(baseColor * 0.7, baseColor * 1.4, micro) * (0.75 + 0.35 * ridge);
-          emissive = mix(vec3(1.0, 0.24, 0.04), vec3(1.0, 0.76, 0.25), smoothstep(0.78, 0.94, ridge)) * lava * 2.1;
+          // Volcanic: dark basalt ridges with glowing molten magma inside actual 3D carved rifts
+          float lava = smoothstep(-0.005, -0.026, vRelief) * (0.7 + 0.3 * micro);
+          float peak = smoothstep(0.012, 0.062, vRelief);
+          albedo = mix(baseColor * 0.68, baseColor * 1.45, micro * 0.6 + peak * 0.4);
+          emissive = mix(vec3(1.0, 0.22, 0.03), vec3(1.0, 0.78, 0.24), smoothstep(-0.012, -0.032, vRelief)) * lava * 2.2;
         } else if (biome < 4.5) {
-          // Emerald Biosphere: turquoise oceans + jade forest continents
-          float land = smoothstep(0.45, 0.51, elev);
+          // Emerald Biosphere: recessed turquoise seas + jade continents + alpine peaks
+          float land = smoothstep(-0.008, 0.004, vRelief);
           vec3 sea = vec3(0.06, 0.28, 0.38);
-          vec3 jungle = mix(baseColor, accentColor, smoothstep(0.48, 0.82, elev + micro * 0.2));
-          albedo = mix(sea, jungle * (0.82 + 0.28 * ridge), land);
+          vec3 jungle = mix(baseColor, accentColor, smoothstep(0.004, 0.042, vRelief + micro * 0.006));
+          jungle = mix(jungle, vec3(0.84, 0.90, 0.94), smoothstep(0.046, 0.068, vRelief));
+          albedo = mix(sea, jungle * (0.84 + 0.26 * micro), land);
           specMask = (1.0 - land) * 0.5;
         } else {
-          // Ringed Gas/Ice Giant: swirling zonal atmospheric bands
-          float bandCoord = vUnit.y * 12.0 + warp.x * 2.2 + fbm(vec3(vUnit.x * 4.0, vUnit.y * 16.0, vUnit.z * 4.0)) * 1.4;
+          // Ringed Gas/Ice Giant: swirling zonal bands coupled to 3D equatorial bulge
+          float bandCoord = vUnit.y * 12.0 + vRelief * 28.0 + warp.x * 1.8 + fbm(vec3(vUnit.x * 4.0, vUnit.y * 16.0, vUnit.z * 4.0)) * 1.2;
           float bands = 0.5 + 0.5 * sin(bandCoord * 3.14159);
           albedo = mix(baseColor, accentColor, bands) * (0.85 + 0.25 * micro);
         }
