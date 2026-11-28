@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { HOME_PLANET_SPHERE } from "../shared/colliders";
+import { HOME_COLLAR_RADIUS, HOME_PLANET_SPHERE } from "../shared/home-planet";
 import {
   clamp,
   hash,
@@ -9,7 +9,12 @@ import {
   terrainMesh,
   THERMALS,
 } from "../shared/map";
-import { buildAtmosphereMaterial } from "./celestial-visuals";
+import {
+  PBR_TEXTURE_PATHS,
+  buildAtmosphereMaterial,
+  buildHorizonLimbMaterial,
+  buildPlanetCloudMaterial,
+} from "./celestial-visuals";
 import { createRadialGlowTexture } from "./asset-loader";
 
 export const BASIC_VERTEX_SHADER = `varying vec2 vUv; varying vec3 vNormal; varying vec3 vPosition; void main(){vUv=uv;vNormal=normal;vPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
@@ -29,6 +34,7 @@ export interface BasinEnvironmentResult {
   rocks: THREE.InstancedMesh;
   homePlanetGroup: THREE.Group;
   cloudUniforms: { time: { value: number }; opacity: { value: number } };
+  limbUniforms: { intensity: { value: number } };
   atmoUniforms: { intensity: { value: number } };
 }
 
@@ -50,6 +56,12 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const snow = new THREE.Color(0xdce9ee);
   const redRock = new THREE.Color(0x8d4d3d);
   const blueIce = new THREE.Color(0x9fc4cf);
+  const oceanDeep = new THREE.Color(0x114972);
+  const oceanShoal = new THREE.Color(0x2884a8);
+  const goldCoast = new THREE.Color(0xb88b52);
+  const oliveHighland = new THREE.Color(0x4f6448);
+  const coastalColor = new THREE.Color();
+  const landColor = new THREE.Color();
   const temp = new THREE.Color();
 
   for (let i = 0; i < vertices.length / 3; i++) {
@@ -72,6 +84,18 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     temp.lerp(snow, north * 0.32);
     temp.lerp(redRock, west * 0.34);
     temp.lerp(blueIce, east * 0.28);
+    // Beyond the playable basin, smoothly transition the outer spherical collar into golden continents & sapphire seas
+    const radialXZ = Math.hypot(x, z);
+    if (radialXZ > 1450) {
+      const collarBlend = smooth((radialXZ - 1450) / 950);
+      const continent =
+        noise(x * 0.00095 + 3.1, z * 0.00095 - 1.7) * 0.68 +
+        noise(x * 0.0024 - 4.2, z * 0.0024 + 2.8) * 0.32;
+      coastalColor.copy(oceanDeep).lerp(oceanShoal, smooth((continent - 0.32) / 0.2));
+      landColor.copy(goldCoast).lerp(oliveHighland, smooth((continent - 0.52) / 0.28));
+      coastalColor.lerp(landColor, smooth((continent - 0.45) / 0.14));
+      temp.lerp(coastalColor, collarBlend * 0.92);
+    }
     temp.toArray(colors, i * 3);
     uv[i * 2] = x / 35;
     uv[i * 2 + 1] = z / 35;
@@ -79,43 +103,37 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
 
-  const n = 512;
-  const data = new Uint8Array(n * n * 4);
-  for (let z = 0; z < n; z++) {
-    for (let x = 0; x < n; x++) {
-      const i = (z * n + x) * 4;
-      const strata = Math.sin(z * 0.14 + Math.sin(x * 0.05) * 2.2) * 14;
-      const v = clamp(
-        Math.round(
-          128 +
-            strata +
-            48 * noise(x * 0.032, z * 0.032) +
-            28 * noise(x * 0.12, z * 0.12) +
-            18 * noise(x * 0.36, z * 0.36) +
-            14 * hash(x, z),
-        ),
-        30,
-        255,
-      );
-      data[i] = data[i + 1] = data[i + 2] = v;
-      data[i + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, n, n);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 16;
+  // Baked 1024x1024 seamless PBR terrain/rock textures (replaces CPU DataTexture loop at boot)
+  const loadPbrMap = (url: string, isColor: boolean, repeat = 1, clampV = false) => {
+    if (typeof document === "undefined") return null;
+    const t = new THREE.TextureLoader().load(url);
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = clampV ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    if (repeat !== 1) t.repeat.set(repeat, repeat);
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.anisotropy = 16;
+    return t;
+  };
+  const fallbackTex = new THREE.DataTexture(new Uint8Array(4 * 4 * 4).fill(180), 4, 4);
+  fallbackTex.wrapS = fallbackTex.wrapT = THREE.RepeatWrapping;
+  fallbackTex.needsUpdate = true;
+
+  const terrainAlbedo = loadPbrMap(PBR_TEXTURE_PATHS.terrainAlbedo, true) ?? fallbackTex;
+  const terrainNormal = loadPbrMap(PBR_TEXTURE_PATHS.terrainNormal, false);
+  const terrainRoughness = loadPbrMap(PBR_TEXTURE_PATHS.terrainRoughness, false);
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.89,
-    metalness: 0.09,
-    map: tex,
-    bumpMap: tex,
-    bumpScale: 0.28,
+    roughness: 0.9,
+    metalness: 0.08,
+    map: terrainAlbedo,
+    ...(terrainNormal
+      ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.85, 0.85) }
+      : { bumpMap: terrainAlbedo, bumpScale: 0.28 }),
+    ...(terrainRoughness ? { roughnessMap: terrainRoughness } : {}),
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -139,9 +157,11 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     new THREE.MeshStandardMaterial({
       color: 0x586977,
       roughness: 0.9,
-      map: tex,
-      bumpMap: tex,
-      bumpScale: 0.28,
+      map: terrainAlbedo,
+      ...(terrainNormal
+        ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.95, 0.95) }
+        : { bumpMap: terrainAlbedo, bumpScale: 0.28 }),
+      ...(terrainRoughness ? { roughnessMap: terrainRoughness } : {}),
     }),
     ROCKS.length,
   );
@@ -161,126 +181,86 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const { center: hpCenter, radius: hpRadius, cloudRadius: hpCloudR, atmosphereRadius: hpAtmoR } =
     HOME_PLANET_SPHERE;
 
-  // Polar shelf lives in the same indexed terrainMesh() as Rapier collision.
-  // No separate visual-only skirt; keeps stitched terrain and camera clearance aligned.
+  // 2. High-poly lower spherical home planet globe with baked 2048x1024 PBR ocean/continent maps
+  const homeAlbedo = loadPbrMap(PBR_TEXTURE_PATHS.homeAlbedo, true, 1, true) ?? fallbackTex;
+  const homeNormal = loadPbrMap(PBR_TEXTURE_PATHS.homeNormal, false, 1, true);
+  const homeRoughness = loadPbrMap(PBR_TEXTURE_PATHS.homeRoughness, false, 1, true);
+  const homeClouds = loadPbrMap(PBR_TEXTURE_PATHS.homeClouds, false, 1, true);
 
-  // 2. Full spherical home planet globe with multi-biome crust texture
-  const globeW = 512;
-  const globeH = 256;
-  const globeData = new Uint8Array(globeW * globeH * 4);
-  const globeBump = new Uint8Array(globeW * globeH * 4);
-  const cOcean = new THREE.Color(0x162b3d).convertLinearToSRGB();
-  const cSlate = new THREE.Color(0x3a5266).convertLinearToSRGB();
-  const cRed = new THREE.Color(0x7c4536).convertLinearToSRGB();
-  const cIce = new THREE.Color(0xcadfe8).convertLinearToSRGB();
-  const gc = new THREE.Color();
-
-  for (let row = 0; row < globeH; row++) {
-    const lat = (row / (globeH - 1) - 0.5) * Math.PI;
-    const cosLat = Math.cos(lat);
-    const sinLat = Math.sin(lat);
-    for (let col = 0; col < globeW; col++) {
-      const lon = (col / (globeW - 1)) * Math.PI * 2;
-      const sx = -Math.cos(lon) * cosLat;
-      const sy = sinLat;
-      const sz = Math.sin(lon) * cosLat;
-      const cont =
-        Math.sin(sx * 4.5 + sy * 3.8 + sz * 3.1) * 0.45 +
-        Math.sin(sy * 11.2 - sz * 9.5 + sx * 7.8) * 0.25 +
-        Math.sin(sz * 27.0 + sx * 21.0 - sy * 17.0) * 0.14;
-      const elev = 0.5 + cont * 0.54;
-      if (elev < 0.44) {
-        gc.copy(cOcean).lerp(cSlate, clamp(elev / 0.44, 0, 1) * 0.45);
-      } else if (elev < 0.72) {
-        gc.copy(cSlate).lerp(cRed, clamp((sx + 0.4) * 0.65, 0, 1) * 0.45);
-      } else {
-        gc.copy(cSlate).lerp(cIce, clamp((elev - 0.72) / 0.28, 0, 1));
-      }
-      if (Math.abs(sy) > 0.78) {
-        gc.lerp(cIce, clamp((Math.abs(sy) - 0.78) / 0.18, 0, 1) * 0.85);
-      }
-      const off = (row * globeW + col) * 4;
-      globeData[off] = (gc.r * 255) | 0;
-      globeData[off + 1] = (gc.g * 255) | 0;
-      globeData[off + 2] = (gc.b * 255) | 0;
-      globeData[off + 3] = 255;
-      const bVal = (clamp(elev, 0, 1) * 255) | 0;
-      globeBump[off] = globeBump[off + 1] = globeBump[off + 2] = bVal;
-      globeBump[off + 3] = 255;
-    }
+  // Start the lower spherical globe cleanly at the terrain collar edge so there is zero overlap/Z-fighting
+  const collarTheta = Math.asin(Math.min(0.99, HOME_COLLAR_RADIUS / hpRadius));
+  const globeThetaStart = Math.max(0, collarTheta - 0.015);
+  const globeThetaLen = Math.PI - globeThetaStart;
+  const planetGlobeGeo = new THREE.SphereGeometry(
+    hpRadius - 1.0,
+    144,
+    72,
+    0,
+    Math.PI * 2,
+    globeThetaStart,
+    globeThetaLen,
+  );
+  // Remap V to true equirectangular latitude [globeThetaStart..PI] so the polar ice band never wraps onto the collar seam
+  const globeUv = planetGlobeGeo.getAttribute("uv");
+  for (let i = 0; i < globeUv.count; i++) {
+    const localV = globeUv.getY(i);
+    const trueTheta = globeThetaStart + (1 - localV) * globeThetaLen;
+    globeUv.setY(i, 1 - trueTheta / Math.PI);
   }
-  const globeTex = new THREE.DataTexture(globeData, globeW, globeH);
-  globeTex.colorSpace = THREE.SRGBColorSpace;
-  globeTex.wrapS = THREE.RepeatWrapping;
-  globeTex.generateMipmaps = true;
-  globeTex.minFilter = THREE.LinearMipmapLinearFilter;
-  globeTex.anisotropy = 16;
-  globeTex.needsUpdate = true;
-
-  const globeBumpTex = new THREE.DataTexture(globeBump, globeW, globeH);
-  globeBumpTex.wrapS = THREE.RepeatWrapping;
-  globeBumpTex.generateMipmaps = true;
-  globeBumpTex.minFilter = THREE.LinearMipmapLinearFilter;
-  globeBumpTex.needsUpdate = true;
+  globeUv.needsUpdate = true;
 
   const planetGlobe = new THREE.Mesh(
-    new THREE.SphereGeometry(hpRadius, 144, 96),
+    planetGlobeGeo,
     new THREE.MeshStandardMaterial({
-      map: globeTex,
-      bumpMap: globeBumpTex,
-      bumpScale: 12,
+      map: homeAlbedo,
+      ...(homeNormal
+        ? { normalMap: homeNormal, normalScale: new THREE.Vector2(1.4, 1.4) }
+        : { bumpMap: homeAlbedo, bumpScale: 10 }),
+      ...(homeRoughness ? { roughnessMap: homeRoughness } : {}),
       roughness: 0.88,
       metalness: 0.08,
-      emissive: 0x0b1926,
-      emissiveIntensity: 0.22,
+      emissive: 0x0a1c2e,
+      emissiveIntensity: 0.24,
+      polygonOffset: true,
+      polygonOffsetFactor: 4,
+      polygonOffsetUnits: 4,
     }),
   );
   planetGlobe.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
   planetGlobe.name = "home-planet-globe";
   homePlanetGroup.add(planetGlobe);
 
-  // 3. Animated Orbital Cloud Deck
-  const cloudUniforms = { time: { value: 0 }, opacity: { value: 0 } };
-  const cloudShell = new THREE.Mesh(
-    new THREE.SphereGeometry(hpCloudR, 128, 96),
-    new THREE.ShaderMaterial({
-      uniforms: cloudUniforms,
-      vertexShader: `
-        varying vec3 vUnit;
-        void main() {
-          vUnit = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        uniform float time;
-        uniform float opacity;
-        varying vec3 vUnit;
-        void main() {
-          float polarClear = smoothstep(0.82, 0.52, vUnit.y);
-          float swirl = sin(vUnit.x * 11.0 + time * 0.04 + sin(vUnit.z * 9.0)) * 0.5
-                      + sin(vUnit.y * 19.0 + vUnit.z * 14.0 - time * 0.03) * 0.3
-                      + sin(vUnit.x * 31.0 - vUnit.y * 23.0 + time * 0.06) * 0.2;
-          float cloud = smoothstep(0.08, 0.72, swirl * 0.5 + 0.5);
-          float alpha = cloud * opacity * (0.28 + 0.72 * polarClear);
-          gl_FragColor = vec4(vec3(0.84, 0.92, 0.98), alpha);
-        }`,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
+  // 3. Multi-layered Swirling Orbital Cloud Deck (sunlit cumulus + clear polar eye over Kepler basin)
+  const cloudMat = buildPlanetCloudMaterial({
+    cloudMap: homeClouds,
+    opacity: 0,
+    polarClear: true,
+    seed: 2087,
+    tint: 0xf4faff,
+  });
+  const cloudUniforms = cloudMat.uniforms as { time: { value: number }; opacity: { value: number } };
+  const cloudShell = new THREE.Mesh(new THREE.SphereGeometry(hpCloudR, 144, 96), cloudMat);
   cloudShell.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
   cloudShell.name = "home-planet-clouds";
   homePlanetGroup.add(cloudShell);
 
-  // 4. Fresnel Rayleigh Atmosphere Limb Shell
-  const homeAtmoMat = buildAtmosphereMaterial(0x52b6f0, 0, false);
+  // 4a. Crisp Electric-Cyan Orbital Horizon Limb (FrontSide Fresnel Rayleigh rim against deep space)
+  const homeLimbMat = buildHorizonLimbMaterial(0x4be3ff, 0);
+  const limbUniforms = homeLimbMat.uniforms as { intensity: { value: number } };
+  const homeLimb = new THREE.Mesh(new THREE.SphereGeometry(hpRadius * 1.008, 128, 96), homeLimbMat);
+  homeLimb.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
+  homeLimb.name = "home-planet-horizon-limb";
+  homePlanetGroup.add(homeLimb);
+
+  // 4b. Outer Rayleigh Atmosphere Limb Halo (BackSide soft feather fading to 0 inside basin)
+  const homeAtmoMat = buildAtmosphereMaterial(0x48c9ff, 0, false);
   const atmoUniforms = homeAtmoMat.uniforms as { intensity: { value: number } };
   const homeAtmo = new THREE.Mesh(new THREE.SphereGeometry(hpAtmoR, 128, 96), homeAtmoMat);
   homeAtmo.position.set(hpCenter.x, hpCenter.y, hpCenter.z);
   homeAtmo.name = "home-planet-atmosphere";
   homePlanetGroup.add(homeAtmo);
 
-  return { terrain, rocks, homePlanetGroup, cloudUniforms, atmoUniforms };
+  return { terrain, rocks, homePlanetGroup, cloudUniforms, limbUniforms, atmoUniforms };
 }
 
 export interface CosmicSkyResult {

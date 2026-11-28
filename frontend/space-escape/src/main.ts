@@ -2,7 +2,13 @@ import "./style.css";
 import * as THREE from "three";
 import { cosmicAudio } from "./sound-engine";
 import { LORE } from "../shared/adventure-data";
-import { SOLAR_SYSTEM } from "../shared/celestial";
+import {
+  DEFAULT_COSMOS_SEED,
+  SOLAR_SYSTEM,
+  getActiveCosmosSeed,
+  normalizeCosmosSeed,
+  syncCosmosSeed,
+} from "../shared/celestial";
 import {
   connectPartyRoom,
   resolveRoomEndpoint,
@@ -285,6 +291,7 @@ function renderResult() {
 }
 
 function receive(next: Snapshot) {
+  syncCosmosSeed(next.seed);
   const previous = state?.phase;
   const previousCompleted = state?.completedAt ?? -1;
   const previousWarp = state?.adventure.ship.warpUntil ?? 0;
@@ -376,21 +383,29 @@ function receive(next: Snapshot) {
   document.body.dataset.players = String(state.players.length);
 }
 
-async function practice() {
+async function practice(requestedSeed?: number) {
   releaseSession();
   mode = "practice";
   text("entryStatus", "正在准备着陆…");
   $<HTMLButtonElement>("launch").disabled = true;
   try {
     await loadSimulation();
-    sim = new SimulationCtor!(2087);
+    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+    const seed = normalizeCosmosSeed(
+      typeof requestedSeed === "number" && Number.isFinite(requestedSeed)
+        ? requestedSeed
+        : Number.isFinite(urlSeed) && urlSeed > 0
+          ? urlSeed
+          : DEFAULT_COSMOS_SEED,
+    );
+    sim = new SimulationCtor!(seed);
     sim.add("local", callsign());
     sim.start("local");
     receive(sim.snapshot());
     show(null);
     lock();
     unlockAudio();
-    text("linkState", "独自探索");
+    text("linkState", `独自探索 · SEED ${seed}`);
   } catch (e) {
     console.error(e);
     text("entryStatus", "着陆失败，请刷新重试");
@@ -399,11 +414,22 @@ async function practice() {
   }
 }
 
+function applySoloCosmosSeed(nextSeed: number): number | null {
+  if (!sim || !Number.isFinite(nextSeed) || nextSeed <= 0) return null;
+  const clean = sim.setCosmosSeed(nextSeed);
+  view.interplanetary.syncCosmosSeed(clean);
+  receive(sim.snapshot());
+  text("linkState", `独自探索 · SEED ${clean}`);
+  return clean;
+}
+
 const chatConsole = setupChatConsole({
   canvas,
   getSim: () => sim,
   getRoom: () => room,
   getMe: () => me,
+  getSeed: () => state?.seed ?? getActiveCosmosSeed(),
+  onSetSeed: applySoloCosmosSeed,
   notice,
   lock,
 });
@@ -1115,6 +1141,8 @@ Object.assign(window, {
     endpoint: () => endpoint?.url ?? "",
     view: () => view,
     solarSystem: SOLAR_SYSTEM,
+    seed: () => state?.seed ?? getActiveCosmosSeed(),
+    setSeed: (nextSeed: number) => applySoloCosmosSeed(nextSeed),
     rendering: () => ({
       frames: view.frames,
       fps: Math.round(fps),

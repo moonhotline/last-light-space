@@ -2,10 +2,26 @@
  * Celestial Bodies, Spherical Gravity, Interplanetary Spaceflight & Mineral Samples.
  * Pure mathematical and behavioral definitions, fully decoupled from DOM & WebGL.
  */
+import {
+  DEFAULT_COSMOS_SEED,
+  DEFAULT_PROCEDURAL_PLANET_COUNT,
+  generateSeededPlanets,
+  normalizeCosmosSeed,
+  type CelestialBody,
+  type CelestialLandmark,
+  type ProceduralBiome,
+  type Vec3,
+} from "./procedural-cosmos";
 
-import type { Vec } from "./map";
-
-export type Vec3 = Vec;
+export {
+  DEFAULT_COSMOS_SEED,
+  generateSeededPlanets,
+  normalizeCosmosSeed,
+  type CelestialBody,
+  type CelestialLandmark,
+  type ProceduralBiome,
+  type Vec3,
+};
 
 /**
  * Canonical horizon warp gate IDs in clockwise traversal order.
@@ -32,40 +48,8 @@ export function warpGateYaw(id: string): number {
   return Object.hasOwn(WARP_GATE_YAW, id) ? WARP_GATE_YAW[id as WarpGateId] : 0;
 }
 
-/** Body-local spherical coordinates in degrees; longitude zero faces +Z. */
-export interface CelestialLandmark {
-  id: string;
-  name: string;
-  kind: "basin" | "mountain" | "canyon" | "storm" | "plateau" | "portal";
-  latitude: number;
-  longitude: number;
-  size: number; // Visual footprint in meters
-  color: number;
-}
-
-export interface CelestialBody {
-  id: string;
-  name: string;
-  subtitle: string;
-  radius: number; // Base spherical radius in meters
-  atmosphereRadius: number; // Karman line / atmospheric limit
-  gravity: number; // Surface gravity m/s^2
-  position: Vec3; // Global space coordinates in solar system
-  color: number;
-  atmosphereColor: number;
-  unlocked: boolean;
-  landingSite: Vec3; // Default spherical surface coordinate
-  landmarks: readonly CelestialLandmark[];
-  rotationSpeed?: number; // Radians/second; negative means retrograde rotation
-  landable?: boolean; // Megastructures have no spherical collision surface
-  hasRings?: boolean;
-  ringInnerRadius?: number;
-  ringOuterRadius?: number;
-  ringColor?: number;
-}
-
-/** Solar system celestial bodies catalog */
-export const SOLAR_SYSTEM: Record<string, CelestialBody> = {
+/** Authored core solar system catalog (immutable baseline). */
+export const BASE_SOLAR_SYSTEM: Record<string, CelestialBody> = {
   kepler: {
     id: "kepler",
     name: "开普勒-07 (母星)",
@@ -205,6 +189,55 @@ export const SOLAR_SYSTEM: Record<string, CelestialBody> = {
     landmarks: [{ id: "emerald-basin", name: "Emerald Basin", kind: "basin", latitude: 35, longitude: -40, size: 72, color: 0x046c4e }],
   },
 };
+
+/** Live solar system catalog: authored core bodies + deterministic seeded procedural exoplanets. */
+export const SOLAR_SYSTEM: Record<string, CelestialBody> = { ...BASE_SOLAR_SYSTEM };
+
+let activeCosmosSeed = -1;
+let activeCosmosKey = "";
+const cosmosSeedCache = new Map<string, Record<string, CelestialBody>>();
+
+export function getActiveCosmosSeed(): number {
+  return activeCosmosSeed;
+}
+
+/**
+ * Synchronize procedural exoplanets in `SOLAR_SYSTEM` to a deterministic numeric seed.
+ * Authored core bodies remain untouched; returns true if procedural entries changed.
+ */
+export function syncCosmosSeed(
+  seed: number = DEFAULT_COSMOS_SEED,
+  count: number = DEFAULT_PROCEDURAL_PLANET_COUNT,
+): boolean {
+  const normalized = normalizeCosmosSeed(seed);
+  const clampedCount = Math.max(0, Math.min(24, Math.floor(count)));
+  const cacheKey = `${normalized}:${clampedCount}`;
+  if (cacheKey === activeCosmosKey) return false;
+  for (const key of Object.keys(SOLAR_SYSTEM)) {
+    if (SOLAR_SYSTEM[key]?.procedural) {
+      delete SOLAR_SYSTEM[key];
+    }
+  }
+  let generated = cosmosSeedCache.get(cacheKey);
+  if (!generated) {
+    generated = generateSeededPlanets(
+      normalized,
+      Object.values(BASE_SOLAR_SYSTEM),
+      clampedCount,
+    );
+    if (cosmosSeedCache.size >= 16) {
+      const oldest = cosmosSeedCache.keys().next().value;
+      if (oldest !== undefined) cosmosSeedCache.delete(oldest);
+    }
+    cosmosSeedCache.set(cacheKey, generated);
+  }
+  Object.assign(SOLAR_SYSTEM, generated);
+  activeCosmosSeed = normalized;
+  activeCosmosKey = cacheKey;
+  return true;
+}
+
+syncCosmosSeed(DEFAULT_COSMOS_SEED);
 
 /** Local position on the spherical crust, shared by scenic geometry and navigation. */
 export function landmarkPosition(body: CelestialBody, landmark: CelestialLandmark, height = 0): Vec3 {

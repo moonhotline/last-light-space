@@ -6,7 +6,7 @@ import { InterplanetarySystem, computeCelestialAlignment } from "./interplanetar
 import { cosmicAudio } from "./sound-engine";
 import { HOME_PLANET_SPHERE } from "../shared/colliders";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createGltfLoader } from "./gltf-loader";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -131,6 +131,7 @@ export class GameView {
     initialized: false,
   };
   private homePlanetCloudUniforms: { time: { value: number }; opacity: { value: number } } | null = null;
+  private homePlanetLimbUniforms: { intensity: { value: number } } | null = null;
   private homePlanetAtmoUniforms: { intensity: { value: number } } | null = null;
   private skyStarUniforms: { time: { value: number } } | null = null;
   private skyDomeUniforms: { spaceFactor: { value: number } } | null = null;
@@ -223,6 +224,7 @@ export class GameView {
     const env = buildBasinEnvironment();
     this.terrain = env.terrain;
     this.homePlanetCloudUniforms = env.cloudUniforms;
+    this.homePlanetLimbUniforms = env.limbUniforms;
     this.homePlanetAtmoUniforms = env.atmoUniforms;
     this.scene.add(this.terrain);
     requestAnimationFrame(() => {
@@ -452,7 +454,7 @@ export class GameView {
 
   async load() {
     THREE.DefaultLoadingManager.onError = () => {};
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     const [
       explorer,
       beacon,
@@ -1123,22 +1125,29 @@ export class GameView {
     }
 
     this.camera.updateMatrixWorld();
+    if (s && typeof this.interplanetary.syncCosmosSeed === "function") {
+      this.interplanetary.syncCosmosSeed(s.seed);
+    }
     this.interplanetary.step(dt, me || { x: 0, y: 0, z: 0 });
 
+    const hpC = HOME_PLANET_SPHERE.center;
+    const homeRadialDist = Math.hypot(
+      this.camera.position.x - hpC.x,
+      this.camera.position.y - hpC.y,
+      this.camera.position.z - hpC.z,
+    );
     if (this.homePlanetCloudUniforms) {
       this.homePlanetCloudUniforms.time.value = t;
-      const camAlt = Math.max(0, this.camera.position.y - 160);
-      this.homePlanetCloudUniforms.opacity.value = clamp(camAlt / 680, 0, 0.65);
+      const camAlt = Math.max(0, homeRadialDist - (HOME_PLANET_SPHERE.radius + 95));
+      this.homePlanetCloudUniforms.opacity.value = clamp(camAlt / 520, 0, 0.88);
+    }
+    if (this.homePlanetLimbUniforms) {
+      const limbFade = smooth((homeRadialDist - (HOME_PLANET_SPHERE.radius + 260)) / 540);
+      this.homePlanetLimbUniforms.intensity.value = limbFade * 0.92;
     }
     if (this.homePlanetAtmoUniforms) {
-      const c = HOME_PLANET_SPHERE.center;
-      const radialDist = Math.hypot(
-        this.camera.position.x - c.x,
-        this.camera.position.y - c.y,
-        this.camera.position.z - c.z,
-      );
-      const orbitFade = smooth((radialDist - (HOME_PLANET_SPHERE.atmosphereRadius + 90)) / 420);
-      this.homePlanetAtmoUniforms.intensity.value = orbitFade * 0.62;
+      const orbitFade = smooth((homeRadialDist - (HOME_PLANET_SPHERE.atmosphereRadius + 90)) / 420);
+      this.homePlanetAtmoUniforms.intensity.value = orbitFade * 0.72;
     }
     if (this.skyDomeUniforms) {
       const altSpace = clamp((this.camera.position.y - 120) / 700, 0, 1);

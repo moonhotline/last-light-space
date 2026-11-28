@@ -1,4 +1,4 @@
-import { SOLAR_SYSTEM } from "../shared/celestial";
+import { SOLAR_SYSTEM, getActiveCosmosSeed } from "../shared/celestial";
 import type { Simulation } from "../shared/simulation";
 import { PLAYER_COLORS, type Player } from "../shared/types";
 import type { MultiplayerRoom } from "./party-room";
@@ -8,6 +8,8 @@ export interface ChatConsoleDeps {
   getSim: () => Simulation | null;
   getRoom: () => MultiplayerRoom | null;
   getMe: () => Player | null;
+  getSeed?: () => number;
+  onSetSeed?: (seed: number) => number | null;
   notice: (message: string) => void;
   lock: () => void;
 }
@@ -124,8 +126,32 @@ export function setupChatConsole(deps: ChatConsoleDeps) {
       return;
     }
 
+    if (cmd === "/seed") {
+      const nextSeed = Number(parts[1]);
+      if (!Number.isFinite(nextSeed) || nextSeed <= 0) {
+        deps.notice(`当前星系种子: ${deps.getSeed?.() ?? getActiveCosmosSeed()} · 用法: /seed 4201`);
+        return;
+      }
+      if (sim && deps.onSetSeed) {
+        const clean = deps.onSetSeed(nextSeed);
+        if (clean !== null) {
+          deps.notice(`星系已按种子 ${clean} 重新生成外星球`);
+        }
+      } else {
+        deps.notice("联机模式下星系种子由房间统一同步");
+      }
+      return;
+    }
+
+    if (cmd === "/planets") {
+      const exo = Object.values(SOLAR_SYSTEM).filter((b) => b.procedural);
+      const landable = Object.values(SOLAR_SYSTEM).filter((b) => b.landable !== false);
+      deps.notice(`SEED ${deps.getSeed?.() ?? getActiveCosmosSeed()} · 共 ${landable.length} 颗可着陆星球 (${exo.length} 颗程序化外星)`);
+      return;
+    }
+
     if (cmd === "/help") {
-      deps.notice("可用指令: /boost (加速), /mercury (跃迁水星), /repair (修复飞船)");
+      deps.notice("可用指令: /boost (加速), /mercury (跃迁水星), /repair (修复飞船), /seed <数字> (切换星系种子), /planets");
       return;
     }
 

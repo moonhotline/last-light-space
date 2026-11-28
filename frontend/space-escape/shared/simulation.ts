@@ -10,6 +10,7 @@ import {
 } from "./adventure";
 import { type ItemId } from "./adventure-data";
 import { MovementWorld } from "./physics";
+import { SOLAR_SYSTEM, celestialCapture, normalizeCosmosSeed, syncCosmosSeed } from "./celestial";
 import { eyePosition, playerUp } from "./surface";
 import {
   SPAWN,
@@ -36,12 +37,14 @@ export class Simulation {
   latest = new Map<string, Input>();
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
   s: Snapshot;
-  constructor(seed = Math.floor(Math.random() * 100000)) {
+  constructor(seed = Math.floor(Math.random() * 100000) + 1) {
+    const cleanSeed = normalizeCosmosSeed(seed);
+    syncCosmosSeed(cleanSeed);
     this.s = {
       phase: "lobby",
       tick: 0,
       time: 0,
-      seed,
+      seed: cleanSeed,
       host: "",
       players: [],
       beacons: BEACON_SITES.map((b, id) => ({
@@ -198,6 +201,7 @@ export class Simulation {
     this.emit("已返回最近信标 · 背包充能完成");
   }
   action(id: string, command: unknown) {
+    syncCosmosSeed(this.s.seed);
     const p = this.player(id);
     if (!p || this.s.phase === "lobby") return;
     if (command === "recall-fighter") recallFighter(this, p);
@@ -243,6 +247,7 @@ export class Simulation {
     const s = this.s;
     s.tick++;
     if (s.phase === "lobby") return;
+    syncCosmosSeed(s.seed);
     s.time += DT;
     const interactions = new Set<string>();
     const inputs = new Map<string, Input>();
@@ -358,6 +363,57 @@ export class Simulation {
       }
     }
     s.markers = s.markers.filter((m) => m.until > s.time);
+  }
+  setCosmosSeed(nextSeed: number): number {
+    syncCosmosSeed(this.s.seed);
+    const cleanSeed = normalizeCosmosSeed(nextSeed);
+    if (cleanSeed === this.s.seed) return cleanSeed;
+
+    const proceduralIds = new Set(
+      Object.values(SOLAR_SYSTEM)
+        .filter((body) => body.procedural)
+        .map((body) => body.id),
+    );
+
+    const ship = this.s.adventure.ship;
+    const shipCapture = celestialCapture(ship);
+    if (shipCapture && proceduralIds.has(shipCapture.body.id)) {
+      ship.grounded = false;
+      ship.vx = 0;
+      ship.vy = 0;
+      ship.vz = 0;
+      // Relocate safely into open orbit above Kepler basin if ship was resting on a removed exoplanet
+      ship.x = SPAWN.x;
+      ship.y = 720;
+      ship.z = SPAWN.z;
+    }
+
+    for (const p of this.s.players) {
+      if (p.planet && proceduralIds.has(p.planet)) {
+        if (p.seat >= 0) {
+          p.planet = null;
+          p.x = ship.x;
+          p.y = ship.y;
+          p.z = ship.z;
+          p.surfaceRotation = { x: 0, y: 0, z: 0, w: 1 };
+        } else {
+          this.respawn(p);
+        }
+      }
+    }
+
+    if (this.s.portals) {
+      for (const color of ["blue", "orange"] as const) {
+        const portal = this.s.portals[color];
+        if (portal?.planet && proceduralIds.has(portal.planet)) {
+          delete this.s.portals[color];
+        }
+      }
+    }
+
+    this.s.seed = cleanSeed;
+    syncCosmosSeed(cleanSeed);
+    return cleanSeed;
   }
   snapshot(): Snapshot {
     return structuredClone(this.s);

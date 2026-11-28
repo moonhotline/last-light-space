@@ -5,7 +5,9 @@ import {
   MINERAL_SAMPLES,
   ALIEN_ROSTER,
   celestialCapture,
+  getActiveCosmosSeed,
   geodesicArcDistance,
+  syncCosmosSeed,
   warpGateYaw,
   type CelestialBody,
   type SpaceshipKind,
@@ -13,8 +15,11 @@ import {
 } from "../shared/celestial";
 import {
   buildAtmosphereMaterial,
+  buildHorizonLimbMaterial,
   buildLandmark,
+  buildPlanetCloudMaterial,
   buildPlanetaryRings,
+  buildProceduralPlanetMaterial,
   buildWarpGate,
   hydratePlanetSurfaceTexture,
   planetBumpTexture,
@@ -91,14 +96,22 @@ export function normalizePlanetModel(obj: THREE.Object3D, radius: number): THREE
   obj.updateMatrixWorld(true);
   for (const mesh of terrain) {
     mesh.geometry = mesh.geometry.clone();
-    const positions = mesh.geometry.getAttribute("position");
+    const rawPositions = mesh.geometry.getAttribute("position");
+    const floatCoords = new Float32Array(rawPositions.count * 3);
     const inverse = mesh.matrixWorld.clone().invert();
-    for (let index = 0; index < positions.count; index++) {
-      point.fromBufferAttribute(positions, index).applyMatrix4(mesh.matrixWorld)
+    for (let index = 0; index < rawPositions.count; index++) {
+      point.fromBufferAttribute(rawPositions, index).applyMatrix4(mesh.matrixWorld)
         .normalize().multiplyScalar(radius).applyMatrix4(inverse);
-      positions.setXYZ(index, point.x, point.y, point.z);
+      floatCoords[index * 3] = point.x;
+      floatCoords[index * 3 + 1] = point.y;
+      floatCoords[index * 3 + 2] = point.z;
     }
-    positions.needsUpdate = true;
+    // Always promote to Float32Array so KHR_mesh_quantization Uint16 buffers never truncate or wrap
+    mesh.geometry.setAttribute("position", new THREE.BufferAttribute(floatCoords, 3));
+    const rawNormals = mesh.geometry.getAttribute("normal");
+    if (rawNormals && (!(rawNormals instanceof THREE.BufferAttribute) || !(rawNormals.array instanceof Float32Array))) {
+      mesh.geometry.deleteAttribute("normal");
+    }
     mesh.geometry.computeVertexNormals();
     mesh.geometry.computeBoundingBox();
     mesh.geometry.computeBoundingSphere();
@@ -321,6 +334,8 @@ export interface PlanetMeshEntry {
   surfaceMesh: THREE.Mesh;
   atmosphereMesh?: THREE.Mesh;
   rayleighMesh?: THREE.Mesh;
+  cloudMesh?: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  orbitRing?: THREE.Mesh;
   highDetail?: THREE.Group;
   rings?: THREE.Group;
   portal?: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
@@ -385,6 +400,7 @@ export class InterplanetarySystem {
   solarModel: THREE.Group | null = null;
   mercuryOrbitEntered = false; // Legacy status for Mercury-specific consumers
   private capturedPlanet: string | null = null;
+  private renderedCosmosSeed = getActiveCosmosSeed();
 
   onModelLoaded?: () => void;
 
@@ -453,165 +469,236 @@ export class InterplanetarySystem {
   /** Build 3D planetary celestial bodies and orbits */
   private buildSolarSystem() {
     for (const [id, body] of Object.entries(SOLAR_SYSTEM)) {
-      const pGroup = new THREE.Group();
-      pGroup.position.set(body.position.x, body.position.y, body.position.z);
-      pGroup.frustumCulled = true;
+      this.mountCelestialBody(id, body);
+    }
+    this.renderedCosmosSeed = getActiveCosmosSeed();
+  }
 
-      if (id.startsWith("warpgate")) {
-        const gate = buildWarpGate(body);
-        pGroup.rotation.y = warpGateYaw(id);
-        // Keep the entry shape shared, but never give a portal a spherical shell.
-        pGroup.add(...gate.group.children.slice());
-        this.systemGroup.add(pGroup);
-        this.planets.set(id, {
-          body,
-          group: pGroup,
-          surfaceMesh: gate.frame,
-          portal: gate.portal,
-          portalParticles: gate.portalParticles,
-        });
-        continue;
+  /** Synchronize procedural exoplanet meshes when simulation seed changes. */
+  syncCosmosSeed(seed: number) {
+    const changed = syncCosmosSeed(seed);
+    const activeSeed = getActiveCosmosSeed();
+    if (!changed && this.renderedCosmosSeed === activeSeed) return;
+
+    for (const [id, entry] of [...this.planets.entries()]) {
+      if (!entry.body.procedural) continue;
+      this.systemGroup.remove(entry.group);
+      if (entry.orbitRing) {
+        this.systemGroup.remove(entry.orbitRing);
+        entry.orbitRing.geometry.dispose();
+        (entry.orbitRing.material as THREE.Material).dispose();
       }
-      let mat: THREE.Material;
-      if (id === "earth") {
-        // High-contrast Earth with continent & cloud shaders
-        mat = new THREE.MeshStandardMaterial({
-          color: 0x1e3a8a,
-          roughness: 0.35,
-          metalness: 0.1,
-          emissive: 0x0c4a6e,
-          emissiveIntensity: 0.25,
-        });
-      } else if (id === "mercury") {
-        // Mercury heavily cratered surface
-        mat = new THREE.MeshStandardMaterial({
-          color: 0x94a3b8,
-          roughness: 0.85,
-          metalness: 0.2,
-          emissive: 0x475569,
-          emissiveIntensity: 0.25,
-        });
-      } else if (id === "stylized") {
-        // Stylized emerald green biosphere planet
-        mat = new THREE.MeshStandardMaterial({
-          color: 0x059669,
-          roughness: 0.5,
-          metalness: 0.1,
-          emissive: 0x065f46,
-          emissiveIntensity: 0.3,
-        });
-      } else if (id === "venus") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xd9a441, roughness: 0.52, metalness: 0.02,
-          emissive: 0x8a4f16, emissiveIntensity: 0.18,
-        });
-      } else if (id === "mars") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xb74f30, roughness: 0.94, metalness: 0.03,
-          emissive: 0x4a160d, emissiveIntensity: 0.22,
-        });
-      } else if (id === "jupiter") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xd8ac83, roughness: 0.7, metalness: 0,
-          emissive: 0x6c3f2c, emissiveIntensity: 0.16,
-        });
-      } else if (id === "saturn") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xdcca96, roughness: 0.62, metalness: 0,
-          emissive: 0x725d2d, emissiveIntensity: 0.14,
-        });
-      } else {
-        // Kepler home planet
-        mat = new THREE.MeshStandardMaterial({
-          color: 0x47758c,
-          roughness: 0.78,
-          metalness: 0.05,
-          emissive: 0x102b3a,
-          emissiveIntensity: 0.32,
-          transparent: id !== "kepler",
-          opacity: id === "kepler" ? 1 : 0.38,
-          fog: id !== "kepler",
-        });
-      }
-
-      if (["venus", "mars", "jupiter", "saturn"].includes(id) && mat instanceof THREE.MeshStandardMaterial) {
-        mat.color.set(0xffffff);
-        mat.map = planetTexture(body);
-        mat.bumpMap = planetBumpTexture(body);
-        mat.bumpScale = id === "mars" ? 2.6 : id === "venus" ? 0.9 : 0.65;
-        hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
-      } else if (["mercury", "earth"].includes(id) && mat instanceof THREE.MeshStandardMaterial) {
-        hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
-      }
-
-      // High-poly 128x96 planetary sphere (~24,576 triangles per body for crisp horizons)
-      const geo = new THREE.SphereGeometry(body.radius, 128, 96);
-      const surfaceMesh = new THREE.Mesh(geo, mat);
-      // The GLTF includes clouds beyond its terrain: keep the backup under the crust.
-      if (id === "kepler") surfaceMesh.scale.setScalar(0.98);
-      surfaceMesh.castShadow = true;
-      surfaceMesh.receiveShadow = true;
-      surfaceMesh.frustumCulled = true;
-
-      // Atmospheric Rayleigh scattering blending shell (96x64)
-      const rayleighGeo = new THREE.SphereGeometry(body.radius * 1.018, 96, 64);
-      const rayleighMat = new THREE.MeshBasicMaterial({
-        color: id === "kepler" ? 0x1b3547 : body.atmosphereColor,
-        transparent: true,
-        opacity: id === "kepler" ? 0.04 : 0.14,
-        fog: id !== "kepler",
-        depthWrite: false,
-        side: THREE.FrontSide,
+      const ownedTextures = new Set<THREE.Texture>();
+      const disposedMaterials = new Set<THREE.Material>();
+      entry.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (disposedMaterials.has(m)) continue;
+            disposedMaterials.add(m);
+            const matRecord = m as unknown as Record<string, unknown>;
+            for (const key of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "alphaMap", "bumpMap", "aoMap"]) {
+              const tex = matRecord[key];
+              if (tex instanceof THREE.Texture) ownedTextures.add(tex);
+            }
+            m.dispose();
+          }
+        }
       });
-      const rayleighMesh = new THREE.Mesh(rayleighGeo, rayleighMat);
-      rayleighMesh.renderOrder = 2;
-      rayleighMesh.frustumCulled = true;
+      for (const tex of ownedTextures) tex.dispose();
+      this.planets.delete(id);
+    }
 
-      // Fresnel atmospheric limb scattering halo (96x64)
-      const atmoGeo = new THREE.SphereGeometry(body.atmosphereRadius, 96, 64);
-      const atmoMat = buildAtmosphereMaterial(
-        body.atmosphereColor,
-        id === "kepler" ? 0.35 : 0.68,
-        id !== "kepler",
-      );
-      const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
-      if (id === "kepler") atmoMesh.scale.setScalar((body.radius * 1.06) / body.atmosphereRadius);
-      atmoMesh.frustumCulled = true;
-
-      const rings = body.hasRings ? buildPlanetaryRings(body) : undefined;
-      if (rings) pGroup.add(rings);
-      for (const landmark of body.landmarks) pGroup.add(buildLandmark(body, landmark));
-
-      // The fallback must exist from frame zero, before downloaded detail arrives.
-      pGroup.add(surfaceMesh, rayleighMesh, atmoMesh);
-
-      // Planetary orbital ring line
-      const orbitDist = Math.hypot(body.position.x, body.position.z);
-      if (orbitDist > 100) {
-        const ringGeo = new THREE.RingGeometry(orbitDist - 4, orbitDist + 4, 96);
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: body.atmosphereColor,
-          transparent: true,
-          opacity: 0.12,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        const ring = new THREE.Mesh(ringGeo, ringMat);
-        ring.rotation.x = Math.PI / 2;
-        ring.frustumCulled = true;
-        this.systemGroup.add(ring);
+    for (const [id, body] of Object.entries(SOLAR_SYSTEM)) {
+      if (body.procedural && !this.planets.has(id)) {
+        this.mountCelestialBody(id, body);
       }
+    }
+    this.renderedCosmosSeed = activeSeed;
+    this.onModelLoaded?.();
+  }
 
+  private mountCelestialBody(id: string, body: CelestialBody) {
+    const pGroup = new THREE.Group();
+    pGroup.position.set(body.position.x, body.position.y, body.position.z);
+    pGroup.frustumCulled = true;
+
+    if (id.startsWith("warpgate")) {
+      const gate = buildWarpGate(body);
+      pGroup.rotation.y = warpGateYaw(id);
+      // Keep the entry shape shared, but never give a portal a spherical shell.
+      pGroup.add(...gate.group.children.slice());
       this.systemGroup.add(pGroup);
       this.planets.set(id, {
         body,
         group: pGroup,
-        surfaceMesh,
-        atmosphereMesh: atmoMesh,
-        rayleighMesh,
-        rings,
+        surfaceMesh: gate.frame,
+        portal: gate.portal,
+        portalParticles: gate.portalParticles,
+      });
+      return;
+    }
+
+    let mat: THREE.Material;
+    if (body.procedural) {
+      mat = buildProceduralPlanetMaterial(body);
+    } else if (id === "earth") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x1e3a8a,
+        roughness: 0.35,
+        metalness: 0.1,
+        emissive: 0x0c4a6e,
+        emissiveIntensity: 0.25,
+      });
+    } else if (id === "mercury") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        roughness: 0.85,
+        metalness: 0.2,
+        emissive: 0x475569,
+        emissiveIntensity: 0.25,
+      });
+    } else if (id === "stylized") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x059669,
+        roughness: 0.5,
+        metalness: 0.1,
+        emissive: 0x065f46,
+        emissiveIntensity: 0.3,
+      });
+    } else if (id === "venus") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0xd9a441, roughness: 0.52, metalness: 0.02,
+        emissive: 0x8a4f16, emissiveIntensity: 0.18,
+      });
+    } else if (id === "mars") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0xb74f30, roughness: 0.94, metalness: 0.03,
+        emissive: 0x4a160d, emissiveIntensity: 0.22,
+      });
+    } else if (id === "jupiter") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0xd8ac83, roughness: 0.7, metalness: 0,
+        emissive: 0x6c3f2c, emissiveIntensity: 0.16,
+      });
+    } else if (id === "saturn") {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0xdcca96, roughness: 0.62, metalness: 0,
+        emissive: 0x725d2d, emissiveIntensity: 0.14,
+      });
+    } else {
+      // Kepler home planet
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x47758c,
+        roughness: 0.78,
+        metalness: 0.05,
+        emissive: 0x102b3a,
+        emissiveIntensity: 0.32,
+        transparent: id !== "kepler",
+        opacity: id === "kepler" ? 1 : 0.38,
+        fog: id !== "kepler",
       });
     }
+
+    if (!body.procedural && ["venus", "mars", "jupiter", "saturn"].includes(id) && mat instanceof THREE.MeshStandardMaterial) {
+      mat.color.set(0xffffff);
+      mat.map = planetTexture(body);
+      mat.bumpMap = planetBumpTexture(body);
+      mat.bumpScale = id === "mars" ? 2.6 : id === "venus" ? 0.9 : 0.65;
+      hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
+    } else if (!body.procedural && ["mercury", "earth"].includes(id) && mat instanceof THREE.MeshStandardMaterial) {
+      hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
+    }
+
+    // High-poly planetary sphere (96x64 for procedural exoplanets, 128x96 for core solar bodies)
+    const segW = body.procedural ? 96 : 128;
+    const segH = body.procedural ? 64 : 96;
+    const geo = new THREE.SphereGeometry(body.radius, segW, segH);
+    const surfaceMesh = new THREE.Mesh(geo, mat);
+    // The GLTF includes clouds beyond its terrain: keep the backup under the crust.
+    if (id === "kepler") surfaceMesh.scale.setScalar(0.98);
+    surfaceMesh.castShadow = !body.procedural;
+    surfaceMesh.receiveShadow = !body.procedural;
+    surfaceMesh.frustumCulled = true;
+
+    // Atmospheric Rayleigh scattering blending shell (FrontSide Fresnel horizon limb for procedural exoplanets)
+    const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.012 : 1.018), 72, 48);
+    const rayleighMat = body.procedural
+      ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
+      : new THREE.MeshBasicMaterial({
+          color: id === "kepler" ? 0x1b3547 : body.atmosphereColor,
+          transparent: true,
+          opacity: id === "kepler" ? 0.04 : 0.14,
+          fog: id !== "kepler",
+          depthWrite: false,
+          side: THREE.FrontSide,
+        });
+    const rayleighMesh = new THREE.Mesh(rayleighGeo, rayleighMat);
+    rayleighMesh.renderOrder = 2;
+    rayleighMesh.frustumCulled = true;
+
+    // Fresnel atmospheric limb scattering halo
+    const atmoGeo = new THREE.SphereGeometry(body.atmosphereRadius, 72, 48);
+    const atmoMat = buildAtmosphereMaterial(
+      body.atmosphereColor,
+      id === "kepler" ? 0.35 : 0.68,
+      id !== "kepler",
+    );
+    const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+    if (id === "kepler") atmoMesh.scale.setScalar((body.radius * 1.06) / body.atmosphereRadius);
+    atmoMesh.frustumCulled = true;
+
+    let cloudMesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | undefined;
+    if (body.hasClouds) {
+      cloudMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(body.radius * 1.024, 72, 48),
+        buildPlanetCloudMaterial({
+          seed: body.seed,
+          opacity: body.biome === "ringed_giant" ? 0.42 : 0.72,
+          tint: body.biome === "cryo_ice" ? 0xe0f5ff : 0xf4f9ff,
+        }),
+      );
+      cloudMesh.name = `${id}-clouds`;
+      cloudMesh.frustumCulled = true;
+      pGroup.add(cloudMesh);
+    }
+
+    const rings = body.hasRings ? buildPlanetaryRings(body) : undefined;
+    if (rings) pGroup.add(rings);
+    for (const landmark of body.landmarks) pGroup.add(buildLandmark(body, landmark));
+
+    // The fallback must exist from frame zero, before downloaded detail arrives.
+    pGroup.add(surfaceMesh, rayleighMesh, atmoMesh);
+
+    // Planetary orbital ring line
+    let orbitRing: THREE.Mesh | undefined;
+    const orbitDist = Math.hypot(body.position.x, body.position.z);
+    if (orbitDist > 100) {
+      const ringGeo = new THREE.RingGeometry(orbitDist - 4, orbitDist + 4, 96);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: body.atmosphereColor,
+        transparent: true,
+        opacity: body.procedural ? 0.08 : 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      orbitRing = new THREE.Mesh(ringGeo, ringMat);
+      orbitRing.rotation.x = Math.PI / 2;
+      orbitRing.frustumCulled = true;
+      this.systemGroup.add(orbitRing);
+    }
+
+    this.systemGroup.add(pGroup);
+    this.planets.set(id, {
+      body,
+      group: pGroup,
+      surfaceMesh,
+      atmosphereMesh: atmoMesh,
+      rayleighMesh,
+      cloudMesh,
+      orbitRing,
+      rings,
+    });
   }
 
   /**
@@ -706,6 +793,10 @@ export class InterplanetarySystem {
       }
       if (entry.portal) entry.portal.material.uniforms.time.value += dt;
       if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;
+      if (entry.cloudMesh) {
+        entry.cloudMesh.material.uniforms.time.value += dt;
+        entry.cloudMesh.rotation.y += rotationStep * 1.25;
+      }
       entry.group.visible = true; // All planets must remain visible through frustum culling
       entry.group.frustumCulled = true;
       entry.surfaceMesh.visible = true;
@@ -721,8 +812,12 @@ export class InterplanetarySystem {
       if (entry.rayleighMesh) {
         entry.rayleighMesh.visible = true;
         entry.rayleighMesh.frustumCulled = true;
-        const mat = entry.rayleighMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = (id === "kepler" ? 0.04 : 0.14) * rayleighBlend;
+        if (entry.rayleighMesh.material instanceof THREE.ShaderMaterial && entry.rayleighMesh.material.uniforms?.intensity) {
+          entry.rayleighMesh.material.uniforms.intensity.value = THREE.MathUtils.lerp(0.68, 0.92, rayleighBlend);
+        } else {
+          const mat = entry.rayleighMesh.material as THREE.MeshBasicMaterial;
+          mat.opacity = (id === "kepler" ? 0.04 : 0.14) * rayleighBlend;
+        }
       }
       if (entry.atmosphereMesh) {
         entry.atmosphereMesh.visible = true;

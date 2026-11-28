@@ -32,6 +32,7 @@ import {
   celestialCapture,
   geodesicArcDistance,
   projectToSphere,
+  syncCosmosSeed,
   type SpaceshipKind,
 } from "./celestial";
 import { celestialFlightFrame } from "./celestial-flight";
@@ -450,6 +451,7 @@ function tickWarpGates(sim: SimulationHost, previous: Vec, inputs: Map<string, I
 }
 
 export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
+  syncCosmosSeed(sim.s.seed);
   if (tickFighterRecall(sim)) return;
   const s = sim.s.adventure.ship;
   const previous = { x: s.x, y: s.y, z: s.z };
