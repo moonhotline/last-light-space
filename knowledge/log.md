@@ -61,3 +61,4 @@
 | 2026-11-28 14:29 | PR #49 (b296522) | moonhotline | 全库/配置同步 | chore(arch): harden guardrails, throttle room chat, fix runtime edge cases, and  |
 | 2026-11-28 14:31 | Commit ba4c314 | moonhotline | 全库/配置同步 | chore(arch): harden guardrails, throttle room chat, fix runtime edge cases, and  |
 | 2026-11-28 15:31 | PR #50 (93a1b6b) | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(space-escape): meshopt asset compression, baked PBR home planet visuals, an |
+| 2026-11-28 15:34 | Commit 626a530 | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(space-escape): meshopt asset compression, baked PBR home planet visuals, an |
