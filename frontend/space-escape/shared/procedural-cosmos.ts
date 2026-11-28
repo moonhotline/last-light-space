@@ -4,6 +4,8 @@
  * physics gravity capture, landing/disembark, and Three.js rendering stay 100% aligned.
  */
 import { HOME_PLANET_SPHERE } from "./home-planet";
+import { celestialSurfaceRadiusAt } from "./cosmos-genesis";
+import { equilibriumTemperatureK, keplerOrbitalPeriod, rocheLimit } from "./physics-laws";
 
 export interface Vec3 {
   x: number;
@@ -54,6 +56,9 @@ export interface CelestialBody {
   biome?: ProceduralBiome;
   accentColor?: number;
   hasClouds?: boolean;
+  equilibriumTempK?: number;
+  orbitalPeriodSec?: number;
+  rocheOuterRadius?: number;
 }
 
 export const DEFAULT_COSMOS_SEED = 2026;
@@ -267,8 +272,14 @@ export function generateSeededPlanets(
     const atmosphereRadius = Math.round(radius * range(rng, 1.32, 1.44));
     const gravity = Number(range(rng, preset.gravityRange[0], preset.gravityRange[1]).toFixed(2));
     const hasRings = rng() < preset.ringChance;
+    // Roche limit bounds physically stable planetary ring disks: d_Roche = 2.44 * R * (rho_p / rho_s)^(1/3)
+    const rocheOuterRadius = Math.round(
+      rocheLimit(radius, preset.biome === "ringed_giant" ? 1.25 : 1.55, 0.9),
+    );
     const ringInnerRadius = hasRings ? Math.round(radius * 1.48) : undefined;
-    const ringOuterRadius = hasRings ? Math.round(radius * range(rng, 2.15, 2.55)) : undefined;
+    const ringOuterRadius = hasRings
+      ? Math.round(Math.min(rocheOuterRadius, radius * range(rng, 2.15, 2.55)))
+      : undefined;
     const footprint = ringOuterRadius ? Math.max(atmosphereRadius, ringOuterRadius) : atmosphereRadius;
 
     // Place across 360-degree deep-space orbital sectors with guaranteed collision clearance
@@ -306,6 +317,23 @@ export function generateSeededPlanets(
       },
     ];
 
+    const orbitalDist = Math.hypot(pos.x, pos.y, pos.z);
+    const biomeAlbedo: Record<ProceduralBiome, { albedo: number; greenhouse: number }> = {
+      oceanic: { albedo: 0.31, greenhouse: 32 },
+      arid_canyon: { albedo: 0.26, greenhouse: 12 },
+      cryo_ice: { albedo: 0.68, greenhouse: 6 },
+      volcanic: { albedo: 0.14, greenhouse: 360 },
+      emerald_biosphere: { albedo: 0.29, greenhouse: 36 },
+      ringed_giant: { albedo: 0.45, greenhouse: 18 },
+    };
+    const thermal = biomeAlbedo[preset.biome];
+    const equilibriumTempK = equilibriumTemperatureK(
+      orbitalDist,
+      thermal.albedo,
+      thermal.greenhouse,
+    );
+    const orbitalPeriodSec = Math.round(keplerOrbitalPeriod(orbitalDist, 2.4e11));
+
     const body: CelestialBody = {
       id,
       name: `${prefix}-${roman} (${preset.labelZh})`,
@@ -319,13 +347,28 @@ export function generateSeededPlanets(
       atmosphereColor: preset.atmosphereColor,
       unlocked: true,
       landable: true,
-      landingSite: { x: pos.x, y: pos.y + radius + 5, z: pos.z },
+      landingSite: {
+        x: pos.x,
+        y:
+          pos.y +
+          celestialSurfaceRadiusAt(
+            { radius, biome: preset.biome, seed: planetSeed, procedural: true },
+            0,
+            1,
+            0,
+          ) +
+          5,
+        z: pos.z,
+      },
       rotationSpeed: Number((range(rng, 0.018, 0.055) * (rng() < 0.25 ? -1 : 1)).toFixed(4)),
       landmarks,
       procedural: true,
       seed: planetSeed,
       biome: preset.biome,
       hasClouds: preset.hasClouds,
+      equilibriumTempK,
+      orbitalPeriodSec,
+      rocheOuterRadius,
       ...(hasRings
         ? {
             hasRings: true,

@@ -26,6 +26,7 @@ import {
   planetTexture,
 } from "./celestial-visuals";
 import { celestialFlightFrame } from "../shared/celestial-flight";
+import { exoplanetRelief } from "../shared/cosmos-genesis";
 import { CAVE_POS, MINERAL_OUTCROPS } from "../shared/colliders";
 import { groundAt, HALF } from "../shared/map";
 import type { AdventureShip } from "../shared/types";
@@ -610,10 +611,26 @@ export class InterplanetarySystem {
       hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
     }
 
-    // High-poly planetary sphere (96x64 for procedural exoplanets, 128x96 for core solar bodies)
+    // High-poly planetary sphere (96x64 for procedural exoplanets with true 3D biome displacement)
     const segW = body.procedural ? 96 : 128;
     const segH = body.procedural ? 64 : 96;
     const geo = new THREE.SphereGeometry(body.radius, segW, segH);
+    if (body.procedural) {
+      const posAttr = geo.getAttribute("position");
+      for (let i = 0; i < posAttr.count; i++) {
+        const px = posAttr.getX(i);
+        const py = posAttr.getY(i);
+        const pz = posAttr.getZ(i);
+        const len = Math.hypot(px, py, pz) || 1;
+        const nx = px / len;
+        const ny = py / len;
+        const nz = pz / len;
+        const displacedR = body.radius + exoplanetRelief(body, nx, ny, nz);
+        posAttr.setXYZ(i, nx * displacedR, ny * displacedR, nz * displacedR);
+      }
+      posAttr.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
     const surfaceMesh = new THREE.Mesh(geo, mat);
     // The GLTF includes clouds beyond its terrain: keep the backup under the crust.
     if (id === "kepler") surfaceMesh.scale.setScalar(0.98);
@@ -621,8 +638,8 @@ export class InterplanetarySystem {
     surfaceMesh.receiveShadow = !body.procedural;
     surfaceMesh.frustumCulled = true;
 
-    // Atmospheric Rayleigh scattering blending shell (FrontSide Fresnel horizon limb for procedural exoplanets)
-    const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.012 : 1.018), 72, 48);
+    // Atmospheric Rayleigh scattering blending shell (raised outside clamped +0.078*R 3D peaks)
+    const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
     const rayleighMat = body.procedural
       ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
       : new THREE.MeshBasicMaterial({
@@ -651,7 +668,7 @@ export class InterplanetarySystem {
     let cloudMesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | undefined;
     if (body.hasClouds) {
       cloudMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(body.radius * 1.024, 72, 48),
+        new THREE.SphereGeometry(body.radius * (body.procedural ? 1.105 : 1.024), 72, 48),
         buildPlanetCloudMaterial({
           seed: body.seed,
           opacity: body.biome === "ringed_giant" ? 0.42 : 0.72,
@@ -785,11 +802,15 @@ export class InterplanetarySystem {
     // STRICT RULE: NEVER set visible = false in surface mode! All planets remain visible and rely on frustum culling.
     for (const [id, entry] of this.planets) {
       const rotationStep = (entry.body.rotationSpeed ?? 0.08) * dt;
-      entry.surfaceMesh.rotation.y += rotationStep;
-      if (entry.highDetail) entry.highDetail.rotation.y += rotationStep;
-      for (const child of entry.group.children) {
-        // Landmarks rotate about the same center as the textured crust.
-        if (child.name.startsWith("landmark-")) child.rotation.y += rotationStep;
+      // Keep displaced 3D procedural crusts & landmarks aligned with world-space physics relief;
+      // clouds continue rotating overhead.
+      if (!entry.body.procedural) {
+        entry.surfaceMesh.rotation.y += rotationStep;
+        if (entry.highDetail) entry.highDetail.rotation.y += rotationStep;
+        for (const child of entry.group.children) {
+          // Landmarks rotate about the same center as the textured crust.
+          if (child.name.startsWith("landmark-")) child.rotation.y += rotationStep;
+        }
       }
       if (entry.portal) entry.portal.material.uniforms.time.value += dt;
       if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;

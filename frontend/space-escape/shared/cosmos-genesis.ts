@@ -1,0 +1,204 @@
+/**
+ * Cosmological Singularity Genesis & 3D Exoplanet Morphology (DOM-free SSOT).
+ *
+ * Models universe evolution from an inflationary singularity through nebula accretion,
+ * planetesimal bombardment, radiative cooling, and biosphere emergence, plus deterministic
+ * 3D spherical topographic relief shared by both physics and rendering.
+ */
+
+import { fbm3, ridged3 } from "./home-planet";
+
+export type CosmicEpoch =
+  | "singularity"
+  | "nebula"
+  | "protoplanets"
+  | "cooling"
+  | "biosphere";
+
+export interface GenesisState {
+  progress: number; // [0, 1]
+  epoch: CosmicEpoch;
+  epochLabel: string;
+  cosmicAgeText: string;
+  formulaText: string;
+  temperatureK: number;
+  scaleFactor: number; // Normalized cosmic expansion a(t) in [0.02, 1]
+  ringEmergence: number; // [0, 1]
+  biosphereMaturity: number; // [0, 1]
+  done: boolean;
+}
+
+/** Structural shape needed to evaluate 3D spherical surface relief without cyclic imports. */
+export interface ProceduralBodyShape {
+  radius: number;
+  biome?: string;
+  seed?: number;
+  procedural?: boolean;
+}
+
+export const DEFAULT_GENESIS_DURATION_SEC = 5.5;
+
+/** Hard relief amplitude bounds as fractions of base radius (guarantees zero atmosphere/cloud clipping). */
+export const EXOPLANET_MIN_RELIEF_FRAC = -0.06;
+export const EXOPLANET_MAX_RELIEF_FRAC = 0.078;
+
+function clamp01(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return v >= 1 ? 1 : v;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  if (e1 === e0) return x >= e1 ? 1 : 0;
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Evaluate deterministic Singularity Big Bang evolution state at `elapsedSec`.
+ */
+export function evaluateGenesisProgress(
+  elapsedSec: number,
+  durationSec = DEFAULT_GENESIS_DURATION_SEC,
+): GenesisState {
+  const safeDuration = Number.isFinite(durationSec) ? Math.max(0.5, durationSec) : DEFAULT_GENESIS_DURATION_SEC;
+  const safeElapsed = Number.isFinite(elapsedSec) ? Math.max(0, elapsedSec) : 0;
+  const progress = clamp01(safeElapsed / safeDuration);
+
+  // Inflationary expansion a(t) and radiation-era cooling T(t) ~ T0 * a(t)^-1
+  const scaleFactor = 0.02 + 0.98 * (1 - Math.exp(-4.8 * progress)) / (1 - Math.exp(-4.8));
+  const temperatureK = Math.round(2.73 + 1.4e6 * Math.pow(1 - progress, 4.2) + 260 * (1 - progress * 0.5));
+  const ringEmergence = smoothstep(0.42, 0.78, progress);
+  const biosphereMaturity = smoothstep(0.76, 1.0, progress);
+
+  let epoch: CosmicEpoch;
+  let epochLabel: string;
+  let cosmicAgeText: string;
+  let formulaText: string;
+
+  if (progress < 0.18) {
+    epoch = "singularity";
+    epochLabel = "I · 奇点暴胀 // INFLATIONARY SINGULARITY";
+    cosmicAgeText = "t = 10^-32 s";
+    formulaText = "a(t) ∝ exp(H·t) · ρ → ∞";
+  } else if (progress < 0.44) {
+    epoch = "nebula";
+    epochLabel = "II · 星云吸积 // JEANS NEBULA COLLAPSE";
+    cosmicAgeText = "t = 3.8 × 10^8 yr";
+    formulaText = "M_J = (5kT / Gμ)^3/2 · (3 / 4πρ)^1/2";
+  } else if (progress < 0.7) {
+    epoch = "protoplanets";
+    epochLabel = "III · 原行星吸积与星环 // ROCHE ACCRETION";
+    cosmicAgeText = "t = 4.6 × 10^9 yr";
+    formulaText = "d_Roche = 2.44 · R_p · (ρ_p / ρ_s)^1/3";
+  } else if (progress < 0.88) {
+    epoch = "cooling";
+    epochLabel = "IV · 地壳冷却与大气凝结 // RADIATIVE EQUILIBRIUM";
+    cosmicAgeText = "t = 8.2 × 10^9 yr";
+    formulaText = "T_eq = T_* · √(R_* / 2d) · (1 - A)^1/4";
+  } else {
+    epoch = "biosphere";
+    epochLabel = "V · 万物生长 // LIVING BIOSPHERE";
+    cosmicAgeText = "t = 13.8 × 10^9 yr";
+    formulaText = "g(r) = GM / r² · v_esc = √(2GM / r)";
+  }
+
+  return {
+    progress,
+    epoch,
+    epochLabel,
+    cosmicAgeText,
+    formulaText,
+    temperatureK,
+    scaleFactor,
+    ringEmergence,
+    biosphereMaturity,
+    done: progress >= 1,
+  };
+}
+
+/**
+ * Deterministic 3D spherical topographic relief (meters) for any procedural exoplanet.
+ * Clamped to [EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC] * radius so
+ * displaced peaks never pierce atmosphere or cloud layers.
+ */
+export function exoplanetRelief(
+  body: ProceduralBodyShape,
+  nx: number,
+  ny: number,
+  nz: number,
+): number {
+  if (!body.procedural) return 0;
+  const r = Math.max(1, body.radius);
+  const s = ((body.seed ?? 2026) % 997) * 0.137;
+  const sx = nx * 2.4 + s;
+  const sy = ny * 2.4 - s * 0.61;
+  const sz = nz * 2.4 + s * 0.37;
+
+  const base = fbm3(sx, sy, sz, 4); // [-1, 1]
+  const ridges = ridged3(sx * 1.7 + 4.1, sy * 1.7 - 2.9, sz * 1.7 + 1.3, 4); // [0, 1]
+  const fine = fbm3(nx * 9.5 + s, ny * 9.5, nz * 9.5 - s, 2);
+
+  let rawFrac: number;
+  switch (body.biome) {
+    case "volcanic": {
+      // Dramatic basaltic calderas, jagged peaks, and recessed magma rifts
+      const rift = smoothstep(0.18, 0.0, Math.abs(base + 0.12));
+      rawFrac = Math.pow(ridges, 1.8) * 0.068 + base * 0.016 - rift * 0.042 + fine * 0.006;
+      break;
+    }
+    case "arid_canyon": {
+      // Terraced mesas and deep carved tectonic canyon networks
+      const terrace = Math.floor((base * 0.5 + 0.5) * 4) / 4;
+      const canyon = smoothstep(0.14, 0.0, Math.abs(base));
+      rawFrac = (terrace - 0.35) * 0.055 + ridges * 0.026 - canyon * 0.046 + fine * 0.005;
+      break;
+    }
+    case "cryo_ice": {
+      // Fractured glacial shelves, ridged pressure crests, and impact bowls
+      const crack = smoothstep(0.1, 0.0, Math.abs(base - 0.18));
+      rawFrac = Math.pow(ridges, 2.2) * 0.048 + base * 0.015 - crack * 0.036 + fine * 0.005;
+      break;
+    }
+    case "oceanic": {
+      // Smooth recessed ocean basin with sharp volcanic island chains
+      const land = smoothstep(0.08, 0.32, base);
+      rawFrac = -0.018 * (1 - land) + land * (0.02 + Math.pow(ridges, 1.6) * 0.054) + fine * 0.004 * land;
+      break;
+    }
+    case "emerald_biosphere": {
+      // Rolling continents, highlands, and alpine mountain belts
+      const land = smoothstep(-0.1, 0.22, base);
+      rawFrac = -0.022 * (1 - land) + land * (0.02 + base * 0.018 + Math.pow(ridges, 1.7) * 0.048) + fine * 0.004;
+      break;
+    }
+    case "ringed_giant": {
+      // Authentic centrifugal oblate spheroid flattening (equatorial bulge + polar compression)
+      const equatorialBulge = (1 - ny * ny) * 0.048 - ny * ny * 0.042;
+      const zonalBands = Math.sin(ny * 18 + s) * 0.004;
+      rawFrac = equatorialBulge + zonalBands;
+      break;
+    }
+    default:
+      rawFrac = base * 0.025 + ridges * 0.03;
+  }
+
+  return r * clamp(rawFrac, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);
+}
+
+/** Canonical physical surface radius (meters) along unit normal (nx, ny, nz) for any celestial body. */
+export function celestialSurfaceRadiusAt(
+  body: ProceduralBodyShape,
+  nx: number,
+  ny: number,
+  nz: number,
+): number {
+  return body.procedural ? body.radius + exoplanetRelief(body, nx, ny, nz) : body.radius;
+}
+
+/** Alias for procedural exoplanet surface radius along unit normal (nx, ny, nz). */
+export const exoplanetSurfaceRadiusAt = celestialSurfaceRadiusAt;

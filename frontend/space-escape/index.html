@@ -80,6 +80,21 @@
               value="探索员"
               autocomplete="nickname"
           /></label>
+          <div id="soloSeedForm" class="seed-field-row">
+            <label class="field seed-field"
+              ><span>宇宙种子</span
+              ><input
+                id="cosmosSeed"
+                type="number"
+                min="1"
+                max="999999999"
+                value="2026"
+                autocomplete="off"
+            /></label>
+            <button id="randomizeSeed" class="secondary seed-rand-btn" type="button" title="随机生成宇宙种子">
+              随机
+            </button>
+          </div>
           <div id="coopForm" hidden>
             <label class="field"
               >房间编号<input
@@ -92,6 +107,9 @@
             </button>
           </div>
           <button id="launch" class="primary" disabled>正在准备星球</button>
+          <button id="launchGenesis" class="secondary genesis-btn" type="button" disabled>
+            从奇点创世演化
+          </button>
           <p id="entryStatus" role="status">正在载入地形与星空…</p>
         </div>
         <div class="mission-spec">
@@ -472,6 +490,24 @@
         </button>
       </div>
     </section>
+    <div
+      id="genesisOverlay"
+      class="genesis-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="奇点创世演化"
+      hidden
+    >
+      <canvas id="genesisCanvas" aria-hidden="true"></canvas>
+      <div class="genesis-hud">
+        <p id="genesisSeedLabel" class="genesis-seed">COSMOS SEED // 2026</p>
+        <h2 id="genesisEpoch">I · 奇点暴胀 // INFLATIONARY SINGULARITY</h2>
+        <p id="genesisAge" class="genesis-age">t = 10^-32 s</p>
+        <code id="genesisFormula" class="genesis-formula">a(t) ∝ exp(H·t)</code>
+        <progress id="genesisProgress" max="1" value="0"></progress>
+        <button id="skipGenesis" class="secondary" type="button">跳过进入星球 · Space / Esc</button>
+      </div>
+    </div>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

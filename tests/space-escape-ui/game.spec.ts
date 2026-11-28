@@ -154,3 +154,34 @@ test("shared origin creates a room and solo mode stays available without a room 
   await page.locator("#launch").click();
   await expect(page.locator("body")).toHaveAttribute("data-phase", "active");
 });
+
+test("singularity genesis evolution launches seeded cosmos and skips cleanly", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#world")).toHaveAttribute("data-ready", "true");
+  await expect(page.locator("#launchGenesis")).toBeEnabled();
+  const seedBox = await page.locator("#cosmosSeed").boundingBox();
+  const randBox = await page.locator("#randomizeSeed").boundingBox();
+  expect(seedBox && randBox).toBeTruthy();
+  expect(Math.abs(seedBox!.y + seedBox!.height - (randBox!.y + randBox!.height))).toBeLessThanOrEqual(2);
+  expect(seedBox!.width).toBeGreaterThan(randBox!.width);
+  await page.locator("#cosmosSeed").fill("7749");
+  await page.locator("#launchGenesis").click();
+
+  await expect(page.locator("#genesisOverlay")).toBeVisible();
+  await expect(page.locator("#genesisSeedLabel")).toContainText("7749");
+  await expect(page.locator("#genesisFormula")).not.toBeEmpty();
+  await page.locator("#skipGenesis").click();
+
+  await expect(page.locator("#genesisOverlay")).toBeHidden();
+  await expect(page.locator("body")).toHaveAttribute("data-phase", "active");
+  expect(await page.evaluate(() => (window as any).__lastLight.seed())).toBe(7749);
+  expect(errors).toEqual([]);
+});
