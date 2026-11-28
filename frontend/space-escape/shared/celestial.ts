@@ -7,52 +7,45 @@ import {
   DEFAULT_PROCEDURAL_PLANET_COUNT,
   generateSeededPlanets,
   normalizeCosmosSeed,
+  type CelestialBody,
+  type CelestialLandmark,
   type ProceduralBiome,
+  type Vec3,
 } from "./procedural-cosmos";
 
-export { DEFAULT_COSMOS_SEED, generateSeededPlanets, normalizeCosmosSeed, type ProceduralBiome };
+export {
+  DEFAULT_COSMOS_SEED,
+  generateSeededPlanets,
+  normalizeCosmosSeed,
+  type CelestialBody,
+  type CelestialLandmark,
+  type ProceduralBiome,
+  type Vec3,
+};
 
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
+/**
+ * Canonical horizon warp gate IDs in clockwise traversal order.
+ * Order is load-bearing: `tickWarpGates` maps each gate to the next entry in this tuple.
+ */
+export const WARP_GATE_IDS = [
+  "warpgate",
+  "warpgate_east",
+  "warpgate_south",
+  "warpgate_west",
+] as const;
 
-/** Body-local spherical coordinates in degrees; longitude zero faces +Z. */
-export interface CelestialLandmark {
-  id: string;
-  name: string;
-  kind: "basin" | "mountain" | "canyon" | "storm" | "plateau" | "portal";
-  latitude: number;
-  longitude: number;
-  size: number; // Visual footprint in meters
-  color: number;
-}
+export type WarpGateId = (typeof WARP_GATE_IDS)[number];
 
-export interface CelestialBody {
-  id: string;
-  name: string;
-  subtitle: string;
-  radius: number; // Base spherical radius in meters
-  atmosphereRadius: number; // Karman line / atmospheric limit
-  gravity: number; // Surface gravity m/s^2
-  position: Vec3; // Global space coordinates in solar system
-  color: number;
-  atmosphereColor: number;
-  unlocked: boolean;
-  landingSite: Vec3; // Default spherical surface coordinate
-  landmarks: readonly CelestialLandmark[];
-  rotationSpeed?: number; // Radians/second; negative means retrograde rotation
-  landable?: boolean; // Megastructures have no spherical collision surface
-  hasRings?: boolean;
-  ringInnerRadius?: number;
-  ringOuterRadius?: number;
-  ringColor?: number;
-  procedural?: boolean;
-  seed?: number;
-  biome?: ProceduralBiome;
-  accentColor?: number;
-  hasClouds?: boolean;
+const WARP_GATE_YAW: Record<WarpGateId, number> = {
+  warpgate: 0,
+  warpgate_east: -Math.PI / 2,
+  warpgate_south: Math.PI,
+  warpgate_west: Math.PI / 2,
+};
+
+/** Canonical Y-axis rotation for each horizon warp gate frame. */
+export function warpGateYaw(id: string): number {
+  return Object.hasOwn(WARP_GATE_YAW, id) ? WARP_GATE_YAW[id as WarpGateId] : 0;
 }
 
 /** Authored core solar system catalog (immutable baseline). */

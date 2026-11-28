@@ -3,11 +3,24 @@
  * Pure mathematical catalog generation with zero DOM/WebGL coupling so simulation,
  * physics gravity capture, landing/disembark, and Three.js rendering stay 100% aligned.
  */
-import type { CelestialBody, CelestialLandmark, Vec3 } from "./celestial";
 import { HOME_PLANET_SPHERE } from "./home-planet";
 
-export const DEFAULT_COSMOS_SEED = 2026;
-export const DEFAULT_PROCEDURAL_PLANET_COUNT = 8;
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Body-local spherical coordinates in degrees; longitude zero faces +Z. */
+export interface CelestialLandmark {
+  id: string;
+  name: string;
+  kind: "basin" | "mountain" | "canyon" | "storm" | "plateau" | "portal";
+  latitude: number;
+  longitude: number;
+  size: number; // Visual footprint in meters
+  color: number;
+}
 
 export type ProceduralBiome =
   | "oceanic"
@@ -16,6 +29,35 @@ export type ProceduralBiome =
   | "volcanic"
   | "emerald_biosphere"
   | "ringed_giant";
+
+export interface CelestialBody {
+  id: string;
+  name: string;
+  subtitle: string;
+  radius: number; // Base spherical radius in meters
+  atmosphereRadius: number; // Karman line / atmospheric limit
+  gravity: number; // Surface gravity m/s^2
+  position: Vec3; // Global space coordinates in solar system
+  color: number;
+  atmosphereColor: number;
+  unlocked: boolean;
+  landingSite: Vec3; // Default spherical surface coordinate
+  landmarks: readonly CelestialLandmark[];
+  rotationSpeed?: number; // Radians/second; negative means retrograde rotation
+  landable?: boolean; // Megastructures have no spherical collision surface
+  hasRings?: boolean;
+  ringInnerRadius?: number;
+  ringOuterRadius?: number;
+  ringColor?: number;
+  procedural?: boolean;
+  seed?: number;
+  biome?: ProceduralBiome;
+  accentColor?: number;
+  hasClouds?: boolean;
+}
+
+export const DEFAULT_COSMOS_SEED = 2026;
+export const DEFAULT_PROCEDURAL_PLANET_COUNT = 8;
 
 interface BiomePreset {
   biome: ProceduralBiome;
