@@ -5,14 +5,14 @@ import {
   adventurePlayer,
   interactAdventure,
   tickShip,
-  tickDrones,
   tool,
 } from "./adventure";
 import { type ItemId } from "./adventure-data";
 import { MovementWorld } from "./physics";
 import { EcosystemController } from "./npc-ecosystem";
 import { SOLAR_SYSTEM, celestialCapture, normalizeCosmosSeed, syncCosmosSeed } from "./celestial";
-import { eyePosition, playerUp } from "./surface";
+import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, isOnHomeNorthCap } from "./home-planet";
+import { eyePosition, playerUp, surfaceOrientation } from "./surface";
 import {
   SPAWN,
   BEACON_SITES,
@@ -36,7 +36,7 @@ export class Simulation {
   physics = new MovementWorld();
   queues = new Map<string, Input[]>();
   latest = new Map<string, Input>();
-  private ecosystem: EcosystemController;
+  ecosystem: EcosystemController;
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
   s: Snapshot;
   constructor(seed = Math.floor(Math.random() * 100000) + 1) {
@@ -321,12 +321,27 @@ export class Simulation {
       if (i.interact && p.seat < 0) interactions.add(p.id);
     }
     this.physics.step();
-    tickDrones(this);
-    s.npcs = this.ecosystem.tick(DT, s.time, s.players);
+    s.npcs = this.ecosystem.tick(DT, s.time, s.players, this);
     this.physics.syncDynamicEntities(s.adventure, s.time);
     for (const p of s.players) {
       if (p.seat >= 0) continue;
-      if (!p.planet && (p.y < groundAt(p.x, p.z) - 8 || p.y < -100)) this.respawn(p);
+      if (!p.planet) {
+        if (isOnHomeNorthCap(p, 16)) {
+          if (p.y < groundAt(p.x, p.z) - 12) this.respawn(p);
+        } else {
+          // Anywhere outside the north-polar cap/collar transitions seamlessly
+          // onto spherical home-globe walking instead of teleporting back.
+          const hc = HOME_PLANET_SPHERE.center;
+          const hDist = Math.hypot(p.x - hc.x, p.y - hc.y, p.z - hc.z);
+          if (hDist < HOME_PLANET_SPHERE.radius - 300) {
+            this.respawn(p);
+          } else if (hDist <= HOME_PLANET_SPHERE.atmosphereRadius + 280) {
+            p.planet = HOME_GLOBE_ID;
+            const q = surfaceOrientation(p);
+            p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
+          }
+        }
+      }
       if (p.comboUntil < s.time) p.combo = 0;
       if (s.earthAt < 0 && p.z < 260) {
         s.earthAt = s.time;

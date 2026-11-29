@@ -93,7 +93,6 @@ export class AdventureView {
   ship = new THREE.Group();
   nodes: THREE.Group[] = [];
   clues: THREE.Group[] = [];
-  drones: THREE.Group[] = [];
   ropes = new Map<string, THREE.Line>();
   private readonly traceGeometry = new THREE.CylinderGeometry(1, 0.24, 1, 6);
   private readonly spareTracers: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>[] = [];
@@ -120,16 +119,15 @@ export class AdventureView {
   async load() {
     const loader = createGltfLoader();
     const load = (url: string) => loadGltfWithRetry(loader, url);
-    const [ship, lab, drone, crateGltf, coreGltf, obeliskGltf, mineralGltf] = await Promise.all([
+    const [ship, lab, crateGltf, coreGltf, obeliskGltf, mineralGltf] = await Promise.all([
       load(SPAWN_FLEET.light_fighter.asset),
       load("/assets/dawn-lab.glb"),
-      load("/assets/drone.glb"),
       load("/assets/crate.glb").catch(() => null),
       load("/assets/core.glb").catch(() => null),
       load("/assets/obelisk.glb").catch(() => null),
       load("/assets/models/minerals/scene.gltf").catch(() => null),
     ]);
-    [lab.scene, drone.scene, crateGltf?.scene, coreGltf?.scene, obeliskGltf?.scene, mineralGltf?.scene].forEach((root) => {
+    [lab.scene, crateGltf?.scene, coreGltf?.scene, obeliskGltf?.scene, mineralGltf?.scene].forEach((root) => {
       if (!root) return;
       root.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -284,14 +282,11 @@ export class AdventureView {
       this.scene.add(g);
       this.nodes.push(g);
     }
-    for (let i = 0; i < 3; i++) {
-      const g = drone.scene.clone(true);
-      g.scale.setScalar(2.3);
-      this.drones.push(g);
-      this.scene.add(g);
-    }
     this.buildGrove();
     this.buildOutpost();
+  }
+  spawnNpcProjectile(origin: Vec, target: Vec) {
+    this.spawnProjectile(origin, target, 0xff5533, 140, 3.0, 0.028, true);
   }
   private spawnProjectile(
     origin: Vec, target: Vec, color: number, speed: number, tail: number, width: number,
@@ -506,30 +501,6 @@ export class AdventureView {
       g.visible = n.readyAt <= s.time;
       if (this.changed("node" + id, n.hitId))
         this.burst(n, 12, n.item === "ore" ? 0x9ce7ed : 0xffc08a, 5);
-    });
-    a.drones.forEach((d, id) => {
-      const g = this.drones[id];
-      if (!g) return;
-      if (this.changed("drone" + id, d.hitId))
-        this.burst(
-          d,
-          d.hp ? 18 : 50,
-          d.hp ? 0xffcc99 : 0xff9857,
-          d.hp ? 7 : 18,
-        );
-      g.visible = d.hp > 0;
-      g.position.lerp(v(d), 1 - Math.exp(-dt * 18));
-      g.rotation.set(
-        Math.sin(t * 3 + id) * 0.05,
-        d.yaw + Math.PI,
-        d.mode === "stunned" ? Math.sin(t * 45) * 0.2 : 0,
-      );
-      if (this.changed("enemyShot" + id, d.shotId)) {
-        const start = new THREE.Vector3(d.x, d.y + 0.2, d.z);
-        const end = new THREE.Vector3(d.aim.x, d.aim.y, d.aim.z);
-        this.spawnProjectile(start, end, 0xff5533, 140, 3.0, 0.028, true);
-        if (me && Math.hypot(me.x - d.x, me.z - d.z) < 100) this.sound("enemy");
-      }
     });
     for (const p of s.players) {
       const own = p.id === me?.id,

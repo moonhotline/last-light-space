@@ -12,6 +12,20 @@ export const WORLD_SIZE = 3580;
 export const SEGMENTS = 512;
 export const CELL = WORLD_SIZE / SEGMENTS;
 export const HALF = WORLD_SIZE / 2;
+
+/**
+ * Canonical predicate for the authored Kepler north-polar basin volume.
+ * Uses `y > HOME_PLANET_SPHERE.center.y` so outer basin corners (where curved ground
+ * drops below y = -250) remain properly classified as inside the basin.
+ */
+export function isInHomeBasin(pos: Vec, margin = 10, maxAltitude = 650): boolean {
+  return (
+    Math.abs(pos.x) <= HALF - margin &&
+    Math.abs(pos.z) <= HALF - margin &&
+    pos.y > HOME_PLANET_SPHERE.center.y &&
+    pos.y <= maxAltitude
+  );
+}
 export const clamp = (v: number, lo = 0, hi = 1) =>
   Math.max(lo, Math.min(hi, v));
 export const smooth = (v: number) => {

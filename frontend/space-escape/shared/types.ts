@@ -18,6 +18,9 @@ export interface FighterRecall {
   landing: Vec;
   cruiseY: number;
   expires: number;
+  up?: Vec;
+  liftTarget?: Vec;
+  spherical?: boolean;
 }
 export interface ShipMotionContext {
   kind?: SpaceshipKind;
@@ -139,30 +142,31 @@ export interface ResourceNode extends Vec {
   readyAt: number;
   hitId: number;
 }
-export interface Drone extends Vec {
-  id: number;
-  hp: number;
-  yaw: number;
-  target: string;
-  mode: "patrol" | "charge" | "fire" | "stunned" | "dead";
-  timer: number;
-  hitId: number;
-  shotId: number;
-  aim: Vec;
-}
-export type EcosystemSpecies = "blerk" | "alien1" | "alien2";
+export type EcosystemSpecies = "blerk" | "alien1" | "alien2" | "explorer";
+export type NpcDisposition =
+  | "friendly"
+  | "curious"
+  | "indifferent"
+  | "skittish"
+  | "hostile";
 export type EcosystemBehavior =
   | "idle"
   | "forage"
   | "wander"
   | "curious"
+  | "follow"
   | "patrol"
   | "alert"
-  | "flee";
+  | "flee"
+  | "charge"
+  | "combat"
+  | "retreat"
+  | "stunned"
+  | "dead";
 export interface EcosystemNpc extends Vec {
   id: string;
   species: EcosystemSpecies;
-  /** null for home planet basin terrain; celestial body id (e.g. "exo_1", "mars") for spherical worlds */
+  /** null for north-polar basin; "home_globe" for outer home planet; celestial body id for solar/exoplanets */
   planet: string | null;
   vx: number;
   vy: number;
@@ -172,6 +176,13 @@ export interface EcosystemNpc extends Vec {
   /** [0.35, 1] grows smoothly after organism emerges */
   maturity: number;
   state: EcosystemBehavior;
+  name?: string;
+  disposition?: NpcDisposition;
+  hp?: number;
+  maxHp?: number;
+  hitId?: number;
+  attackId?: number;
+  aim?: Vec;
 }
 export interface AdventureShip extends Vec {
   kind?: SpaceshipKind;
@@ -204,7 +215,6 @@ export type Ship = AdventureShip;
 export interface Adventure {
   lore: number[];
   nodes: ResourceNode[];
-  drones: Drone[];
   ship: AdventureShip;
   completeAt: number;
 }

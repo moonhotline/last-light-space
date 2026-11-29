@@ -28,8 +28,9 @@ import {
 } from "./celestial-visuals";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { exoplanetRelief } from "../shared/cosmos-genesis";
+import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, homeSphereRadiusAt } from "../shared/home-planet";
 import { CAVE_POS, MINERAL_OUTCROPS } from "../shared/colliders";
-import { groundAt, HALF } from "../shared/map";
+import { groundAt, isInHomeBasin } from "../shared/map";
 import type { AdventureShip } from "../shared/types";
 import {
   ALIEN1_POS,
@@ -199,7 +200,7 @@ export function updateShipTransform(model: THREE.Group, ship: RenderShip, dt: nu
   const position = new THREE.Vector3(ship.x, ship.y, ship.z);
   const alignment = computeCelestialAlignment(position, ship.yaw, ship.bank, undefined, ship.pitch ?? 0);
   const quaternion = alignment.quaternion;
-  const overBasin = Math.abs(ship.x) <= HALF - 10 && Math.abs(ship.z) <= HALF - 10 && ship.y <= 650;
+  const overBasin = isInHomeBasin(ship);
   const clearance = model.userData.chassisClearance ?? 0.82;
   if (alignment.captureWeight > 0.05) {
     position.addScaledVector(alignment.up, clearance);
@@ -306,9 +307,15 @@ export function computeCelestialAlignment(
     body: frame.capture?.body ?? null,
     up: frame.up,
     quaternion,
-    captureWeight: frame.capture?.weight ?? 0,
-    altitude: frame.capture ? Math.max(0, frame.capture.altitude) : Infinity,
-    isLanded: !!frame.capture && frame.capture.altitude <= 0.35,
+    captureWeight: frame.captureWeight,
+    altitude: frame.capture
+      ? Math.max(0, frame.capture.altitude)
+      : frame.homeCapture
+        ? Math.max(0, frame.homeCapture.altitude)
+        : Infinity,
+    isLanded:
+      (!!frame.capture && frame.capture.altitude <= 0.35) ||
+      (!!frame.homeCapture && frame.homeCapture.altitude <= 2.35),
   };
 }
 
@@ -779,12 +786,29 @@ export class InterplanetarySystem {
   /** Step solar system rotation & flight physics */
   step(dt: number, shipPos: { x: number; y: number; z: number; planet?: string | null }) {
     const capture = celestialCapture(shipPos);
-    const requested = shipPos.planet ? SOLAR_SYSTEM[shipPos.planet] : null;
+    const requested =
+      shipPos.planet && shipPos.planet !== HOME_GLOBE_ID ? SOLAR_SYSTEM[shipPos.planet] : null;
     const current = capture?.body ?? (requested?.landable !== false ? requested : null);
-    const altitude = current
-      ? Math.max(0, Math.hypot(shipPos.x - current.position.x, shipPos.y - current.position.y,
-        shipPos.z - current.position.z) - current.radius)
-      : Math.max(0, shipPos.y - groundAt(shipPos.x, shipPos.z));
+    let altitude: number;
+    if (current) {
+      altitude = Math.max(
+        0,
+        Math.hypot(
+          shipPos.x - current.position.x,
+          shipPos.y - current.position.y,
+          shipPos.z - current.position.z,
+        ) - current.radius,
+      );
+    } else if (shipPos.planet === HOME_GLOBE_ID) {
+      const hc = HOME_PLANET_SPHERE.center;
+      const dx = shipPos.x - hc.x;
+      const dy = shipPos.y - hc.y;
+      const dz = shipPos.z - hc.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      altitude = Math.max(0, d - homeSphereRadiusAt(dx / d, dy / d, dz / d));
+    } else {
+      altitude = Math.max(0, shipPos.y - groundAt(shipPos.x, shipPos.z));
+    }
     this.flightAltitude = altitude;
     this.currentPlanet = current?.id ?? "kepler";
     const prevFlightMode = this.flightMode;

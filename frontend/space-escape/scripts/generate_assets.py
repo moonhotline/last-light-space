@@ -83,17 +83,6 @@ cylinder('top locking cap', (0, 0, 2.03), 0.6, 0.2, dark)
 ring('top status', 2.15, 0.44, 0.04, cyan)
 save('core')
 
-sphere('armored hull', (0, 0, 0), (0.62, 0.45, 0.4), shell)
-sphere('optical visor', (0, -0.38, 0.05), (0.42, 0.16, 0.18), dark)
-sphere('sensor iris', (0, -0.51, 0.05), (0.12, 0.06, 0.12), red)
-for side in (-1, 1):
-    box('wing strut', (side*0.7, 0.05, 0), (0.8, 0.15, 0.13), dark)
-    cylinder('thruster housing', (side*1.02, 0.05, 0), 0.24, 0.35, dark)
-    cylinder('thruster glow', (side*1.02, 0.05, -0.2), 0.18, 0.04, red)
-    box('shoulder armor', (side*0.45, 0.02, 0.32), (0.25, 0.48, 0.12), orange)
-box('antenna', (0, 0.08, 0.55), (0.06, 0.06, 0.4), dark)
-save('drone')
-
 box('field tool receiver', (0, 0, 0), (0.2, 0.52, 0.22), shell)
 box('magnetic barrel', (0, -0.4, 0.035), (0.12, 0.35, 0.12), dark)
 box('capacitor', (0, 0.06, 0.145), (0.14, 0.25, 0.06), cyan)

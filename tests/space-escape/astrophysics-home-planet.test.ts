@@ -169,8 +169,7 @@ test("ship descends cleanly into recessed southern impact crater/ocean basin bel
   ship.seats = [p.id, "", "", ""];
   p.seat = 0;
 
-  // Position ship just above R=3800 descending radially into the recessed crater
-  // (at the southern hemisphere, world +Y is radially inward toward planet center)
+  // Position ship just above R=3800 descending radially into the recessed crater via X brake descent
   const startR = HOME_PLANET_SPHERE.radius + 15;
   ship.x = HOME_PLANET_SPHERE.center.x + nx * startR;
   ship.y = HOME_PLANET_SPHERE.center.y + ny * startR;
@@ -181,7 +180,7 @@ test("ship descends cleanly into recessed southern impact crater/ocean basin bel
   ship.grounded = false;
 
   for (let tick = 0; tick < 180 && !ship.grounded; tick++) {
-    sim.input(p.id, { ...idleInput(tick + 1), jump: true });
+    sim.input(p.id, { ...idleInput(tick + 1), brake: true });
     sim.tick();
   }
   const fx = ship.x - HOME_PLANET_SPHERE.center.x;

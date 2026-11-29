@@ -176,27 +176,27 @@ test("only the pilot controls flight and departure is rejected in midair", () =>
   assert.ok(ship.y >= groundAt(ship.x, ship.z));
   sim.dispose();
 });
-test("enemy windup can be dodged, a stationary target takes damage, and healing consumes gel", () => {
-  const { sim, p } = setup(),
-    d = sim.s.adventure.drones[0];
-  sim.s.adventure.drones.slice(1).forEach((v) => (v.hp = 0));
+test("hostile ecosystem NPC windup can be dodged, a stationary target takes damage, and healing consumes gel", () => {
+  const { sim, p } = setup();
+  const hostile = sim.s.npcs.find((n) => n.planet === null && n.disposition === "hostile")!;
+  assert.ok(hostile, "expected a seeded hostile NPC in the basin");
   place(sim, p, { x: 0, y: groundAt(0, 330) + 0.85, z: 330 });
-  Object.assign(d, {
+  Object.assign(hostile, {
     x: 0,
-    y: p.y + 3,
+    y: groundAt(0, 320),
     z: 320,
-    mode: "charge",
-    timer: 0.4,
+    state: "charge",
     aim: { x: p.x, y: p.y + 0.9, z: p.z },
   });
+  sim.ecosystem.setAgentTimer(hostile.id, 0.4);
   place(sim, p, { x: 8, y: groundAt(8, 330) + 0.85, z: 330 });
   step(sim, p, {}, 15);
   assert.equal(p.health, 100);
-  Object.assign(d, {
-    mode: "charge",
-    timer: 0.4,
+  Object.assign(hostile, {
+    state: "charge",
     aim: { x: p.x, y: p.y + 0.9, z: p.z },
   });
+  sim.ecosystem.setAgentTimer(hostile.id, 0.4);
   step(sim, p, {}, 15);
   assert.equal(p.health, 82);
   sim.action(p.id, "heal");
@@ -216,29 +216,32 @@ test("ship hull sweep stops at laboratory walls instead of passing through at sp
   assert.ok(to.x <= from.x);
   sim.dispose();
 });
-test("locked core is unobtainable before combat and drones take four valid hits", () => {
+test("guard drones are removed, core is harvestable, and hostile ecosystem NPCs take four valid hits", () => {
   const { sim, p } = setup(),
     a = sim.s.adventure,
-    n = a.nodes.find((n) => n.item === "core")!,
-    d = a.drones[0];
+    n = a.nodes.find((n) => n.item === "core")!;
+  assert.equal("drones" in a, false, "guard drones must be removed from Adventure state");
   place(sim, p, { x: n.x, y: groundAt(n.x, n.z + 6) + 0.85, z: n.z + 6 });
   aim(p, n);
-  step(sim, p, { fire: true }, 40);
-  assert.equal(p.inventory.core, 0);
-  d.mode = "stunned";
-  d.timer = 10;
-  place(sim, p, { x: d.x, y: d.y - 0.9, z: d.z + 12 });
-  aim(p, d);
+  step(sim, p, { fire: true }, 45);
+  assert.equal(p.inventory.core, 1, "reactor core must be harvestable without deleted guard drones");
+
+  const hostile = sim.s.npcs.find((v) => v.planet === null && v.disposition === "hostile")!;
+  assert.ok(hostile, "expected seeded hostile NPC");
+  hostile.x = 0;
+  hostile.z = 320;
+  hostile.y = groundAt(0, 320);
+  place(sim, p, { x: 0, y: groundAt(0, 332) + 0.85, z: 332 });
   p.toolCooldown = 0;
   for (let k = 0; k < 4; k++) {
-    d.mode = "stunned";
-    d.timer = 10;
-    aim(p, d);
+    hostile.state = "stunned";
+    sim.ecosystem.setAgentTimer(hostile.id, 10);
+    aim(p, { x: hostile.x, y: hostile.y + 1.1, z: hostile.z });
     step(sim, p, { fire: true });
     step(sim, p, {}, 10);
   }
-  assert.equal(d.hp, 0);
-  assert.equal(d.mode, "dead");
+  assert.equal(hostile.hp, 0);
+  assert.equal(hostile.state, "dead");
   sim.dispose();
 });
 test("arrival requires repaired ship, a pilot, actual flight and landing in the destination", () => {

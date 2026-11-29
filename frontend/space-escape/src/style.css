@@ -1750,6 +1750,31 @@ body[data-paused="true"] .reticle {
   pointer-events: none;
   white-space: nowrap;
 }
+.enemy-label.npc-tag-friendly {
+  color: #a7f3d0;
+  border-top-color: #6ee7b7;
+  background: rgba(11, 29, 24, 0.72);
+}
+.enemy-label.npc-tag-curious {
+  color: #bae6fd;
+  border-top-color: #7dd3fc;
+  background: rgba(10, 24, 34, 0.72);
+}
+.enemy-label.npc-tag-indifferent {
+  color: #e2e8f0;
+  border-top-color: #94a3b8;
+  background: rgba(15, 23, 34, 0.68);
+}
+.enemy-label.npc-tag-skittish {
+  color: #fef08a;
+  border-top-color: #fde047;
+  background: rgba(34, 28, 12, 0.72);
+}
+.enemy-label.npc-tag-hostile {
+  color: #fecaca;
+  border-top-color: #f87171;
+  background: rgba(41, 20, 20, 0.78);
+}
 body[data-paused="true"] #enemyLabels {
   display: none;
 }

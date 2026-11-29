@@ -36,7 +36,13 @@ import {
   WARPGATE_FRAME_COLLIDERS,
   type BoxColliderSpec,
 } from "./colliders";
-import { HOME_COLLAR_RADIUS } from "./home-planet";
+import {
+  HOME_COLLAR_RADIUS,
+  HOME_GLOBE_ID,
+  homeSphereRadiusAt,
+  isOnHomeNorthCap,
+} from "./home-planet";
+import { HOME_SURFACE_GRAVITY } from "./astrophysics";
 import {
   DT,
   fuelCapacity,
@@ -109,10 +115,6 @@ export class MovementWorld {
     { body: RAPIER.RigidBody; collider: RAPIER.Collider }
   >();
   resourceColliders = new Map<number, RAPIER.Collider>();
-  droneBodies = new Map<
-    number,
-    { body: RAPIER.RigidBody; collider: RAPIER.Collider }
-  >();
   private terrainCollider: RAPIER.Collider;
   private homeGlobeCollider: RAPIER.Collider;
   private portalSurfaces = new Map<number, { center: Vec; halfSize: Vec }>();
@@ -266,18 +268,6 @@ export class MovementWorld {
       this.shipBodies.set(kind, { body, collider });
     }
 
-    // Dynamic kinematic drone colliders
-    for (let id = 0; id < 3; id++) {
-      const body = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -1000, 0),
-      );
-      const collider = this.world.createCollider(
-        RAPIER.ColliderDesc.ball(1.5).setCollisionGroups(NPC_MEMBERSHIP),
-        body,
-      );
-      this.droneBodies.set(id, { body, collider });
-    }
-
     this.world.step();
   }
 
@@ -294,7 +284,7 @@ export class MovementWorld {
     this.world.createCollider(desc);
   }
 
-  /** Synchronize dynamic ship hulls, resource nodes, and patrol drones into Rapier. */
+  /** Synchronize dynamic ship hulls and resource nodes into Rapier. */
   syncDynamicEntities(adventure: Adventure, time: number) {
     const activeShip = adventure.ship;
     const activeKind: SpaceshipKind = activeShip.kind ?? "light_fighter";
@@ -333,17 +323,6 @@ export class MovementWorld {
     for (const node of adventure.nodes) {
       const col = this.resourceColliders.get(node.id);
       if (col) col.setEnabled(node.readyAt <= time);
-    }
-
-    for (const d of adventure.drones) {
-      const entry = this.droneBodies.get(d.id);
-      if (!entry) continue;
-      const alive = d.hp > 0;
-      entry.collider.setEnabled(alive);
-      if (alive) {
-        entry.body.setTranslation({ x: d.x, y: d.y, z: d.z }, true);
-        entry.body.setNextKinematicTranslation({ x: d.x, y: d.y, z: d.z });
-      }
     }
 
     this.syncQueryPipeline();
@@ -410,10 +389,14 @@ export class MovementWorld {
   }
 
   private moveOnSphere(p: Player, i: Input, portals?: PortalPair) {
-    const planet = SOLAR_SYSTEM[p.planet!];
+    const isHomeGlobe = p.planet === HOME_GLOBE_ID;
+    const planet = isHomeGlobe ? null : SOLAR_SYSTEM[p.planet!];
+    if (!isHomeGlobe && !planet) return;
     const body = this.bodies.get(p.id)!;
     const position = new Vector3(p.x, p.y, p.z);
-    const center = new Vector3().copy(planet.position);
+    const center = isHomeGlobe
+      ? new Vector3().copy(HOME_PLANET_SPHERE.center)
+      : new Vector3().copy(planet!.position);
     const up = position.clone().sub(center).normalize();
     const frame = surfaceOrientation(p);
     const velocity = new Vector3(p.vx, p.vy, p.vz);
@@ -431,7 +414,9 @@ export class MovementWorld {
       .applyQuaternion(frame)
       .multiplyScalar(speed);
     tangent.lerp(target, 1 - Math.exp(-(wasGrounded ? 10 : 2) * DT));
-    const gravity = new Vector3().copy(sphericalGravity(position, planet).gravityVec);
+    const gravity = isHomeGlobe
+      ? up.clone().multiplyScalar(-HOME_SURFACE_GRAVITY)
+      : new Vector3().copy(sphericalGravity(position, planet!).gravityVec);
     radial = Math.max(-40, radial + gravity.dot(up) * DT);
     if (shouldJump) radial = 12;
     if (p.jetting) {
@@ -451,14 +436,25 @@ export class MovementWorld {
       movement,
       undefined,
       ALL_SOLID_FOR_PLAYER,
+      isHomeGlobe
+        ? (collider) =>
+            collider.handle !== this.homeGlobeCollider.handle &&
+            collider.handle !== this.terrainCollider.handle
+        : undefined,
     );
     const next = position.clone().add(this.controller.computedMovement());
     const nextDir = next.clone().sub(center);
     const nextDist = nextDir.length();
     const nextNorm = nextDist > 1e-6 ? nextDir.clone().divideScalar(nextDist) : up;
-    const surfaceR = celestialSurfaceRadiusAt(planet, nextNorm.x, nextNorm.y, nextNorm.z);
+    const surfaceR = isHomeGlobe
+      ? homeSphereRadiusAt(nextNorm.x, nextNorm.y, nextNorm.z)
+      : celestialSurfaceRadiusAt(planet!, nextNorm.x, nextNorm.y, nextNorm.z);
     const landed = radial <= 0 && nextDist <= surfaceR + FOOT_OFFSET + 0.08;
-    const resolved = landed ? new Vector3().copy(projectToSphere(next, planet, FOOT_OFFSET)) : next;
+    const resolved = landed
+      ? isHomeGlobe
+        ? center.clone().addScaledVector(nextNorm, surfaceR + FOOT_OFFSET)
+        : new Vector3().copy(projectToSphere(next, planet!, FOOT_OFFSET))
+      : next;
     p.vx = movement.x / DT;
     p.vy = movement.y / DT;
     p.vz = movement.z / DT;
@@ -478,6 +474,20 @@ export class MovementWorld {
     p.vz = nextVelocity.z;
     p.grounded = landed;
     p.travel += resolved.distanceTo(position);
+
+    // Smoothly re-enter the authored north-polar cap/collar with 48 m hysteresis
+    // across the collar seam (where 3D relief smoothly blends to 0).
+    if (isHomeGlobe && landed && isOnHomeNorthCap(p, 64)) {
+      p.planet = null;
+      p.y = groundAt(p.x, p.z) + FOOT_OFFSET;
+      p.surfaceRotation = { x: 0, y: 0, z: 0, w: 1 };
+      p.yaw = i.yaw;
+      p.pitch = i.pitch;
+      body.body.setNextKinematicRotation({ x: 0, y: 0, z: 0, w: 1 });
+      body.body.setNextKinematicTranslation(p);
+      return;
+    }
+
     const q = transport.multiply(frame).normalize();
     p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
     p.yaw = i.yaw;
@@ -491,12 +501,35 @@ export class MovementWorld {
     const eye = eyePosition(p);
     const direction = viewDirection(p);
     const ray = new RAPIER.Ray(eye, direction);
-    const hit = this.world.castRayAndGetNormal(ray, PORTAL_RANGE, true, undefined, ALL_SOLID_FOR_PLAYER);
-    const planet = p.planet ? SOLAR_SYSTEM[p.planet] : undefined;
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      PORTAL_RANGE,
+      true,
+      undefined,
+      ALL_SOLID_FOR_PLAYER,
+      undefined,
+      undefined,
+      (collider) => collider.handle !== this.homeGlobeCollider.handle,
+    );
+    const isHomeGlobe = p.planet === HOME_GLOBE_ID;
+    const planet = !isHomeGlobe && p.planet ? SOLAR_SYSTEM[p.planet] : undefined;
     const center = new Vector3();
     const normal = new Vector3();
 
-    if (planet) {
+    if (isHomeGlobe) {
+      const hc = new Vector3().copy(HOME_PLANET_SPHERE.center);
+      const localEye = eye.clone().sub(hc);
+      const eNorm = localEye.clone().normalize();
+      const approxR = homeSphereRadiusAt(eNorm.x, eNorm.y, eNorm.z);
+      const surface = new Sphere(hc, approxR);
+      const point = new Ray(eye, direction).intersectSphere(surface, center);
+      if (!point || eye.distanceTo(center) > Math.min(PORTAL_RANGE, hit?.timeOfImpact ?? Infinity)) {
+        return null;
+      }
+      normal.copy(center).sub(hc).normalize();
+      const exactR = homeSphereRadiusAt(normal.x, normal.y, normal.z);
+      center.copy(hc).addScaledVector(normal, exactR);
+    } else if (planet) {
       const surface = new Sphere(new Vector3().copy(planet.position), planet.radius);
       const point = new Ray(eye, direction).intersectSphere(surface, center);
       if (!point || eye.distanceTo(center) > Math.min(PORTAL_RANGE, hit?.timeOfImpact ?? Infinity)) return null;
@@ -529,8 +562,9 @@ export class MovementWorld {
 
     const up = playerUp(p);
     const probe = center.clone().addScaledVector(normal, capsuleDepth(normal, up) + 0.12);
-    if (this.portalExitBlocked(probe, up, planet)) return null;
-    return { center: { ...center }, normal: { ...normal }, ...(planet && { planet: planet.id }) };
+    const targetPlanetId = isHomeGlobe ? HOME_GLOBE_ID : planet?.id;
+    if (this.portalExitBlocked(probe, up, planet, isHomeGlobe)) return null;
+    return { center: { ...center }, normal: { ...normal }, ...(targetPlanetId && { planet: targetPlanetId }) };
   }
 
   private portalSurfaceFits(center: Vector3, normal: Vector3, collider: RAPIER.Collider) {
@@ -550,10 +584,27 @@ export class MovementWorld {
     return true;
   }
 
-  private portalExitBlocked(position: Vec, up: Vector3, planet?: CelestialBody) {
+  private portalExitBlocked(position: Vec, up: Vector3, planet?: CelestialBody, isHomeGlobe = false) {
+    if (isHomeGlobe) {
+      const hc = HOME_PLANET_SPHERE.center;
+      const dx = position.x - hc.x;
+      const dy = position.y - hc.y;
+      const dz = position.z - hc.z;
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      if (dist < homeSphereRadiusAt(dx / dist, dy / dist, dz / dist) + FOOT_OFFSET * 0.5) return true;
+    }
     if (planet && new Vector3().copy(position).distanceTo(planet.position) < planet.radius + FOOT_OFFSET) return true;
     const orientation = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), up);
-    return !!this.world.intersectionWithShape(position, orientation, this.portalCapsule, undefined, ALL_SOLID_FOR_PLAYER) ||
+    return !!this.world.intersectionWithShape(
+      position,
+      orientation,
+      this.portalCapsule,
+      undefined,
+      ALL_SOLID_FOR_PLAYER,
+      undefined,
+      undefined,
+      isHomeGlobe ? (collider) => collider.handle !== this.homeGlobeCollider.handle : undefined,
+    ) ||
       this.portalObstacles.some(({ box, shape }) =>
         shape.intersectsShape(box, UPRIGHT, this.portalCapsule, position, orientation),
       );
@@ -568,8 +619,13 @@ export class MovementWorld {
   private transitPortal(p: Player, i: Input, start: Vec, moved: Vec, entry: Portal, exit: Portal) {
     if ((p.planet ?? null) !== (entry.planet ?? null)) return false;
     const entryUp = playerUp(p);
-    const planet = exit.planet ? SOLAR_SYSTEM[exit.planet] : undefined;
-    const exitUp = planet ? new Vector3().copy(exit.center).sub(planet.position).normalize() : new Vector3(0, 1, 0);
+    const exitHomeGlobe = exit.planet === HOME_GLOBE_ID;
+    const planet = !exitHomeGlobe && exit.planet ? SOLAR_SYSTEM[exit.planet] : undefined;
+    const exitUp = exitHomeGlobe
+      ? new Vector3().copy(exit.center).sub(HOME_PLANET_SPHERE.center).normalize()
+      : planet
+        ? new Vector3().copy(exit.center).sub(planet.position).normalize()
+        : new Vector3(0, 1, 0);
     const movement = new Vector3().copy(moved);
     const velocity = new Vector3(p.vx, p.vy, p.vz);
     const approach = -velocity.dot(entry.normal);
@@ -594,15 +650,15 @@ export class MovementWorld {
     const exitCenter = new Vector3().copy(exit.center).addScaledVector(exit.normal, capsuleDepth(exit.normal, exitUp) + 0.12);
     const position = crossing.addScaledVector(entry.normal, -crossing.dot(entry.normal))
       .applyQuaternion(rotation).add(exitCenter);
-    if (this.portalExitBlocked(position, exitUp, planet)) {
-      if (this.portalExitBlocked(exitCenter, exitUp, planet)) return false;
+    if (this.portalExitBlocked(position, exitUp, planet, exitHomeGlobe)) {
+      if (this.portalExitBlocked(exitCenter, exitUp, planet, exitHomeGlobe)) return false;
       // An upright capsule can hit the floor when a floor portal maps to a wall.
       // Nudge that exit toward the nearest clear point inside the aperture.
       const blocked = position.clone();
       position.copy(exitCenter);
       for (let attempt = 0; attempt < 4; attempt++) {
         const probe = position.clone().lerp(blocked, 0.5);
-        if (this.portalExitBlocked(probe, exitUp, planet)) blocked.copy(probe);
+        if (this.portalExitBlocked(probe, exitUp, planet, exitHomeGlobe)) blocked.copy(probe);
         else position.copy(probe);
       }
     }
@@ -649,7 +705,7 @@ export class MovementWorld {
         p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
       }
     }
-    if (p.planet && SOLAR_SYSTEM[p.planet]) {
+    if (p.planet === HOME_GLOBE_ID || (p.planet && SOLAR_SYSTEM[p.planet])) {
       this.moveOnSphere(p, i, portals);
       return;
     }
@@ -722,17 +778,18 @@ export class MovementWorld {
     const d = this.controller.computedMovement(),
       pos = body.body.translation();
     if (this.tryPortals(p, i, pos, d, portals)) return;
-    // Preserve the continuous polar shelf: no invisible square boundary.
-    // Keep the player on the supported north-cap until radial locomotion is implemented.
+    // Seamless transition from the north-polar cap/collar onto the 3D spherical home globe
     const nextX = pos.x + d.x;
     const nextZ = pos.z + d.z;
-    const edge = HOME_COLLAR_RADIUS - 8;
-    const radial = Math.hypot(nextX, nextZ);
-    const scale = radial > edge ? edge / radial : 1;
-    p.x = nextX * scale;
+    p.x = nextX;
     p.y = pos.y + d.y;
-    p.z = nextZ * scale;
+    p.z = nextZ;
     p.travel += Math.hypot(d.x, d.z);
+    if (!isOnHomeNorthCap(p, 16)) {
+      p.planet = HOME_GLOBE_ID;
+      const q = surfaceOrientation(p);
+      p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
+    }
     p.grounded = this.controller.computedGrounded();
     if (p.grounded && p.vy < 0) {
       if (!wasGrounded && impact < -2) {
@@ -759,6 +816,9 @@ export class MovementWorld {
       true,
       RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,
       WORLD_ONLY_QUERY,
+      undefined,
+      undefined,
+      (collider) => collider.handle !== this.homeGlobeCollider.handle,
     );
     return hit && hit.timeOfImpact > minDistance
       ? {
@@ -955,16 +1015,35 @@ export class MovementWorld {
   visible(a: Vec, b: Vec) {
     const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z },
       l = Math.hypot(d.x, d.y, d.z);
-    return (
-      l < 0.001 ||
-      !this.world.castRay(
-        new RAPIER.Ray(a, { x: d.x / l, y: d.y / l, z: d.z / l }),
-        l,
-        true,
-        RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,
-        WORLD_ONLY_QUERY,
-      )
+    if (l < 0.001) return true;
+    const hit = this.world.castRay(
+      new RAPIER.Ray(a, { x: d.x / l, y: d.y / l, z: d.z / l }),
+      l,
+      true,
+      RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,
+      WORLD_ONLY_QUERY,
+      undefined,
+      undefined,
+      (collider) => collider.handle !== this.homeGlobeCollider.handle,
     );
+    if (hit) return false;
+    // Analytic 3D relief occlusion check on the outer home globe (handles recessed basins & hills)
+    if (!isOnHomeNorthCap(a, 16) || !isOnHomeNorthCap(b, 16)) {
+      const hc = HOME_PLANET_SPHERE.center;
+      const samples = Math.min(8, Math.max(3, Math.ceil(l / 12)));
+      for (let i = 1; i < samples; i++) {
+        const t = i / samples;
+        const sx = a.x + d.x * t - hc.x;
+        const sy = a.y + d.y * t - hc.y;
+        const sz = a.z + d.z * t - hc.z;
+        const sDist = Math.hypot(sx, sy, sz);
+        if (sDist > 1 && sDist < HOME_PLANET_SPHERE.atmosphereRadius) {
+          const surfaceR = homeSphereRadiusAt(sx / sDist, sy / sDist, sz / sDist);
+          if (sDist < surfaceR - 0.15) return false;
+        }
+      }
+    }
+    return true;
   }
 
   cameraDistance(a: Vec, b: Vec) {
@@ -977,8 +1056,30 @@ export class MovementWorld {
       true,
       RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,
       WORLD_ONLY_QUERY,
+      undefined,
+      undefined,
+      (collider) => collider.handle !== this.homeGlobeCollider.handle,
     );
-    return hit ? Math.max(0.4, hit.timeOfImpact - 0.35) : l;
+    let best = hit ? Math.max(0.4, hit.timeOfImpact - 0.35) : l;
+    if (!isOnHomeNorthCap(a, 16)) {
+      const hc = HOME_PLANET_SPHERE.center;
+      const steps = 10;
+      for (let i = 1; i <= steps; i++) {
+        const t = (i / steps) * (best / l);
+        const sx = a.x + d.x * t - hc.x;
+        const sy = a.y + d.y * t - hc.y;
+        const sz = a.z + d.z * t - hc.z;
+        const sDist = Math.hypot(sx, sy, sz);
+        if (sDist > 1 && sDist < HOME_PLANET_SPHERE.atmosphereRadius) {
+          const surfaceR = homeSphereRadiusAt(sx / sDist, sy / sDist, sz / sDist);
+          if (sDist < surfaceR + 0.35) {
+            best = Math.min(best, Math.max(0.4, best * ((i - 1) / steps)));
+            break;
+          }
+        }
+      }
+    }
+    return best;
   }
 
   dispose() {

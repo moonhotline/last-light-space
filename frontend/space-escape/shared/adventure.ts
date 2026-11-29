@@ -22,9 +22,10 @@ import {
   DESTINATION,
   type ItemId,
 } from "./adventure-data";
-import { groundAt, distance3, distance, HALF, clamp, type Vec } from "./map";
+import { groundAt, distance3, distance, HALF, clamp, isInHomeBasin, type Vec } from "./map";
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
-import { HOME_COLLAR_RADIUS, homeSphereRadiusAt } from "./home-planet";
+import { HOME_GLOBE_ID, homeSphereRadiusAt, isOnHomeNorthCap } from "./home-planet";
+import { hitEcosystemNpc, npcCenterPoint } from "./npc-ecosystem";
 import {
   HOME_KARMAN_ALTITUDE,
   HOME_SCALE_HEIGHT,
@@ -53,20 +54,6 @@ export function createAdventure(): Adventure {
     lore: [],
     completeAt: -1,
     nodes: RESOURCE_SITES.map((n, id) => ({ ...n, id, readyAt: 0, hitId: 0 })),
-    drones: [0, 1, 2].map((id) => ({
-      ...OUTPOST,
-      x: OUTPOST.x + (id - 1) * 14,
-      y: OUTPOST.y + 5,
-      id,
-      hp: 100,
-      yaw: 0,
-      target: "",
-      mode: "patrol",
-      timer: 1 + id,
-      hitId: 0,
-      shotId: 0,
-      aim: { ...OUTPOST },
-    })),
     ship: {
       ...FIGHTER_POS,
       kind: "light_fighter",
@@ -144,40 +131,37 @@ export function tool(sim: SimulationHost, p: Player) {
     z: e.z + direction.z * 65,
   };
   const targets = [
-    ...a.drones
-      .filter((d) => d.hp > 0 && distance3(e, d) < 65 && towards(p, d))
-      .map((d) => ({ type: "drone", target: d })),
+    ...(sim.s.npcs ?? [])
+      .filter((npc) => {
+        if (
+          (npc.hp ?? 1) <= 0 ||
+          npc.state === "dead" ||
+          (npc.planet ?? null) !== (p.planet ?? null)
+        ) {
+          return false;
+        }
+        const center = npcCenterPoint(npc, 1.1);
+        return distance3(e, center) < 65 && towards(p, center);
+      })
+      .map((npc) => ({
+        type: "npc" as const,
+        target: npcCenterPoint(npc, 1.1),
+        npc,
+      })),
     ...a.nodes
       .filter(
         (n) => n.readyAt <= sim.s.time && distance3(e, n) < 11 && towards(p, n),
       )
-      .map((n) => ({ type: "node", target: n })),
-  ].sort((a, b) => distance3(e, a.target) - distance3(e, b.target));
+      .map((n) => ({ type: "node" as const, target: n, node: n })),
+  ].sort((x, y) => distance3(e, x.target) - distance3(e, y.target));
   const hit = targets.find((t) => sim.physics.visible(e, t.target));
   if (!hit) return;
   p.shotImpact = true;
   p.shotEnd = { x: hit.target.x, y: hit.target.y, z: hit.target.z };
-  if (hit.type === "drone") {
-    const d = a.drones[hit.target.id];
-    d.hp = Math.max(0, d.hp - 25);
-    d.hitId++;
-    d.mode = d.hp ? "stunned" : "dead";
-    d.timer = 0.4;
-    p.hitKind = d.hp ? "hit" : "kill";
-    if (!d.hp) {
-      p.inventory.scrap = Math.min(99, p.inventory.scrap + 1);
-      sim.emit(
-        a.drones.every((v) => v.hp <= 0)
-          ? "封锁解除 · 切割反应堆，取出动力核心"
-          : "守卫已摧毁 · 合金废料 +1",
-      );
-    }
+  if (hit.type === "npc") {
+    hitEcosystemNpc(sim, p, hit.npc, 25);
   } else {
-    const n = a.nodes[hit.target.id];
-    if (n.item === "core" && a.drones.some((d) => d.hp > 0)) {
-      p.hitKind = "shield";
-      return;
-    }
+    const n = a.nodes[hit.node.id];
     n.hp--;
     n.hitId++;
     p.hitKind = "mine";
@@ -209,6 +193,9 @@ function boardingDistance(p: BoardingPlayer, ship: Vec): number {
     }
   }
 
+  if (p.planet === HOME_GLOBE_ID) {
+    return distance3(p, ship);
+  }
   return distance3(p, { ...ship, y: ship.y + 1 });
 }
 
@@ -276,16 +263,45 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
       }
       ship.seats[p.seat] = "";
       p.seat = -1;
-      // Choose a clear side exit outside the hull collider, validating height and line of sight.
+      if (!isOnHomeNorthCap(ship, 16)) {
+        // Landed anywhere outside the north-polar cap/collar on the 3D home planet globe:
+        // disembark cleanly onto the curved surface (never drops underground or teleports back)
+        const hc = HOME_PLANET_SPHERE.center;
+        const shipUp = new Vector3(ship.x - hc.x, ship.y - hc.y, ship.z - hc.z).normalize();
+        const refAxis = Math.abs(shipUp.y) < 0.92 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0);
+        const tangentRight = new Vector3().crossVectors(refAxis, shipUp).normalize();
+        const exitOffset = Math.max(7, SHIP_COLLIDER_SPECS[ship.kind ?? "light_fighter"].halfWidth + 2.4);
+        const exitRaw = new Vector3(ship.x, ship.y, ship.z).addScaledVector(tangentRight, exitOffset);
+        const exitNorm = exitRaw.clone().sub(new Vector3(hc.x, hc.y, hc.z)).normalize();
+        const surfaceR = homeSphereRadiusAt(exitNorm.x, exitNorm.y, exitNorm.z) + FOOT_OFFSET;
+        Object.assign(p, {
+          x: hc.x + exitNorm.x * surfaceR,
+          y: hc.y + exitNorm.y * surfaceR,
+          z: hc.z + exitNorm.z * surfaceR,
+          planet: HOME_GLOBE_ID,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          grounded: true,
+        });
+        const q = surfaceOrientation(p);
+        p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
+        sim.physics.reset(p.id, p);
+        sim.emit("已离舱 · 母星地表探索中");
+        return;
+      }
+      // Choose a clear side/contour exit outside the hull collider, validating height and line of sight.
       const exitDist = Math.max(9, SPAWN_FLEET[ship.kind ?? "light_fighter"].halfWidth + 2.6);
-      const exit = [-1, 1]
-        .map((side) => ({
-          x: ship.x + Math.cos(ship.yaw) * side * exitDist,
-          z: ship.z - Math.sin(ship.yaw) * side * exitDist,
+      const maxHeightDelta = isInHomeBasin(ship) ? 5 : 14;
+      const exitAngles = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
+      const exit = exitAngles
+        .map((offset) => ({
+          x: ship.x + Math.cos(ship.yaw + offset) * exitDist,
+          z: ship.z - Math.sin(ship.yaw + offset) * exitDist,
         }))
         .find(
           (v) =>
-            Math.abs(groundAt(v.x, v.z) - ship.y) < 5 &&
+            Math.abs(groundAt(v.x, v.z) - ship.y) < maxHeightDelta &&
             sim.physics.visible(
               { x: ship.x, y: ship.y + 3, z: ship.z },
               { ...v, y: groundAt(v.x, v.z) + 1.5 },
@@ -300,6 +316,8 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
       Object.assign(p, {
         ...exit,
         y: groundAt(exit.x, exit.z) + 0.85,
+        planet: null,
+        surfaceRotation: { x: 0, y: 0, z: 0, w: 1 },
         vx: 0,
         vy: 0,
         vz: 0,
@@ -474,7 +492,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
   if (s.repaired) {
     const kind = s.kind ?? "light_fighter";
     const tuning = FLIGHT_TUNING[kind];
-    const inDeepSpace = s.y > 650 || Math.abs(s.x) > HALF - 10 || Math.abs(s.z) > HALF - 10;
+    const inDeepSpace = !isInHomeBasin(s);
     const wasBoosting = Boolean(s.boosting);
     const boosting = !!pilot && i.sprint && !i.brake;
     const turn = pilot
@@ -563,6 +581,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     // Newton's inverse-square gravity g(r) = g0 * (R / r)^2 with smooth atmospheric drag
     let gravity = 3;
     let atmoDrag = 0;
+    let radialHomeNormal: Vector3 | null = null;
     if (frame.capture) {
       const capBody = frame.capture.body;
       const capR = capBody.radius + Math.max(0, frame.capture.altitude);
@@ -580,13 +599,16 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const hdy = s.y - HOME_PLANET_SPHERE.center.y;
       const hdz = s.z - HOME_PLANET_SPHERE.center.z;
       const homeDist = Math.hypot(hdx, hdy, hdz) || HOME_PLANET_SPHERE.radius;
-      const homeAlt = Math.max(
-        0,
-        homeDist - homeSphereRadiusAt(hdx / homeDist, hdy / homeDist, hdz / homeDist),
-      );
+      const hnx = hdx / homeDist;
+      const hny = hdy / homeDist;
+      const hnz = hdz / homeDist;
+      const homeAlt = Math.max(0, homeDist - homeSphereRadiusAt(hnx, hny, hnz));
       const homeG = inverseSquareGravity(HOME_SURFACE_GRAVITY, HOME_PLANET_SPHERE.radius, homeDist);
       // Scale smoothly so basin hover feel remains light while orbital gravity decays naturally
       gravity = Math.min(3.4, homeG * 0.45);
+      if (frame.homeCapture || !isInHomeBasin(s)) {
+        radialHomeNormal = new Vector3(hnx, hny, hnz);
+      }
       const rho = atmosphericDensity(
         homeAlt,
         HOME_SURFACE_DENSITY,
@@ -603,10 +625,10 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
     }
     let radial = radialSpeed * Math.exp(-vyDamping * DT) +
-      (climbForce - descentForce - (frame.capture ? 0 : gravity)) * DT;
+      (climbForce - descentForce - (frame.capture || radialHomeNormal ? 0 : gravity)) * DT;
 
     // Gentle low-altitude ground-effect cushion when settling without forced brake dive
-    if (!inDeepSpace && !frame.capture && !isClimbing && !i.brake && radial < -5) {
+    if (!inDeepSpace && !frame.capture && !radialHomeNormal && !isClimbing && !i.brake && radial < -5) {
       const groundAlt = s.y - groundAt(s.x, s.z);
       if (groundAlt > 0.2 && groundAlt < 16) {
         radial *= Math.exp(-2.8 * (1 - groundAlt / 16) * DT);
@@ -623,7 +645,11 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     const maxVy = inDeepSpace || (s.thrust || 0) > 0.8 || isClimbing ? 160 : 65;
     radial = clamp(radial, -maxVy, maxVy);
     velocity.copy(tangent).addScaledVector(frame.up, radial);
-    if (frame.capture) velocity.addScaledVector(new Vector3().copy(frame.capture.normal), -gravity * DT);
+    if (frame.capture) {
+      velocity.addScaledVector(new Vector3().copy(frame.capture.normal), -gravity * DT);
+    } else if (radialHomeNormal) {
+      velocity.addScaledVector(radialHomeNormal, -gravity * DT);
+    }
     // Cap the complete velocity after climb and gravity, including diagonal boost.
     if (velocity.lengthSq() > SHIP_MAX_SPEED * SHIP_MAX_SPEED) {
       velocity.setLength(SHIP_MAX_SPEED);
@@ -681,17 +707,10 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         s.z = proposed.z;
         s.grounded = false;
       }
-    } else if (
-      proposed.y > 650 ||
-      proposed.y < -250 ||
-      Math.abs(proposed.x) > HALF - 10 ||
-      Math.abs(proposed.z) > HALF - 10
-    ) {
+    } else if (!isInHomeBasin(proposed)) {
       // Beyond the basin the stitched cap triangles decide the floor. Farther
       // around the planet, continue resolving landings against the spherical shell.
-      const home = HOME_PLANET_SPHERE;
-      const northCap = proposed.y > home.center.y &&
-        Math.hypot(proposed.x - home.center.x, proposed.z - home.center.z) < HOME_COLLAR_RADIUS;
+      const northCap = isOnHomeNorthCap(proposed, 0);
       const capHeight = northCap ? sim.physics.homeSurfaceHeight(proposed.x, proposed.z) : null;
       if (capHeight !== null && proposed.y <= capHeight + 0.2) {
         s.x = proposed.x;
@@ -707,7 +726,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const hDist = Math.hypot(hx, hy, hz) || 1;
       const nx = hx / hDist, ny = hy / hDist, nz = hz / hDist;
       const homeFloor = homeSphereRadiusAt(nx, ny, nz) + 2.0;
-      if (hDist < homeFloor) {
+      if (hDist <= homeFloor + 0.05) {
         s.x = HOME_PLANET_SPHERE.center.x + nx * homeFloor;
         s.y = HOME_PLANET_SPHERE.center.y + ny * homeFloor;
         s.z = HOME_PLANET_SPHERE.center.z + nz * homeFloor;
@@ -768,7 +787,9 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         x: s.x + passengerFrame.up.x * 2.2,
         y: s.y + passengerFrame.up.y * 2.2,
         z: s.z + passengerFrame.up.z * 2.2,
-        planet: passengerFrame.capture?.body.id ?? null,
+        planet:
+          passengerFrame.capture?.body.id ??
+          (!isOnHomeNorthCap(s, 16) && passengerFrame.homeCapture ? HOME_GLOBE_ID : null),
         surfaceRotation: { x: passengerFrame.surfaceRotation.x, y: passengerFrame.surfaceRotation.y,
           z: passengerFrame.surfaceRotation.z, w: passengerFrame.surfaceRotation.w },
         vx: s.vx,
@@ -784,71 +805,4 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       }
       sim.physics.reset(p.id, p);
     }
-}
-export function tickDrones(sim: SimulationHost) {
-  const a = sim.s.adventure;
-  for (const p of sim.s.players) {
-    p.toolCooldown = Math.max(0, p.toolCooldown - DT);
-    p.invulnerable = Math.max(0, p.invulnerable - DT);
-  }
-  for (const d of a.drones) {
-    if (d.hp <= 0) continue;
-    d.timer -= DT;
-    if (d.mode === "stunned") {
-      if (d.timer <= 0) {
-        d.mode = "patrol";
-        d.timer = 0.6;
-      }
-      continue;
-    }
-    if (d.mode === "charge") {
-      if (d.timer <= 0) {
-        d.mode = "fire";
-        d.timer = 0.32;
-        d.shotId++;
-        for (const p of sim.s.players)
-          if (
-            p.seat < 0 &&
-            p.invulnerable <= 0 &&
-            distance3(eye(p), d.aim) < 3.2 &&
-            sim.physics.visible(d, eye(p))
-          ) {
-            p.health = Math.max(0, p.health - 18);
-            p.damageId++;
-            p.invulnerable = 0.45;
-            if (!p.health) {
-              sim.respawn(p);
-              p.health = 100;
-              p.invulnerable = 4;
-              sim.emit("护盾过载 · 已救援至信标，物品保留");
-            }
-          }
-      }
-      continue;
-    }
-    if (d.mode === "fire") {
-      if (d.timer <= 0) {
-        d.mode = "patrol";
-        d.timer = 1.2;
-      }
-      continue;
-    }
-    const angle = sim.s.time * 0.19 + (d.id * Math.PI * 2) / 3;
-    d.x = OUTPOST.x + Math.cos(angle) * 19;
-    d.z = OUTPOST.z + Math.sin(angle) * 19;
-    d.y = groundAt(d.x, d.z) + 5 + Math.sin(sim.s.time + d.id) * 1.2;
-    const target = sim.s.players
-      .filter(
-        (p) =>
-          p.seat < 0 && distance3(p, d) < 58 && sim.physics.visible(d, eye(p)),
-      )
-      .sort((p, q) => distance3(p, d) - distance3(q, d))[0];
-    if (target && d.timer <= 0) {
-      d.target = target.id;
-      d.aim = eye(target);
-      d.mode = "charge";
-      d.timer = 1.15;
-      d.yaw = Math.atan2(d.x - target.x, d.z - target.z);
-    }
-  }
 }
