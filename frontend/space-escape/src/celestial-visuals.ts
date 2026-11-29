@@ -547,6 +547,9 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     volcanic: 3,
     emerald_biosphere: 4,
     ringed_giant: 5,
+    bioluminescent_jungle: 6,
+    crystalline_tundra: 7,
+    sulfuric_geyser: 8,
   };
   const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
   return new THREE.ShaderMaterial({
@@ -663,17 +666,17 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
           albedo = mix(baseColor * 0.58, accentColor, smoothstep(0.18, 0.85, elevNorm)) * (0.76 + 0.24 * strata + 0.12 * micro);
         } else if (biome < 2.5) {
           // Cryo Ice: bright glacial shelves & deep cyan 3D carved crevasses
-          float crack = smoothstep(-0.004, -0.026, vRelief);
+          float crack = 1.0 - smoothstep(-0.026, -0.004, vRelief);
           float crest = smoothstep(0.0, 0.045, vRelief);
           albedo = mix(baseColor, accentColor, crest);
           albedo = mix(albedo, vec3(0.14, 0.44, 0.68), crack * 0.72);
           specMask = 0.35 * (1.0 - crack);
         } else if (biome < 3.5) {
           // Volcanic: dark basalt ridges with glowing molten magma inside actual 3D carved rifts
-          float lava = smoothstep(-0.005, -0.026, vRelief) * (0.7 + 0.3 * micro);
+          float lava = (1.0 - smoothstep(-0.026, -0.005, vRelief)) * (0.7 + 0.3 * micro);
           float peak = smoothstep(0.012, 0.062, vRelief);
           albedo = mix(baseColor * 0.68, baseColor * 1.45, micro * 0.6 + peak * 0.4);
-          emissive = mix(vec3(1.0, 0.22, 0.03), vec3(1.0, 0.78, 0.24), smoothstep(-0.012, -0.032, vRelief)) * lava * 2.2;
+          emissive = mix(vec3(1.0, 0.22, 0.03), vec3(1.0, 0.78, 0.24), 1.0 - smoothstep(-0.032, -0.012, vRelief)) * lava * 2.2;
         } else if (biome < 4.5) {
           // Emerald Biosphere: recessed turquoise seas + jade continents + alpine peaks
           float land = smoothstep(-0.008, 0.004, vRelief);
@@ -682,11 +685,31 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
           jungle = mix(jungle, vec3(0.84, 0.90, 0.94), smoothstep(0.046, 0.068, vRelief));
           albedo = mix(sea, jungle * (0.84 + 0.26 * micro), land);
           specMask = (1.0 - land) * 0.5;
-        } else {
+        } else if (biome < 5.5) {
           // Ringed Gas/Ice Giant: swirling zonal bands coupled to 3D equatorial bulge
           float bandCoord = vUnit.y * 12.0 + vRelief * 28.0 + warp.x * 1.8 + fbm(vec3(vUnit.x * 4.0, vUnit.y * 16.0, vUnit.z * 4.0)) * 1.2;
           float bands = 0.5 + 0.5 * sin(bandCoord * 3.14159);
           albedo = mix(baseColor, accentColor, bands) * (0.85 + 0.25 * micro);
+        } else if (biome < 6.5) {
+          // Bioluminescent Jungle: dark teal canopy with glowing cyan-emerald valley veins
+          float valley = 1.0 - smoothstep(-0.022, 0.002, vRelief);
+          float canopy = smoothstep(-0.004, 0.048, vRelief);
+          albedo = mix(baseColor * 0.72, vec3(0.08, 0.36, 0.34), canopy) * (0.82 + 0.3 * micro);
+          emissive = accentColor * valley * (0.55 + 0.45 * micro) * 1.35;
+          specMask = valley * 0.35;
+        } else if (biome < 7.5) {
+          // Crystalline Tundra: indigo glacier flats + shimmering lavender crystal spires
+          float spire = smoothstep(0.012, 0.056, vRelief);
+          albedo = mix(baseColor, accentColor, spire) * (0.85 + 0.28 * micro);
+          emissive = accentColor * spire * 0.28;
+          specMask = 0.25 + spire * 0.65;
+        } else {
+          // Sulfuric Geyser: ochre travertine shelves + luminous golden fumarole basins
+          float vent = 1.0 - smoothstep(-0.028, -0.004, vRelief);
+          float strata = 0.5 + 0.5 * sin(vRelief * 360.0 + micro * 3.0);
+          albedo = mix(baseColor * 0.75, accentColor * 0.9, smoothstep(-0.02, 0.04, vRelief)) * (0.78 + 0.24 * strata);
+          emissive = vec3(1.0, 0.78, 0.16) * vent * (0.65 + 0.35 * micro) * 1.4;
+          specMask = vent * 0.4;
         }
 
         // Polar frost caps on temperate/icy worlds

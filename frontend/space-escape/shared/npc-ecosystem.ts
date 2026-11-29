@@ -167,6 +167,18 @@ export function evaluatePlanetHabitability(body: CelestialBody): PlanetHabitabil
       biomeBonus = 0.35;
       speciesPool = ["alien2"];
       break;
+    case "bioluminescent_jungle":
+      biomeBonus = 1.0;
+      speciesPool = ["blerk", "alien1", "explorer", "alien2"];
+      break;
+    case "crystalline_tundra":
+      biomeBonus = 0.68;
+      speciesPool = ["blerk", "explorer", "alien2"];
+      break;
+    case "sulfuric_geyser":
+      biomeBonus = 0.52;
+      speciesPool = ["alien2", "alien1", "explorer"];
+      break;
     default:
       if (body.id === "earth" || body.id === "kepler" || body.id === "stylized") {
         biomeBonus = 0.92;

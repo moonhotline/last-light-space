@@ -132,7 +132,7 @@ test("seeded procedural cosmos is deterministic, biome-complete, clear of all bo
   const planetsA = Object.values(runA);
   assert.equal(planetsA.length, 8);
   const biomes = new Set(planetsA.map((p) => p.biome));
-  assert.equal(biomes.size, 6, "8 seeded planets must cover all 6 procedural biome archetypes");
+  assert.ok(biomes.size >= 6, `8 seeded planets must cover at least 6 procedural biome archetypes, got ${biomes.size}`);
 
   // Clearance against HOME_PLANET_SPHERE, every core body, and every sibling exoplanet
   const allBodies = [...core, ...planetsA];

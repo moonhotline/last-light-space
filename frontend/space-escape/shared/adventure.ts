@@ -25,6 +25,7 @@ import {
 import { groundAt, distance3, distance, HALF, clamp, isInHomeBasin, type Vec } from "./map";
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
 import { HOME_GLOBE_ID, homeSphereRadiusAt, isOnHomeNorthCap } from "./home-planet";
+import { POI_SCAN_RADIUS, findNearestPlanetPoi, planetDiscoveryStats } from "./planet-topology";
 import { hitEcosystemNpc, npcCenterPoint } from "./npc-ecosystem";
 import {
   HOME_KARMAN_ALTITUDE,
@@ -403,6 +404,22 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         }
       }
       sim.emit(`${clue.title} · ${clue.short}`);
+    }
+    return;
+  }
+
+  // Scan ecological POIs on any spherical planet (including home_globe, solar worlds, and seeded exoplanets)
+  const poiHit = findNearestPlanetPoi(p, p.planet, sim.s.seed, POI_SCAN_RADIUS);
+  if (poiHit) {
+    const discoveries = (sim.s.discoveries ??= []);
+    if (!discoveries.includes(poiHit.poi.id)) {
+      discoveries.push(poiHit.poi.id);
+      p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 20);
+      const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+      sim.emit(`已扫描 ${poiHit.poi.name} · ${poiHit.poi.summary} (${stats.found}/${stats.total})`);
+    } else {
+      const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+      sim.emit(`已收录 ${poiHit.poi.name} (${stats.found}/${stats.total})`);
     }
   }
 }

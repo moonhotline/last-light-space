@@ -77,11 +77,11 @@ test("seeded procedural exoplanets expose physics-derived equilibrium temperatur
 test("procedural exoplanets have bounded 3D spherical morphology matching exoplanetSurfaceRadiusAt and shader relief", () => {
   try {
     syncCosmosSeed(31415);
-    const planets = Object.values(generateSeededPlanets(31415, Object.values(BASE_SOLAR_SYSTEM), 6));
+    const planets = Object.values(generateSeededPlanets(31415, Object.values(BASE_SOLAR_SYSTEM), 9));
 
     // Verify ringed_giant displays centrifugal oblate flattening (equator > poles)
     const giant = planets.find((p) => p.biome === "ringed_giant");
-    assert.ok(giant, "expected ringed_giant biome among 6 archetypes");
+    assert.ok(giant, "expected ringed_giant biome among 9 archetypes");
     const eqRelief = exoplanetRelief(giant, 1, 0, 0);
     const poleRelief = exoplanetRelief(giant, 0, 1, 0);
     assert.ok(eqRelief > 0 && poleRelief < 0, "ringed_giant must bulge at equator and flatten at poles");

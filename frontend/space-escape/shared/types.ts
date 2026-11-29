@@ -234,6 +234,7 @@ export interface Snapshot {
   eventId: number;
   adventure: Adventure;
   npcs: EcosystemNpc[];
+  discoveries: string[];
   portals?: PortalPair;
   lastPortalColor?: PortalColor;
 }
