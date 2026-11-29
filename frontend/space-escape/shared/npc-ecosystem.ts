@@ -24,6 +24,8 @@ import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, homeSphereRadiusAt } from "./home-pl
 import { OUTPOST_COLLIDERS, ROCK_COLLIDERS } from "./colliders";
 import { createSeededRng } from "./procedural-cosmos";
 import { evaluateWorldGrowth } from "./cosmos-genesis";
+import { getPlanetPois, type PlanetPoi } from "./planet-topology";
+import { deriveEcologicalNiche } from "./npc-genome";
 import { SteeringSystem, type Obstacle } from "./npc-ai";
 import { eyePosition } from "./surface";
 import type {
@@ -34,6 +36,8 @@ import type {
   Player,
   SimulationHost,
 } from "./types";
+
+export const NPC_BIO_SCAN_RADIUS = 14;
 
 export interface PlanetHabitability {
   habitability: number; // [0, 1]
@@ -89,6 +93,26 @@ const BASIN_OBSTACLES: Obstacle[] = [
 
 export function dispositionLabelZh(disposition: NpcDisposition): string {
   return DISPOSITION_LABELS[disposition];
+}
+
+/** Find the nearest living ecosystem NPC with a scannable genome on the player's current planet. */
+export function findNearestScannableNpc(
+  player: Pick<Player, "x" | "y" | "z" | "planet">,
+  npcs: readonly EcosystemNpc[] | undefined,
+  maxDist = NPC_BIO_SCAN_RADIUS,
+): { npc: EcosystemNpc; distance: number } | null {
+  let best: EcosystemNpc | null = null;
+  let bestDist = maxDist;
+  for (const npc of npcs ?? []) {
+    if ((npc.hp ?? 1) <= 0 || npc.state === "dead") continue;
+    if ((npc.planet ?? null) !== (player.planet ?? null)) continue;
+    const d = Math.hypot(player.x - npc.x, player.y - npc.y, player.z - npc.z);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = npc;
+    }
+  }
+  return best ? { npc: best, distance: bestDist } : null;
 }
 
 /** Outward unit surface normal at an NPC's position (basin, outer home_globe, or planet). */
@@ -194,7 +218,13 @@ export function evaluatePlanetHabitability(body: CelestialBody): PlanetHabitabil
   }
 
   const habitability = Math.max(0.15, Math.min(1, 0.4 * tempScore + 0.2 * gravScore + 0.4 * biomeBonus));
-  const carryingCapacity = habitability >= 0.72 ? 3 : habitability >= 0.46 ? 2 : 1;
+  const carryingCapacity = body.isMoon
+    ? 3
+    : habitability >= 0.72
+      ? 6
+      : habitability >= 0.46
+        ? 4
+        : 3;
   return { habitability, carryingCapacity, speciesPool };
 }
 
@@ -358,6 +388,7 @@ export class EcosystemController {
       });
       const initialActive = unlockGrowth <= 0;
       const maxHp = disposition === "hostile" ? 100 : 80;
+      const niche = deriveEcologicalNiche(species, disposition, disposition === "hostile" && i % 2 === 1);
       this.agents.push({
         npc: {
           id: `home_${species}_${i}`,
@@ -380,6 +411,7 @@ export class EcosystemController {
           hitId: 0,
           attackId: 0,
           aim: { x: hx, y: hy, z: hz },
+          niche,
         },
         homeX: hx,
         homeY: hy,
@@ -407,16 +439,43 @@ export class EcosystemController {
       { species: "explorer", disposition: "indifferent" },
     ];
     const hc = HOME_PLANET_SPHERE.center;
+    const homeGlobePois = getPlanetPois(HOME_GLOBE_ID, this.seed);
     for (let slot = 0; slot < HOME_GLOBE_CAPACITY; slot++) {
       const { species, disposition } = globeSpecOrder[slot % globeSpecOrder.length];
       const tuning = speciesTuning(species);
-      // Keep ny <= 0.28 so outer globe NPCs live cleanly outside the north-polar collar
-      const u = -0.94 + rng() * 1.22;
-      const theta = rng() * Math.PI * 2;
-      const s = Math.sqrt(Math.max(0, 1 - u * u));
-      const nx = s * Math.cos(theta);
-      const ny = u;
-      const nz = s * Math.sin(theta);
+      const anchorPoi: PlanetPoi | undefined = homeGlobePois[slot % Math.max(1, homeGlobePois.length)];
+      let nx: number;
+      let ny: number;
+      let nz: number;
+      if (anchorPoi) {
+        const basis = localTangentBasis(anchorPoi.nx, anchorPoi.ny, anchorPoi.nz);
+        const ang = rng() * Math.PI * 2;
+        const arc = (10 + rng() * 16) / HOME_PLANET_SPHERE.radius;
+        const tx = Math.sin(ang) * basis.ex + Math.cos(ang) * basis.ux;
+        const ty = Math.sin(ang) * basis.ey + Math.cos(ang) * basis.uy;
+        const tz = Math.sin(ang) * basis.ez + Math.cos(ang) * basis.uz;
+        const rawX = anchorPoi.nx + tx * arc;
+        const rawY = anchorPoi.ny + ty * arc;
+        const rawZ = anchorPoi.nz + tz * arc;
+        const rawLen = Math.hypot(rawX, rawY, rawZ) || 1;
+        nx = rawX / rawLen;
+        ny = rawY / rawLen;
+        nz = rawZ / rawLen;
+        // Clamp strictly outside the north-polar collar seam without re-inflating ny
+        if (ny > 0.32) {
+          ny = 0.32;
+          const horizScale = Math.sqrt(1 - ny * ny) / (Math.hypot(nx, nz) || 1);
+          nx *= horizScale;
+          nz *= horizScale;
+        }
+      } else {
+        const u = -0.94 + rng() * 1.22;
+        const theta = rng() * Math.PI * 2;
+        const s = Math.sqrt(Math.max(0, 1 - u * u));
+        nx = s * Math.cos(theta);
+        ny = u;
+        nz = s * Math.sin(theta);
+      }
       const surfaceR = homeSphereRadiusAt(nx, ny, nz);
       const px = hc.x + nx * surfaceR;
       const py = hc.y + ny * surfaceR;
@@ -425,6 +484,10 @@ export class EcosystemController {
       const unlockGrowth = slot < 4 ? 0 : (slot - 3) * 0.22;
       const initialActive = unlockGrowth <= 0;
       const maxHp = disposition === "hostile" ? 100 : 80;
+      const guardsRuin =
+        disposition === "hostile" &&
+        (anchorPoi?.kind === "ancient_obelisk" || anchorPoi?.kind === "ruin_observatory");
+      const niche = deriveEcologicalNiche(species, disposition, guardsRuin);
       this.agents.push({
         npc: {
           id: `${HOME_GLOBE_ID}_${species}_${slot}`,
@@ -447,10 +510,12 @@ export class EcosystemController {
           hitId: 0,
           attackId: 0,
           aim: { x: px, y: py, z: pz },
+          niche,
+          ...(anchorPoi ? { habitatPoiId: anchorPoi.id } : {}),
         },
-        homeX: nx,
-        homeY: ny,
-        homeZ: nz,
+        homeX: anchorPoi ? anchorPoi.nx : nx,
+        homeY: anchorPoi ? anchorPoi.ny : ny,
+        homeZ: anchorPoi ? anchorPoi.nz : nz,
         wanderPhase: rng() * Math.PI * 2,
         wanderRate: (0.4 + rng() * 0.5) * (rng() < 0.5 ? -1 : 1),
         maxSpeed: tuning.maxSpeed * 0.88,
@@ -464,7 +529,7 @@ export class EcosystemController {
       });
     }
 
-    // 3. Spherical & procedural exoplanet ecosystems (anchored to exact 3D displaced crust)
+    // 3. Spherical & procedural exoplanet ecosystems — clustered around each planet's 2D->3D habitat POIs
     const bodies = Object.values(SOLAR_SYSTEM)
       .filter((b) => b.landable !== false && b.gravity > 0)
       .sort((a, b) => a.id.localeCompare(b.id));
@@ -473,24 +538,79 @@ export class EcosystemController {
     for (const body of bodies) {
       const hab = evaluatePlanetHabitability(body);
       if (hab.carryingCapacity <= 0 || hab.speciesPool.length === 0) continue;
+      const bodyPois = getPlanetPois(body.id, this.seed);
+      const mineralPois = bodyPois.filter((p) => p.kind === "mineral_grove");
+      const ruinPois = bodyPois.filter((p) => p.kind === "ancient_obelisk" || p.kind === "ruin_observatory");
       for (let slot = 0; slot < hab.carryingCapacity; slot++) {
-        const species = hab.speciesPool[slot % hab.speciesPool.length];
-        const disposition = dispositionForSpecies(species, rng, body.biome);
+        // Assign canonical biological species per pioneer food-web role so human `explorer`
+        // astronauts never become carnivorous predators or herbivorous grazers.
+        let species: EcosystemSpecies;
+        let disposition: NpcDisposition;
+        if (slot === 0) {
+          species = hab.speciesPool.includes("blerk")
+            ? "blerk"
+            : hab.speciesPool[0];
+          disposition = species === "alien1" ? "skittish" : species === "alien2" ? "hostile" : "curious";
+        } else if (slot === 1 && hab.speciesPool.includes("alien1")) {
+          species = "alien1";
+          disposition = "skittish";
+        } else if (slot === 2 && hab.speciesPool.includes("alien2")) {
+          species = "alien2";
+          disposition = "hostile";
+        } else {
+          species = hab.speciesPool[slot % hab.speciesPool.length];
+          disposition = dispositionForSpecies(species, rng, body.biome);
+        }
         const tuning = speciesTuning(species);
-        const u = rng() * 2 - 1;
-        const theta = rng() * Math.PI * 2;
-        const s = Math.sqrt(Math.max(0, 1 - u * u));
-        const nx = s * Math.cos(theta);
-        const ny = u;
-        const nz = s * Math.sin(theta);
+        const anchorPoi: PlanetPoi | undefined =
+          disposition === "skittish" && mineralPois.length > 0
+            ? mineralPois[slot % mineralPois.length]
+            : disposition === "hostile" && ruinPois.length > 0 && slot % 2 === 1
+              ? ruinPois[slot % ruinPois.length]
+              : bodyPois[slot % Math.max(1, bodyPois.length)];
+
+        let nx: number;
+        let ny: number;
+        let nz: number;
+        if (anchorPoi) {
+          const basis = localTangentBasis(anchorPoi.nx, anchorPoi.ny, anchorPoi.nz);
+          const ang = (slot * 2.1 + rng() * 0.9) % (Math.PI * 2);
+          const arcDist = 8 + rng() * Math.min(20, anchorPoi.habitatRadius * 0.65);
+          const theta = arcDist / Math.max(80, body.radius);
+          const tx = Math.sin(ang) * basis.ex + Math.cos(ang) * basis.ux;
+          const ty = Math.sin(ang) * basis.ey + Math.cos(ang) * basis.uy;
+          const tz = Math.sin(ang) * basis.ez + Math.cos(ang) * basis.uz;
+          const c = Math.cos(theta);
+          const s = Math.sin(theta);
+          const rawX = anchorPoi.nx * c + tx * s;
+          const rawY = anchorPoi.ny * c + ty * s;
+          const rawZ = anchorPoi.nz * c + tz * s;
+          const len = Math.hypot(rawX, rawY, rawZ) || 1;
+          nx = rawX / len;
+          ny = rawY / len;
+          nz = rawZ / len;
+        } else {
+          const u = rng() * 2 - 1;
+          const theta = rng() * Math.PI * 2;
+          const s = Math.sqrt(Math.max(0, 1 - u * u));
+          nx = s * Math.cos(theta);
+          ny = u;
+          nz = s * Math.sin(theta);
+        }
+
         const surfaceR = celestialSurfaceRadiusAt(body, nx, ny, nz);
         const px = body.position.x + nx * surfaceR;
         const py = body.position.y + ny * surfaceR;
         const pz = body.position.z + nz * surfaceR;
         const yaw = rng() * Math.PI * 2 - Math.PI;
-        const unlockGrowth = slot === 0 ? 0 : slot * 0.26;
+        const unlockGrowth = slot < 3 ? 0 : (slot - 2) * 0.24;
         const initialActive = unlockGrowth <= 0;
         const maxHp = disposition === "hostile" ? 100 : 80;
+        const guardsRuin =
+          disposition === "hostile" &&
+          (anchorPoi?.kind === "ancient_obelisk" || anchorPoi?.kind === "ruin_observatory") &&
+          slot % 2 === 1;
+        const niche = deriveEcologicalNiche(species, disposition, guardsRuin);
         this.agents.push({
           npc: {
             id: `${body.id}_${species}_${slot}`,
@@ -513,10 +633,12 @@ export class EcosystemController {
             hitId: 0,
             attackId: 0,
             aim: { x: px, y: py, z: pz },
+            niche,
+            ...(anchorPoi ? { habitatPoiId: anchorPoi.id } : {}),
           },
-          homeX: nx,
-          homeY: ny,
-          homeZ: nz,
+          homeX: anchorPoi ? anchorPoi.nx : nx,
+          homeY: anchorPoi ? anchorPoi.ny : ny,
+          homeZ: anchorPoi ? anchorPoi.nz : nz,
           wanderPhase: rng() * Math.PI * 2,
           wanderRate: (0.4 + rng() * 0.5) * (rng() < 0.5 ? -1 : 1),
           maxSpeed: tuning.maxSpeed * 0.85,
@@ -581,17 +703,35 @@ export class EcosystemController {
     const homePositions = homeActiveAgents.map((a) => ({ x: a.npc.x, y: a.npc.y, z: a.npc.z }));
 
     for (let idx = 0; idx < homeActiveAgents.length; idx++) {
-      this.stepBasinAgent(homeActiveAgents[idx], safeDt, worldTime, players, homePositions, sim);
+      this.stepBasinAgent(
+        homeActiveAgents[idx],
+        safeDt,
+        worldTime,
+        players,
+        homePositions,
+        homeActiveAgents,
+        sim,
+      );
+    }
+
+    // Group active spherical agents by planet for food-web predator-prey & herd interactions
+    const sphericalByPlanet = new Map<string, InternalNpcAgent[]>();
+    for (const agent of this.agents) {
+      if (!agent.active || agent.npc.planet === null) continue;
+      if ((agent.npc.hp ?? 1) <= 0 || agent.npc.state === "dead") continue;
+      let group = sphericalByPlanet.get(agent.npc.planet);
+      if (!group) {
+        group = [];
+        sphericalByPlanet.set(agent.npc.planet, group);
+      }
+      group.push(agent);
     }
 
     // Step outer home-globe and spherical exoplanet NPCs
     const backgroundStep = this.stepCount % 10 === 0;
-    for (const agent of this.agents) {
-      if (!agent.active || agent.npc.planet === null) continue;
-      if ((agent.npc.hp ?? 1) <= 0 || agent.npc.state === "dead") continue;
-
-      const isHomeGlobe = agent.npc.planet === HOME_GLOBE_ID;
-      const body = isHomeGlobe ? null : SOLAR_SYSTEM[agent.npc.planet];
+    for (const [planetId, planetAgents] of sphericalByPlanet) {
+      const isHomeGlobe = planetId === HOME_GLOBE_ID;
+      const body = isHomeGlobe ? null : SOLAR_SYSTEM[planetId];
       if (!isHomeGlobe && !body) continue;
 
       const center = isHomeGlobe ? HOME_PLANET_SPHERE.center : body!.position;
@@ -599,15 +739,15 @@ export class EcosystemController {
         ? HOME_PLANET_SPHERE.atmosphereRadius * 1.5
         : body!.atmosphereRadius * 3;
       const nearPlayer = players.some((p) => {
-        if (p.planet === agent.npc.planet) return true;
+        if (p.planet === planetId) return true;
         const d = Math.hypot(p.x - center.x, p.y - center.y, p.z - center.z);
         return d < nearRadius;
       });
+      if (!nearPlayer && !backgroundStep) continue;
 
-      if (nearPlayer) {
-        this.stepSphericalAgent(agent, body, safeDt, players, sim);
-      } else if (backgroundStep) {
-        this.stepSphericalAgent(agent, body, Math.min(0.35, safeDt * 10), players, sim);
+      const stepDt = nearPlayer ? safeDt : Math.min(0.35, safeDt * 10);
+      for (const agent of planetAgents) {
+        this.stepSphericalAgent(agent, body, stepDt, players, planetAgents, sim);
       }
     }
 
@@ -667,6 +807,7 @@ export class EcosystemController {
     worldTime: number,
     players: readonly Player[],
     peerPositions: readonly { x: number; y: number; z: number }[],
+    peers: readonly InternalNpcAgent[],
     sim?: SimulationHost,
   ) {
     const npc = agent.npc;
@@ -816,6 +957,17 @@ export class EcosystemController {
         );
       }
     } else if (disposition === "skittish") {
+      // Check for nearby predator NPCs (food-web herd scatter) as well as approaching players
+      let nearestPredator: EcosystemNpc | null = null;
+      let predDist = 24;
+      for (const peer of peers) {
+        if (peer === agent || peer.npc.niche !== "predator") continue;
+        const pd = Math.hypot(peer.npc.x - npc.x, peer.npc.z - npc.z);
+        if (pd < predDist) {
+          predDist = pd;
+          nearestPredator = peer.npc;
+        }
+      }
       const playerSpeed = nearestPlayer ? Math.hypot(nearestPlayer.vx, nearestPlayer.vz) : 0;
       if (nearestPlayer && (nearestDist < 15 || (nearestDist < 22 && playerSpeed > 9))) {
         state = "flee";
@@ -825,6 +977,15 @@ export class EcosystemController {
           { x: nearestPlayer.x, y: npc.y, z: nearestPlayer.z },
           agent.maxSpeed * 1.15,
           agent.maxForce * 1.3,
+        );
+      } else if (nearestPredator) {
+        state = "flee";
+        steer = SteeringSystem.flee(
+          npc,
+          { x: npc.vx, y: 0, z: npc.vz },
+          { x: nearestPredator.x, y: npc.y, z: nearestPredator.z },
+          agent.maxSpeed * 1.12,
+          agent.maxForce * 1.25,
         );
       } else if (nearestPlayer && nearestDist < 25) {
         state = "alert";
@@ -842,9 +1003,21 @@ export class EcosystemController {
         );
       }
     } else {
-      // hostile: first warns in "alert" (~0.7s), then escalates to telegraphed charge/combat
+      // hostile: predator chases grazers when no player is nearby; guardian patrols territory
       const hp = npc.hp ?? 100;
       const maxHp = npc.maxHp ?? 100;
+      let preyNpc: EcosystemNpc | null = null;
+      if (npc.niche === "predator" && (!nearestPlayer || nearestDist >= 32)) {
+        let preyDist = 38;
+        for (const peer of peers) {
+          if (peer === agent || peer.npc.niche !== "grazer") continue;
+          const d = Math.hypot(peer.npc.x - npc.x, peer.npc.z - npc.z);
+          if (d < preyDist) {
+            preyDist = d;
+            preyNpc = peer.npc;
+          }
+        }
+      }
       if (hp <= maxHp * 0.25 && nearestPlayer && nearestDist < 48) {
         state = "retreat";
         steer = SteeringSystem.flee(
@@ -852,7 +1025,7 @@ export class EcosystemController {
           { x: npc.vx, y: 0, z: npc.vz },
           { x: nearestPlayer.x, y: npc.y, z: nearestPlayer.z },
           agent.maxSpeed * 1.2,
-          agent.maxForce,
+          agent.maxForce * 1.3,
         );
       } else if (nearestPlayer && nearestDist < 32) {
         agent.alertHold += dt;
@@ -885,6 +1058,20 @@ export class EcosystemController {
             npc.yaw = Math.atan2(nearestPlayer.x - npc.x, nearestPlayer.z - npc.z);
           }
         }
+      } else if (preyNpc) {
+        agent.alertHold = 0;
+        state = "combat";
+        const pDist = Math.hypot(preyNpc.x - npc.x, preyNpc.z - npc.z);
+        steer =
+          pDist > 6
+            ? SteeringSystem.seek(
+                npc,
+                { x: npc.vx, y: 0, z: npc.vz },
+                { x: preyNpc.x, y: npc.y, z: preyNpc.z },
+                agent.maxSpeed * 1.05,
+                agent.maxForce,
+              )
+            : { x: -npc.vx * 3, y: 0, z: -npc.vz * 3 };
       } else {
         agent.alertHold = 0;
         state = "patrol";
@@ -965,6 +1152,7 @@ export class EcosystemController {
     body: CelestialBody | null,
     dt: number,
     players: readonly Player[],
+    planetPeers: readonly InternalNpcAgent[],
     sim?: SimulationHost,
   ) {
     const npc = agent.npc;
@@ -1014,6 +1202,65 @@ export class EcosystemController {
     let desiredZ = Math.sin(agent.wanderPhase) * basis.ez + Math.cos(agent.wanderPhase) * basis.uz;
     let targetSpeed = agent.maxSpeed * 0.65;
 
+    // Food-web ecological interactions on spherical worlds (predator-prey chase & herd flocking)
+    const niche = npc.niche;
+    let foodWebActive = false;
+    if (niche === "grazer" && (!nearestPlayer || nearestDist >= 25)) {
+      let threatPred: EcosystemNpc | null = null;
+      let threatDist = 26;
+      for (const peer of planetPeers) {
+        if (peer === agent || peer.npc.niche !== "predator") continue;
+        const d = Math.hypot(peer.npc.x - npc.x, peer.npc.y - npc.y, peer.npc.z - npc.z);
+        if (d < threatDist) {
+          threatDist = d;
+          threatPred = peer.npc;
+        }
+      }
+      if (threatPred) {
+        const ax = npc.x - threatPred.x;
+        const ay = npc.y - threatPred.y;
+        const az = npc.z - threatPred.z;
+        const dN = ax * nx + ay * ny + az * nz;
+        const tx = ax - nx * dN;
+        const ty = ay - ny * dN;
+        const tz = az - nz * dN;
+        const tL = Math.hypot(tx, ty, tz) || 1;
+        state = "flee";
+        desiredX = tx / tL;
+        desiredY = ty / tL;
+        desiredZ = tz / tL;
+        targetSpeed = agent.maxSpeed * 1.12;
+        foodWebActive = true;
+      }
+    } else if (niche === "predator" && (!nearestPlayer || nearestDist >= 34)) {
+      let prey: EcosystemNpc | null = null;
+      let preyDist = 42;
+      for (const peer of planetPeers) {
+        if (peer === agent || peer.npc.niche !== "grazer") continue;
+        const d = Math.hypot(peer.npc.x - npc.x, peer.npc.y - npc.y, peer.npc.z - npc.z);
+        if (d < preyDist) {
+          preyDist = d;
+          prey = peer.npc;
+        }
+      }
+      if (prey) {
+        const ax = prey.x - npc.x;
+        const ay = prey.y - npc.y;
+        const az = prey.z - npc.z;
+        const dN = ax * nx + ay * ny + az * nz;
+        const tx = ax - nx * dN;
+        const ty = ay - ny * dN;
+        const tz = az - nz * dN;
+        const tL = Math.hypot(tx, ty, tz) || 1;
+        state = "combat";
+        desiredX = tx / tL;
+        desiredY = ty / tL;
+        desiredZ = tz / tL;
+        targetSpeed = preyDist > 5.5 ? agent.maxSpeed * 1.05 : 0;
+        foodWebActive = true;
+      }
+    }
+
     if (nearestPlayer && nearestDist < 34 && disposition !== "indifferent") {
       const toPx = nearestPlayer.x - npc.x;
       const toPy = nearestPlayer.y - npc.y;
@@ -1049,7 +1296,8 @@ export class EcosystemController {
           desiredY = -ty / tLen;
           desiredZ = -tz / tLen;
           targetSpeed = agent.maxSpeed * 1.1;
-        } else {
+        } else if (!foodWebActive) {
+          // Do not freeze a grazer fleeing an immediate predator just because a player observes from 25-34m
           state = "alert";
           desiredX = tx / tLen;
           desiredY = ty / tLen;
@@ -1085,6 +1333,23 @@ export class EcosystemController {
       agent.alertHold = 0;
     }
 
+    // Soft spherical habitat tether so herds remain clustered around their ecological POI loop
+    if (!foodWebActive && state !== "flee" && state !== "retreat" && state !== "follow" && state !== "combat") {
+      const cosArc = Math.max(-1, Math.min(1, nx * agent.homeX + ny * agent.homeY + nz * agent.homeZ));
+      const arcMeters = Math.acos(cosArc) * (body ? body.radius : HOME_PLANET_SPHERE.radius);
+      if (arcMeters > 48) {
+        const hx = agent.homeX - nx * cosArc;
+        const hy = agent.homeY - ny * cosArc;
+        const hz = agent.homeZ - nz * cosArc;
+        const hLen = Math.hypot(hx, hy, hz) || 1;
+        desiredX = hx / hLen;
+        desiredY = hy / hLen;
+        desiredZ = hz / hLen;
+        targetSpeed = agent.maxSpeed * 0.72;
+        if (niche === "grazer") state = "forage";
+      }
+    }
+
     const blend = Math.min(1, dt * 2.4);
     let vx = npc.vx + (desiredX * targetSpeed - npc.vx) * blend;
     let vy = npc.vy + (desiredY * targetSpeed - npc.vy) * blend;
@@ -1102,9 +1367,16 @@ export class EcosystemController {
     const mdy = movedY - center.y;
     const mdz = movedZ - center.z;
     const mLen = Math.hypot(mdx, mdy, mdz) || 1;
-    const nnx = mdx / mLen;
-    const nny = mdy / mLen;
-    const nnz = mdz / mLen;
+    let nnx = mdx / mLen;
+    let nny = mdy / mLen;
+    let nnz = mdz / mLen;
+    // Keep outer home_globe wildlife cleanly south of the north-polar basin collar seam
+    if (!body && nny > 0.34) {
+      nny = 0.34;
+      const horizScale = Math.sqrt(1 - nny * nny) / (Math.hypot(nnx, nnz) || 1);
+      nnx *= horizScale;
+      nnz *= horizScale;
+    }
 
     const surfaceR = body
       ? celestialSurfaceRadiusAt(body, nnx, nny, nnz)

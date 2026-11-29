@@ -26,7 +26,8 @@ import { groundAt, distance3, distance, HALF, clamp, isInHomeBasin, type Vec } f
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
 import { HOME_GLOBE_ID, homeSphereRadiusAt, isOnHomeNorthCap } from "./home-planet";
 import { POI_SCAN_RADIUS, findNearestPlanetPoi, planetDiscoveryStats } from "./planet-topology";
-import { hitEcosystemNpc, npcCenterPoint } from "./npc-ecosystem";
+import { NPC_BIO_SCAN_RADIUS, findNearestScannableNpc, hitEcosystemNpc, npcCenterPoint } from "./npc-ecosystem";
+import { resolveNpcGenome } from "./npc-genome";
 import {
   HOME_KARMAN_ALTITUDE,
   HOME_SCALE_HEIGHT,
@@ -408,19 +409,37 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
     return;
   }
 
-  // Scan ecological POIs on any spherical planet (including home_globe, solar worlds, and seeded exoplanets)
+  // Prioritize unscanned POI -> unscanned Bio-NPC -> already-scanned POI/Bio fallback
+  // so an already-scanned POI never shadows bio-scanning a nearby herd organism.
+  const discoveries = (sim.s.discoveries ??= []);
   const poiHit = findNearestPlanetPoi(p, p.planet, sim.s.seed, POI_SCAN_RADIUS);
+  const poiNew = Boolean(poiHit && !discoveries.includes(poiHit.poi.id));
+  if (poiHit && poiNew) {
+    discoveries.push(poiHit.poi.id);
+    p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 20);
+    const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+    sim.emit(`已扫描 ${poiHit.poi.name} · ${poiHit.poi.summary} (${stats.found}/${stats.total})`);
+    return;
+  }
+
+  const bioHit = findNearestScannableNpc(p, sim.s.npcs, NPC_BIO_SCAN_RADIUS);
+  const bioGenome = bioHit ? resolveNpcGenome(bioHit.npc, sim.s.seed) : null;
+  const bioKey = bioGenome ? `bio:${bioGenome.taxonId}` : "";
+  const bioNew = Boolean(bioGenome && !discoveries.includes(bioKey));
+  if (bioGenome && bioNew) {
+    discoveries.push(bioKey);
+    p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 15);
+    sim.emit(`已收录物种 ${bioGenome.speciesName} · ${bioGenome.dietLabel} · ${bioGenome.adaptationNote}`);
+    return;
+  }
+
   if (poiHit) {
-    const discoveries = (sim.s.discoveries ??= []);
-    if (!discoveries.includes(poiHit.poi.id)) {
-      discoveries.push(poiHit.poi.id);
-      p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 20);
-      const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
-      sim.emit(`已扫描 ${poiHit.poi.name} · ${poiHit.poi.summary} (${stats.found}/${stats.total})`);
-    } else {
-      const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
-      sim.emit(`已收录 ${poiHit.poi.name} (${stats.found}/${stats.total})`);
-    }
+    const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+    sim.emit(`已收录 ${poiHit.poi.name} (${stats.found}/${stats.total})`);
+    return;
+  }
+  if (bioGenome) {
+    sim.emit(`已收录物种 ${bioGenome.speciesName} · ${bioGenome.adaptationNote}`);
   }
 }
 interface FlightTuning {

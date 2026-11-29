@@ -143,6 +143,20 @@ export interface ResourceNode extends Vec {
   hitId: number;
 }
 export type EcosystemSpecies = "blerk" | "alien1" | "alien2" | "explorer";
+export type EcologicalNiche = "grazer" | "predator" | "scout" | "guardian" | "scavenger";
+export interface NpcGenome {
+  taxonId: string;
+  speciesName: string;
+  niche: EcologicalNiche;
+  dietLabel: string;
+  adaptationNote: string;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  tintHex: number;
+  emissiveHex: number;
+  emissiveIntensity: number;
+}
 export type NpcDisposition =
   | "friendly"
   | "curious"
@@ -183,6 +197,9 @@ export interface EcosystemNpc extends Vec {
   hitId?: number;
   attackId?: number;
   aim?: Vec;
+  /** Compact ecological niche (full phenotype resolved deterministically via `resolveNpcGenome`) */
+  niche?: EcologicalNiche;
+  habitatPoiId?: string;
 }
 export interface AdventureShip extends Vec {
   kind?: SpaceshipKind;

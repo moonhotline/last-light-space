@@ -1284,14 +1284,23 @@ export class GameView {
     if (this.astronaut.children.length > 0 && !this.interplanetary.speciesTemplates.has("explorer")) {
       this.interplanetary.speciesTemplates.set("explorer", this.astronaut);
     }
-    this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime);
+    const viewerPos = me || {
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+    };
+    const activeSeed = s?.seed ?? getActiveCosmosSeed();
+    this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime, {
+      cosmosSeed: activeSeed,
+      viewer: { pos: viewerPos, planet: me?.planet ?? null },
+    });
     if (this.interplanetary.mineralTemplate && !this.poiTemplates.has("mineral_grove")) {
       this.poiTemplates.set("mineral_grove", this.interplanetary.mineralTemplate);
     }
     this.poiRenderer.update(
-      me || { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      viewerPos,
       me?.planet ?? null,
-      s?.seed ?? getActiveCosmosSeed(),
+      activeSeed,
       this.poiTemplates,
       worldTime,
     );
