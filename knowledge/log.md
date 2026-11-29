@@ -72,3 +72,4 @@
 | 2026-11-29 04:21 | Commit c2d74c8 | moonhotline | 运动物理系统, 权威多人仿真, 渲染管线与 LOD | feat(space): full home-globe exploration, universal ship recall, guard drone rem |
 | 2026-11-29 08:57 | PR #55 (06247ab) | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(cosmos): minimal HUD, 18-body star system with moons, and spherical ecologi |
 | 2026-11-29 08:59 | Commit 87ea7e9 | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(cosmos): minimal HUD, 18-body star system with moons, and spherical ecologi |
+| 2026-11-29 09:21 | PR #56 (ed7c7d8) | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(space-escape): procedural NPC genomes, habitat herds, and food-web AI |
