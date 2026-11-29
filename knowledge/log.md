@@ -69,3 +69,4 @@
 | 2026-11-29 03:47 | PR #53 (8379b1d) | moonhotline | NPC 战术决策, 权威多人仿真, 渲染管线与 LOD | feat(npc): deterministic autonomous AI NPC ecosystem across home and exoplanets  |
 | 2026-11-29 03:48 | Commit 6c3e4da | moonhotline | NPC 战术决策, 权威多人仿真, 渲染管线与 LOD | feat(npc): deterministic autonomous AI NPC ecosystem across home and exoplanets  |
 | 2026-11-29 04:19 | PR #54 (96da96a) | moonhotline | 运动物理系统, 权威多人仿真, 渲染管线与 LOD | feat(space): full home-globe exploration, universal ship recall, guard drone rem |
+| 2026-11-29 04:21 | Commit c2d74c8 | moonhotline | 运动物理系统, 权威多人仿真, 渲染管线与 LOD | feat(space): full home-globe exploration, universal ship recall, guard drone rem |
