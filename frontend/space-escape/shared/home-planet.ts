@@ -6,6 +6,8 @@
  * ocean basins, and impact craters) shared by both the 3D displaced planet mesh and
  * spherical ship landing physics.
  */
+export const HOME_GLOBE_ID = "home_globe";
+
 export const HOME_PLANET_SPHERE = {
   center: { x: 0, y: -3808, z: 0 },
   radius: 3800,
@@ -15,6 +17,60 @@ export const HOME_PLANET_SPHERE = {
 
 /** Circular edge of the shared terrain cap; below it the globe continues with 3D spherical relief. */
 export const HOME_COLLAR_RADIUS = 3530;
+
+/**
+ * Canonical north-polar cap predicate (covers the authored Kepler basin + stitched collar mesh).
+ * Uses `y > center.y` (northern hemisphere) rather than an arbitrary `y >= -250` cutoff,
+ * avoiding both outer-basin ping-pong and collar underground clipping.
+ */
+export function isOnHomeNorthCap(
+  pos: { x: number; y: number; z: number },
+  margin = 0,
+): boolean {
+  const { center } = HOME_PLANET_SPHERE;
+  if (pos.y <= center.y) return false;
+  const limit = Math.max(0, HOME_COLLAR_RADIUS - margin);
+  return Math.hypot(pos.x - center.x, pos.z - center.z) < limit;
+}
+
+/**
+ * Radial spherical capture frame for the outer 3D home planet globe (mid-latitudes,
+ * equator, and southern hemisphere). Returns null over the north-polar Kepler basin
+ * so classic basin flight and warp gates remain 100% upright.
+ */
+export function homeGlobeCapture(pos: { x: number; y: number; z: number }): {
+  normal: { x: number; y: number; z: number };
+  altitude: number;
+  weight: number;
+} | null {
+  const { center, atmosphereRadius } = HOME_PLANET_SPHERE;
+  const dx = pos.x - center.x;
+  const dy = pos.y - center.y;
+  const dz = pos.z - center.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const captureRadius = atmosphereRadius + 220;
+  if (dist < 1 || dist >= captureRadius) return null;
+
+  const nx = dx / dist;
+  const ny = dy / dist;
+  const nz = dz / dist;
+
+  // Keep world-up across the entire north-polar Kepler basin (ny >= 0.85, r <= ~2000 m),
+  // then smoothly blend to full radial spherical orientation across the outer collar & globe.
+  const latBlend = smoothstep(0.85, 0.65, ny);
+  if (latBlend <= 0) return null;
+
+  const surfaceR = homeSphereRadiusAt(nx, ny, nz);
+  const radialBlend = smoothstep(captureRadius, atmosphereRadius - 40, dist);
+  const weight = latBlend * radialBlend;
+  if (weight <= 0) return null;
+
+  return {
+    normal: { x: nx, y: ny, z: nz },
+    altitude: dist - surfaceR,
+    weight,
+  };
+}
 
 /** Cosine of the collar polar angle (used to blend 3D relief smoothly to zero at the north-cap seam). */
 const COLLAR_COS_THETA = Math.sqrt(

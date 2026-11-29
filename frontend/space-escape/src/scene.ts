@@ -220,7 +220,16 @@ export class GameView {
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
-    this.npcRenderer = new NpcRenderer(this.scene);
+    this.npcRenderer = new NpcRenderer(
+      this.scene,
+      (p, n, c, s) => this.burst(p, n, c, s),
+      (origin, target) => {
+        this.adventure.spawnNpcProjectile(origin, target);
+        if (Math.hypot(this.camera.position.x - origin.x, this.camera.position.z - origin.z) < 100) {
+          this.sound("enemy");
+        }
+      },
+    );
 
     this.buildSky();
 
@@ -1259,6 +1268,9 @@ export class GameView {
       t,
       worldTime,
     });
+    if (this.astronaut.children.length > 0 && !this.interplanetary.speciesTemplates.has("explorer")) {
+      this.interplanetary.speciesTemplates.set("explorer", this.astronaut);
+    }
     this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime);
 
     for (const [id, g] of this.markers) {
@@ -1338,11 +1350,16 @@ export class GameView {
     }
   }
   project(target: Vec) {
-    const v = new THREE.Vector3(target.x, target.y + 9, target.z).project(this.camera);
+    return this.projectPoint({ x: target.x, y: target.y + 9, z: target.z });
+  }
+
+  /** Project an exact 3D world position to clamped viewport coordinates without legacy +Y bias. */
+  projectPoint(target: Vec) {
+    const v = new THREE.Vector3(target.x, target.y, target.z).project(this.camera);
     if (v.z > 1) return null;
     return {
       x: clamp((v.x * 0.5 + 0.5) * innerWidth, 35, innerWidth - 35),
-      y: clamp((-v.y * 0.5 + 0.5) * innerHeight, 140, innerHeight - 145),
+      y: clamp((-v.y * 0.5 + 0.5) * innerHeight, 90, innerHeight - 110),
     };
   }
 
@@ -1379,8 +1396,16 @@ export class GameView {
     s.beacons.forEach((b) => dot(b, b.active ? "#b0f5ff" : "#eabf83", 3));
     dot(s.adventure.ship, "#d1e3dc", 5);
     dot(missionObjective(s, me).p, "#ffe1a6", 5);
-    s.adventure.drones.filter((d) => d.hp > 0).forEach((d) => dot(d, "#f28d78", 2));
-    (s.npcs ?? []).filter((n) => n.planet === null).forEach((n) => dot(n, "#6ee7b7", 2));
+    const npcColor = {
+      friendly: "#6ee7b7",
+      curious: "#7dd3fc",
+      indifferent: "#cbd5e1",
+      skittish: "#fde68a",
+      hostile: "#f28d78",
+    } as const;
+    (s.npcs ?? [])
+      .filter((n) => n.planet === null && (n.hp ?? 1) > 0 && n.state !== "dead")
+      .forEach((n) => dot(n, npcColor[n.disposition ?? "friendly"], 2.2));
     s.markers.forEach((m) => dot(m, "#ffc97f", 3));
     s.players.forEach((p) =>
       dot(p, p.id === me.id ? "#ffffff" : `#${COLORS[p.color].toString(16)}`, 3),

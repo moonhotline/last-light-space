@@ -22,7 +22,6 @@ const GLB_TARGETS = [
   "beacon.glb",
   "core.glb",
   "observatory.glb",
-  "drone.glb",
   "models/blerk/scene-web.glb",
 ];
 

@@ -1,19 +1,30 @@
 import { Euler, Quaternion, Vector3 } from "three";
 import { celestialCapture, type CelestialBody, type Vec3 } from "./celestial";
+import { homeGlobeCapture } from "./home-planet";
 
 type FlightPosition = Vec3 & { flightRotation?: { x: number; y: number; z: number; w: number } };
 
 /** Transport the previous frame across poles, then blend back to world up at the capture boundary. */
 export function celestialFlightFrame(position: FlightPosition, yaw: number, bodies?: readonly CelestialBody[]) {
   const capture = celestialCapture(position, bodies);
+  const homeCapture = !capture && !bodies ? homeGlobeCapture(position) : null;
+  const activeNormal = capture?.normal ?? homeCapture?.normal ?? null;
+  const captureWeight = capture?.weight ?? homeCapture?.weight ?? 0;
+
   const worldUp = new Vector3(0, 1, 0);
   const previous = new Quaternion().copy(position.flightRotation ?? new Quaternion()).normalize();
-  const radialRotation = new Quaternion().setFromUnitVectors(worldUp.clone().applyQuaternion(previous),
-    capture ? new Vector3().copy(capture.normal) : worldUp).multiply(previous);
-  const surfaceRotation = new Quaternion().slerp(radialRotation, capture?.weight ?? 0);
+  const radialRotation = new Quaternion()
+    .setFromUnitVectors(
+      worldUp.clone().applyQuaternion(previous),
+      activeNormal ? new Vector3().copy(activeNormal) : worldUp,
+    )
+    .multiply(previous);
+  const surfaceRotation = new Quaternion().slerp(radialRotation, captureWeight);
   const quaternion = surfaceRotation.clone().multiply(new Quaternion().setFromEuler(new Euler(0, yaw, 0)));
   return {
     capture,
+    homeCapture,
+    captureWeight,
     surfaceRotation,
     quaternion,
     up: worldUp.applyQuaternion(surfaceRotation),

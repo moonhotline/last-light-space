@@ -12,6 +12,11 @@ import {
   celestialSurfaceRadiusAt,
   syncCosmosSeed,
 } from "../../frontend/space-escape/shared/celestial";
+import {
+  HOME_GLOBE_ID,
+  HOME_PLANET_SPHERE,
+  homeSphereRadiusAt,
+} from "../../frontend/space-escape/shared/home-planet";
 import { SPAWN, groundAt } from "../../frontend/space-escape/shared/map";
 import { initPhysics } from "../../frontend/space-escape/shared/physics";
 import { Simulation } from "../../frontend/space-escape/shared/simulation";
@@ -170,7 +175,13 @@ test("exoplanet NPCs navigate along 3D displaced spherical crusts and reset clea
   const afterSwitch = sim.snapshot().npcs;
   assert.ok(afterSwitch.length >= 8);
   for (const npc of afterSwitch) {
-    if (npc.planet) {
+    if (npc.planet === HOME_GLOBE_ID) {
+      const hc = HOME_PLANET_SPHERE.center;
+      const r = Math.hypot(npc.x - hc.x, npc.y - hc.y, npc.z - hc.z);
+      assert.ok(
+        Math.abs(r - homeSphereRadiusAt((npc.x - hc.x) / r, (npc.y - hc.y) / r, (npc.z - hc.z) / r)) < 1e-4,
+      );
+    } else if (npc.planet) {
       const b = SOLAR_SYSTEM[npc.planet];
       assert.ok(b, `NPC references unknown planet ${npc.planet} after seed switch`);
       const r = Math.hypot(npc.x - b.position.x, npc.y - b.position.y, npc.z - b.position.z);

@@ -1,7 +1,6 @@
 import type { Player, Snapshot } from "./types";
 import {
   LORE,
-  OUTPOST,
   DESTINATION,
   REPAIR,
   ITEMS,
@@ -66,19 +65,12 @@ export function missionObjective(s: Snapshot, p: Player) {
     const n = a.nodes.find((n) => n.item === "cell")!;
     return result(n, 3, "回收实验室电源", "切割绿色电池箱 · 导航电路已取得");
   }
-  if (a.drones.some((d) => d.hp > 0))
-    return result(
-      OUTPOST,
-      4,
-      "解除反应堆封锁",
-      `守卫 ${a.drones.filter((d) => d.hp > 0).length}/3 · 瞄准并发射脉冲，红色锁定时移动闪避`,
-    );
   if (count("core") < 1)
     return result(
       a.nodes.find((n) => n.item === "core")!,
-      5,
+      4,
       "取出动力核心",
-      "守卫已清除 · 靠近并切割反应堆",
+      "前往北方环形遗址 · 靠近并切割生态反应堆",
     );
   if (!a.lore.includes(2))
     return result(LORE[2], 5, "最后一条命令", "调查反应堆北侧刻石 · E 阅读");

@@ -1,15 +1,18 @@
 /**
- * 3D Ecosystem NPC Renderer.
+ * 3D Ecosystem NPC Renderer (Canonical Implementation).
  *
- * Mounts ONLY real authored GLTF/GLB assets (`blerk`, `alien1`, `alien2`) hydrated by
- * `InterplanetarySystem.speciesTemplates` — never synthesizes primitive placeholder geometry.
- * Computes exact bounding-box grounding lift so feet sit flush on terrain and 3D spherical
- * exoplanet crusts at every maturity stage, and disposes cloned GPU skeletons on despawn.
+ * Mounts ONLY real authored GLTF/GLB assets (`blerk`, `alien1`, `alien2`, `explorer`)
+ * hydrated by `InterplanetarySystem.speciesTemplates` / `GameView.astronaut` — never
+ * synthesizes primitive placeholder geometry. Computes exact bounding-box grounding lift
+ * so feet sit flush on terrain and 3D spherical planet crusts (including `home_globe`),
+ * fires hit/kill bursts and attack tracers, and disposes cloned GPU skeletons on despawn.
  */
 
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { SOLAR_SYSTEM } from "../shared/celestial";
+import { HOME_GLOBE_ID, HOME_PLANET_SPHERE } from "../shared/home-planet";
+import type { Vec } from "../shared/map";
 import type { EcosystemNpc, EcosystemSpecies } from "../shared/types";
 
 interface RenderedNpcEntry {
@@ -20,6 +23,8 @@ interface RenderedNpcEntry {
   baseOffsetY: number;
   hydrated: boolean;
   phase: number;
+  lastHitId: number;
+  lastAttackId: number;
 }
 
 const _worldY = new THREE.Vector3(0, 1, 0);
@@ -32,6 +37,12 @@ const _basis = new THREE.Matrix4();
 const _targetQuat = new THREE.Quaternion();
 const _targetPos = new THREE.Vector3();
 const _bounds = new THREE.Box3();
+
+function planetCenterFor(planetId: string | null): Vec | null {
+  if (!planetId) return null;
+  if (planetId === HOME_GLOBE_ID) return HOME_PLANET_SPHERE.center;
+  return SOLAR_SYSTEM[planetId]?.position ?? null;
+}
 
 function computeSphericalOrientation(
   pos: { x: number; y: number; z: number },
@@ -69,7 +80,11 @@ export class NpcRenderer {
   readonly entries = new Map<string, RenderedNpcEntry>();
   private scene: THREE.Scene;
 
-  constructor(scene: THREE.Scene) {
+  constructor(
+    scene: THREE.Scene,
+    private readonly onBurst?: (p: Vec, count: number, color: number, speed: number) => void,
+    private readonly onAttack?: (origin: Vec, target: Vec) => void,
+  ) {
     this.scene = scene;
     this.group.name = "ecosystem-npcs";
     this.scene.add(this.group);
@@ -143,10 +158,39 @@ export class NpcRenderer {
     const safeTime = Number.isFinite(worldTime) ? worldTime : 0;
 
     for (const npc of list) {
+      const dead = (npc.hp !== undefined && npc.hp <= 0) || npc.state === "dead";
+      const center = planetCenterFor(npc.planet);
+      if (center) {
+        _up.set(npc.x - center.x, npc.y - center.y, npc.z - center.z);
+        if (_up.lengthSq() > 1e-6) _up.normalize();
+        else _up.set(0, 1, 0);
+      } else {
+        _up.set(0, 1, 0);
+      }
+
+      if (dead) {
+        const prev = this.entries.get(npc.id);
+        const hitId = npc.hitId ?? 0;
+        if (prev && hitId !== prev.lastHitId) {
+          prev.lastHitId = hitId;
+          this.onBurst?.(
+            { x: npc.x + _up.x * 1.1, y: npc.y + _up.y * 1.1, z: npc.z + _up.z * 1.1 },
+            36,
+            0xff9857,
+            14,
+          );
+        }
+        continue;
+      }
+
       activeIds.add(npc.id);
       let entry = this.entries.get(npc.id);
       const newlyCreated = !entry;
-      if (!entry) {
+      if (!entry || entry.species !== npc.species) {
+        if (entry) {
+          this.releaseEntry(entry);
+          this.entries.delete(npc.id);
+        }
         const root = new THREE.Group();
         root.name = `npc-${npc.id}`;
         root.position.set(npc.x, npc.y, npc.z);
@@ -161,6 +205,8 @@ export class NpcRenderer {
           baseOffsetY: 0,
           hydrated: false,
           phase: (Math.abs(hash) % 628) / 100,
+          lastHitId: npc.hitId ?? 0,
+          lastAttackId: npc.attackId ?? 0,
         };
         this.entries.set(npc.id, entry);
       }
@@ -170,9 +216,8 @@ export class NpcRenderer {
       }
 
       _targetPos.set(npc.x, npc.y, npc.z);
-      const body = npc.planet ? SOLAR_SYSTEM[npc.planet] : null;
-      if (body) {
-        computeSphericalOrientation(npc, body.position, npc.yaw, _targetQuat);
+      if (center) {
+        computeSphericalOrientation(npc, center, npc.yaw, _targetQuat);
       } else {
         _targetQuat.setFromAxisAngle(_worldY, npc.yaw);
       }
@@ -200,11 +245,35 @@ export class NpcRenderer {
         const amp = moving ? 0.1 : 0.025;
         const t = safeTime * cadence + entry.phase;
         entry.visual.position.y = entry.baseOffsetY + Math.abs(Math.sin(t)) * amp;
-        entry.visual.rotation.z = moving ? Math.sin(t) * 0.045 : 0;
+        entry.visual.rotation.z =
+          npc.state === "stunned"
+            ? Math.sin(safeTime * 42) * 0.16
+            : moving
+              ? Math.sin(t) * 0.045
+              : 0;
+      }
+
+      const hitId = npc.hitId ?? 0;
+      if (hitId !== entry.lastHitId) {
+        entry.lastHitId = hitId;
+        this.onBurst?.(
+          { x: npc.x + _up.x * 1.1, y: npc.y + _up.y * 1.1, z: npc.z + _up.z * 1.1 },
+          14,
+          npc.disposition === "friendly" ? 0x7dd3fc : 0xffaa66,
+          6,
+        );
+      }
+      const attackId = npc.attackId ?? 0;
+      if (attackId !== entry.lastAttackId && npc.aim) {
+        entry.lastAttackId = attackId;
+        this.onAttack?.(
+          { x: npc.x + _up.x * 1.35, y: npc.y + _up.y * 1.35, z: npc.z + _up.z * 1.35 },
+          npc.aim,
+        );
       }
     }
 
-    // Remove despawned or seed-replaced NPCs cleanly and free cloned GPU skeletons
+    // Remove despawned, dead, or seed-replaced NPCs cleanly and free cloned GPU skeletons
     for (const [id, entry] of this.entries) {
       if (!activeIds.has(id)) {
         this.releaseEntry(entry);
