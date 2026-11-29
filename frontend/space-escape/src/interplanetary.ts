@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import {
   SOLAR_SYSTEM,
   MINERAL_SAMPLES,
@@ -387,6 +388,8 @@ export class InterplanetarySystem {
   mineralNodes: THREE.Group = new THREE.Group();
   assetLibrary: THREE.Group = new THREE.Group();
   downloadedAssets = new Map<string, THREE.Group>();
+  /** Pristine un-mutated species clones reserved exclusively for ecosystem NPC instancing. */
+  speciesTemplates = new Map<string, THREE.Group>();
   assetErrors: string[] = [];
   guideModel: THREE.Group | null = null;
   guideFollowing = false;
@@ -1009,8 +1012,10 @@ export class InterplanetarySystem {
     }
     await loadModel("hoverboard", "/assets/models/hoverboard/scene.gltf", 1.35);
     await Promise.allSettled([
-      loadModel("blerk", "/assets/models/blerk/scene-web.glb", 2.2).then((model) => {
-        if (model) {
+      loadModel("blerk", "/assets/models/blerk/scene-web.glb", 2.2).then((template) => {
+        if (template) {
+          this.speciesTemplates.set("blerk", SkeletonUtils.clone(template) as THREE.Group);
+          const model = SkeletonUtils.clone(template) as THREE.Group;
           model.position.set(8, groundAt(8, 335) + 1.1, 335);
           this.guideModel = model;
           this.scene.add(model);
@@ -1082,15 +1087,17 @@ export class InterplanetarySystem {
         }
       }),
       loadModel("alien1", "/assets/models/alien1/scene.gltf", 2.2).then((model) => {
-        if (model && this.alien1Model) {
+        if (model) {
           clean3DEntityText(model);
-          this.alien1Model.add(model);
+          this.speciesTemplates.set("alien1", SkeletonUtils.clone(model) as THREE.Group);
+          if (this.alien1Model) this.alien1Model.add(model);
         }
       }),
       loadModel("alien2", "/assets/models/alien2/scene.gltf", 2.6).then((model) => {
-        if (model && this.alien2Model) {
+        if (model) {
           clean3DEntityText(model);
-          this.alien2Model.add(model);
+          this.speciesTemplates.set("alien2", SkeletonUtils.clone(model) as THREE.Group);
+          if (this.alien2Model) this.alien2Model.add(model);
         }
       }),
       loadModel("minerals", "/assets/models/minerals/scene.gltf", 2.5).then((model) => {

@@ -41,6 +41,7 @@ import {
   glowMaterial,
 } from "./world-environment";
 import { AvatarSystem } from "./avatar-system";
+import { NpcRenderer } from "./npc-renderer";
 import {
   createRadialGlowTexture,
   loadGltfWithRetry,
@@ -139,6 +140,7 @@ export class GameView {
   private flightShake = 0;
   private compiling = false;
   private avatarSystem: AvatarSystem;
+  npcRenderer: NpcRenderer;
 
   beacons: THREE.Group[] = [];
   beaconBeams: THREE.Mesh[] = [];
@@ -218,6 +220,7 @@ export class GameView {
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
+    this.npcRenderer = new NpcRenderer(this.scene);
 
     this.buildSky();
 
@@ -1256,6 +1259,7 @@ export class GameView {
       t,
       worldTime,
     });
+    this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime);
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {
@@ -1376,6 +1380,7 @@ export class GameView {
     dot(s.adventure.ship, "#d1e3dc", 5);
     dot(missionObjective(s, me).p, "#ffe1a6", 5);
     s.adventure.drones.filter((d) => d.hp > 0).forEach((d) => dot(d, "#f28d78", 2));
+    (s.npcs ?? []).filter((n) => n.planet === null).forEach((n) => dot(n, "#6ee7b7", 2));
     s.markers.forEach((m) => dot(m, "#ffc97f", 3));
     s.players.forEach((p) =>
       dot(p, p.id === me.id ? "#ffffff" : `#${COLORS[p.color].toString(16)}`, 3),

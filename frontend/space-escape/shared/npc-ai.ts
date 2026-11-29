@@ -186,6 +186,73 @@ export class SteeringSystem {
     }
     return truncate(normalize(lateral), maxForce);
   }
+
+  /** Deterministic Wander: Smooth organic exploration driven by a seeded/evolving phase angle. */
+  static wander(
+    vel: Vec3,
+    phaseAngle: number,
+    wanderRadius: number,
+    wanderDistance: number,
+    maxSpeed: number,
+    maxForce: number,
+  ): SteeringForce {
+    const speed = Math.hypot(vel.x, vel.y, vel.z);
+    const forward = speed > 0.05 ? normalize(vel) : { x: Math.sin(phaseAngle), y: 0, z: Math.cos(phaseAngle) };
+    const circleCenter = {
+      x: forward.x * wanderDistance,
+      y: 0,
+      z: forward.z * wanderDistance,
+    };
+    const displacement = {
+      x: Math.sin(phaseAngle) * wanderRadius,
+      y: 0,
+      z: Math.cos(phaseAngle) * wanderRadius,
+    };
+    const desiredDir = normalize({
+      x: circleCenter.x + displacement.x,
+      y: 0,
+      z: circleCenter.z + displacement.z,
+    });
+    const steer = {
+      x: desiredDir.x * maxSpeed - vel.x,
+      y: 0,
+      z: desiredDir.z * maxSpeed - vel.z,
+    };
+    return truncate(steer, maxForce);
+  }
+
+  /** Separation: Keeps flocking fauna from overlapping each other. */
+  static separation(
+    pos: Vec3,
+    neighbors: readonly Vec3[],
+    desiredSeparation: number,
+    maxForce: number,
+  ): SteeringForce {
+    if (!Number.isFinite(desiredSeparation) || desiredSeparation <= 0) {
+      return { x: 0, y: 0, z: 0 };
+    }
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let count = 0;
+    const minSq = desiredSeparation * desiredSeparation;
+    for (const n of neighbors) {
+      const dx = pos.x - n.x;
+      const dy = pos.y - n.y;
+      const dz = pos.z - n.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > 1e-6 && dSq < minSq) {
+        const d = Math.sqrt(dSq);
+        const weight = (desiredSeparation - d) / desiredSeparation;
+        sx += (dx / d) * weight;
+        sy += (dy / d) * weight;
+        sz += (dz / d) * weight;
+        count++;
+      }
+    }
+    if (count === 0) return { x: 0, y: 0, z: 0 };
+    return truncate(normalize({ x: sx / count, y: sy / count, z: sz / count }), maxForce);
+  }
 }
 
 export class TacticalNPCAgent {

@@ -28,6 +28,13 @@ export interface GenesisState {
   done: boolean;
 }
 
+export interface WorldGrowthState {
+  growth: number; // [0, 1] continuous evolution over gameplay time
+  biosphereVitality: number; // [0.35, 1] ecological liveliness
+  tectonicPulse: number; // [-1, 1] gentle geological respiration
+  epochLabel: string;
+}
+
 /** Structural shape needed to evaluate 3D spherical surface relief without cyclic imports. */
 export interface ProceduralBodyShape {
   radius: number;
@@ -119,6 +126,27 @@ export function evaluateGenesisProgress(
     biosphereMaturity,
     done: progress >= 1,
   };
+}
+
+/**
+ * Continuous living-world growth curve evaluated during active exploration.
+ * Drives deterministic ecosystem awakening and population maturity from pioneer to flourishing epochs.
+ */
+export function evaluateWorldGrowth(worldTimeSec: number, seed: number): WorldGrowthState {
+  const t = Math.max(0, Number.isFinite(worldTimeSec) ? worldTimeSec : 0);
+  const cleanSeed = Number.isFinite(seed) ? Math.abs(Math.floor(seed)) : 2026;
+  const seedPhase = ((cleanSeed % 997) / 997) * Math.PI * 2;
+  // Asymptotic logistic-like growth over the first several minutes of an expedition
+  const growth = clamp01(1 - Math.exp(-t / 150));
+  const biosphereVitality = 0.35 + 0.65 * growth;
+  const tectonicPulse = Math.sin(t * 0.25 + seedPhase);
+  const epochLabel =
+    growth < 0.25
+      ? "萌芽期 // EMERGENT"
+      : growth < 0.65
+        ? "演化期 // BLOOMING"
+        : "繁盛期 // FLOURISHING";
+  return { growth, biosphereVitality, tectonicPulse, epochLabel };
 }
 
 /**
