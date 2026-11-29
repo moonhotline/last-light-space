@@ -144,6 +144,8 @@ test("minimal HUD removes objective and vitals cards while retaining speed, XYZ,
   assert.ok(!html.includes('class="objective"'), "top-left 01/07 objective card must be removed");
   assert.ok(!html.includes('class="vitals"'), "bottom-left vitals card must be removed");
   assert.ok(!html.includes('class="control-row"'), "redundant bottom control-row must be removed");
+  assert.ok(!html.includes('id="flightModeBadge"'), "bottom flightModeBadge thrust/boost tag must be removed");
+  assert.ok(!html.includes('id="controlsHint"'), "bottom controlsHint clutter must be removed");
   assert.ok(html.includes('id="speed"'), "speed readout must remain");
   assert.ok(html.includes('id="coords"'), "XYZ coordinates readout must exist");
   assert.ok(html.includes('id="physicsTelemetry"'), "physics telemetry line must exist");

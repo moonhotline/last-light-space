@@ -7,6 +7,12 @@ import { celestialCapture } from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { distance, distance3, sector } from "../shared/map";
 import { missionObjective } from "../shared/objectives";
+import {
+  POI_SCAN_RADIUS,
+  findNearestPlanetPoi,
+  getPlanetPois,
+  planetDiscoveryStats,
+} from "../shared/planet-topology";
 import type { MovementWorld } from "../shared/physics";
 import { nextPortalColor } from "../shared/portals";
 import { MAX_PLAYERS, PLAYER_COLORS, type Player, type Snapshot } from "../shared/types";
@@ -57,6 +63,14 @@ export function computeInteractionPrompt(state: Snapshot, me: Player): { label: 
   }
   const clue = LORE.find((l) => distance3(me, l) < 8);
   if (clue) return { label: `E · 阅读 ${clue.site}`, progress: 0 };
+  const poiHit = findNearestPlanetPoi(me, me.planet, state.seed, POI_SCAN_RADIUS);
+  if (poiHit) {
+    const discovered = (state.discoveries ?? []).includes(poiHit.poi.id);
+    return {
+      label: discovered ? `已收录 · ${poiHit.poi.name}` : `E · 扫描 ${poiHit.poi.name}`,
+      progress: discovered ? 1 : 0,
+    };
+  }
   const node = a.nodes.find((n) => n.readyAt <= state.time && distance3(me, n) < 11);
   if (node) {
     return {
@@ -248,28 +262,12 @@ export class HudController {
     if (physEl) {
       const heatSuffix =
         tel.reentryHeat > 0.12 ? ` · 热流 ${Math.round(tel.reentryHeat * 100)}%` : "";
-      const text = `${tel.bodyLabel} · g ${tel.gravity.toFixed(2)} m/s² · h ${Math.round(tel.altitude)} m · v/vₑ ${tel.escapeRatio.toFixed(2)} · ${tel.temperatureK} K${heatSuffix}`;
+      const activePlanetId = me.planet ?? (tel.bodyId !== "home" && tel.bodyId !== "space" ? tel.bodyId : null);
+      const discStats = planetDiscoveryStats(activePlanetId, state.seed, state.discoveries);
+      const discSuffix = discStats.total > 0 ? ` · 生态 ${discStats.found}/${discStats.total}` : "";
+      const text = `${tel.bodyLabel} · g ${tel.gravity.toFixed(2)} m/s² · h ${Math.round(tel.altitude)} m · v/vₑ ${tel.escapeRatio.toFixed(2)} · ${tel.temperatureK} K${heatSuffix}${discSuffix}`;
       if (physEl.textContent !== text) physEl.textContent = text;
       physEl.classList.toggle("reentry-hot", tel.reentryHeat > 0.25);
-    }
-
-    const flightModeEl = document.getElementById("flightModeBadge");
-    if (flightModeEl && me.seat >= 0) {
-      const isPilot = me.seat === 0 && ship.seats?.[0] === me.id;
-      const isBraking = isPilot ? keys.has("KeyX") : Boolean(ship.braking);
-      const isBoosting = isPilot
-        ? (keys.has("ShiftLeft") || keys.has("ShiftRight")) && !keys.has("KeyX")
-        : Boolean(ship.boosting);
-      if (isBraking) {
-        flightModeEl.textContent = "RETRO-BRAKE // 逆喷制动";
-        flightModeEl.className = "flight-mode-badge brake";
-      } else if (isBoosting) {
-        flightModeEl.textContent = "AFTERBURNER // 超燃加力";
-        flightModeEl.className = "flight-mode-badge boost";
-      } else {
-        flightModeEl.textContent = `CRUISE // ${tel.regime}`;
-        flightModeEl.className = "flight-mode-badge cruise";
-      }
     }
 
     const banner = stunts.activeBanner(performance.now());
@@ -342,7 +340,30 @@ export class HudController {
       }
     }
 
+    const discoveredSet = new Set(state.discoveries ?? []);
+    const poiLabels =
+      me.planet && me.seat < 0
+        ? getPlanetPois(me.planet, state.seed).flatMap((poi) => {
+            const dist = distance3(p, poi);
+            if (dist > 260) return [];
+            const point = view.projectPoint({
+              x: poi.x + poi.nx * 5.5,
+              y: poi.y + poi.ny * 5.5,
+              z: poi.z + poi.nz * 5.5,
+            });
+            if (!point) return [];
+            const done = discoveredSet.has(poi.id);
+            const label = document.createElement("div");
+            label.className = `enemy-label ${done ? "poi-tag-done" : "poi-tag-open"}`;
+            label.style.left = point.x + "px";
+            label.style.top = point.y + "px";
+            label.textContent = `${poi.name} · ${Math.round(dist)} m${done ? " · 已收录" : ""}`;
+            return [label];
+          })
+        : [];
+
     $("enemyLabels").replaceChildren(
+      ...poiLabels,
       ...(state.npcs ?? [])
         .filter(
           (npc) =>
@@ -376,7 +397,6 @@ export class HudController {
     if (prog) prog.value = near.progress;
 
     view.minimap($<HTMLCanvasElement>("map"), state, { ...me, ...p });
-    setHidden("controlsHint", state.time > 12);
     document.body.dataset.camera = view.thirdPerson ? "third" : "first";
 
     if (view.activeWeapon === "camera") {

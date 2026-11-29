@@ -66,6 +66,7 @@ export class Simulation {
       eventId: 0,
       adventure: createAdventure(),
       npcs: this.ecosystem.activeNpcs(),
+      discoveries: [],
     };
   }
   add(id: string, name = "探索员") {
@@ -434,6 +435,7 @@ export class Simulation {
     this.s.seed = cleanSeed;
     syncCosmosSeed(cleanSeed);
     this.s.npcs = this.ecosystem.reset(cleanSeed);
+    this.s.discoveries = (this.s.discoveries ?? []).filter((id) => !id.startsWith("exo_"));
     return cleanSeed;
   }
   snapshot(): Snapshot {

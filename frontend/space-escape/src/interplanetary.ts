@@ -397,6 +397,8 @@ export class InterplanetarySystem {
   downloadedAssets = new Map<string, THREE.Group>();
   /** Pristine un-mutated species clones reserved exclusively for ecosystem NPC instancing. */
   speciesTemplates = new Map<string, THREE.Group>();
+  /** Pristine mineral cluster clone reserved for planetary ecological POI rendering. */
+  mineralTemplate: THREE.Group | null = null;
   assetErrors: string[] = [];
   guideModel: THREE.Group | null = null;
   guideFollowing = false;
@@ -621,9 +623,9 @@ export class InterplanetarySystem {
       hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
     }
 
-    // High-poly planetary sphere (96x64 for procedural exoplanets with true 3D biome displacement)
-    const segW = body.procedural ? 96 : 128;
-    const segH = body.procedural ? 64 : 96;
+    // High-poly planetary sphere (64x48 for moons, 96x64 for procedural exoplanets with true 3D biome displacement)
+    const segW = body.procedural ? (body.isMoon ? 64 : 96) : 128;
+    const segH = body.procedural ? (body.isMoon ? 48 : 64) : 96;
     const geo = new THREE.SphereGeometry(body.radius, segW, segH);
     if (body.procedural) {
       const posAttr = geo.getAttribute("position");
@@ -1125,11 +1127,14 @@ export class InterplanetarySystem {
         }
       }),
       loadModel("minerals", "/assets/models/minerals/scene.gltf", 2.5).then((model) => {
-        if (model && this.mineralsModel) {
+        if (model) {
           clean3DEntityText(model);
-          this.mineralsModel.add(model);
-          for (const cluster of this.mineralNodes.children) {
-            if (cluster.userData.mineralId && cluster.children.length === 0) cluster.add(model.clone(true));
+          this.mineralTemplate = model.clone(true);
+          if (this.mineralsModel) {
+            this.mineralsModel.add(model);
+            for (const cluster of this.mineralNodes.children) {
+              if (cluster.userData.mineralId && cluster.children.length === 0) cluster.add(model.clone(true));
+            }
           }
         }
       }),

@@ -42,6 +42,9 @@ import {
 } from "./world-environment";
 import { AvatarSystem } from "./avatar-system";
 import { NpcRenderer } from "./npc-renderer";
+import { PlanetPoiRenderer } from "./planet-poi-renderer";
+import { getActiveCosmosSeed } from "../shared/celestial";
+import type { PlanetPoiKind } from "../shared/planet-topology";
 import {
   createRadialGlowTexture,
   loadGltfWithRetry,
@@ -141,6 +144,8 @@ export class GameView {
   private compiling = false;
   private avatarSystem: AvatarSystem;
   npcRenderer: NpcRenderer;
+  poiRenderer: PlanetPoiRenderer;
+  private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
 
   beacons: THREE.Group[] = [];
   beaconBeams: THREE.Mesh[] = [];
@@ -230,6 +235,7 @@ export class GameView {
         }
       },
     );
+    this.poiRenderer = new PlanetPoiRenderer(this.scene);
 
     this.buildSky();
 
@@ -476,6 +482,7 @@ export class GameView {
       grappleGltf,
       cameraGltf,
       obeliskGltf,
+      coreGltf,
     ] = await Promise.all([
       loadGltfWithRetry(loader, "/assets/explorer-v4.glb"),
       loadGltfWithRetry(loader, "/assets/beacon.glb"),
@@ -485,7 +492,13 @@ export class GameView {
       loadGltfWithRetry(loader, "/assets/echo-grapple.glb"),
       loadGltfWithRetry(loader, "/assets/survey-camera.glb"),
       loadGltfWithRetry(loader, "/assets/obelisk.glb"),
+      loadGltfWithRetry(loader, "/assets/core.glb"),
     ]);
+
+    this.poiTemplates.set("ancient_obelisk", obeliskGltf.scene.clone(true));
+    this.poiTemplates.set("ruin_observatory", observatory.scene.clone(true));
+    this.poiTemplates.set("survey_beacon", beacon.scene.clone(true));
+    this.poiTemplates.set("energy_core", coreGltf.scene.clone(true));
 
     this.astronaut = explorer.scene;
     this.astronautAnimations = explorer.animations;
@@ -1272,6 +1285,16 @@ export class GameView {
       this.interplanetary.speciesTemplates.set("explorer", this.astronaut);
     }
     this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime);
+    if (this.interplanetary.mineralTemplate && !this.poiTemplates.has("mineral_grove")) {
+      this.poiTemplates.set("mineral_grove", this.interplanetary.mineralTemplate);
+    }
+    this.poiRenderer.update(
+      me || { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      me?.planet ?? null,
+      s?.seed ?? getActiveCosmosSeed(),
+      this.poiTemplates,
+      worldTime,
+    );
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {
