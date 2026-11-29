@@ -150,6 +150,29 @@ export interface Drone extends Vec {
   shotId: number;
   aim: Vec;
 }
+export type EcosystemSpecies = "blerk" | "alien1" | "alien2";
+export type EcosystemBehavior =
+  | "idle"
+  | "forage"
+  | "wander"
+  | "curious"
+  | "patrol"
+  | "alert"
+  | "flee";
+export interface EcosystemNpc extends Vec {
+  id: string;
+  species: EcosystemSpecies;
+  /** null for home planet basin terrain; celestial body id (e.g. "exo_1", "mars") for spherical worlds */
+  planet: string | null;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  energy: number;
+  /** [0.35, 1] grows smoothly after organism emerges */
+  maturity: number;
+  state: EcosystemBehavior;
+}
 export interface AdventureShip extends Vec {
   kind?: SpaceshipKind;
   flightRotation?: { x: number; y: number; z: number; w: number };
@@ -200,6 +223,7 @@ export interface Snapshot {
   event: string;
   eventId: number;
   adventure: Adventure;
+  npcs: EcosystemNpc[];
   portals?: PortalPair;
   lastPortalColor?: PortalColor;
 }
