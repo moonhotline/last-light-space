@@ -1,7 +1,13 @@
 import * as THREE from "three";
 import { ITEMS, LORE, REPAIR, RESOURCE_SITES, type ItemId } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
-import { dispositionLabelZh, npcCenterPoint } from "../shared/npc-ecosystem";
+import {
+  NPC_BIO_SCAN_RADIUS,
+  dispositionLabelZh,
+  findNearestScannableNpc,
+  npcCenterPoint,
+} from "../shared/npc-ecosystem";
+import { nicheLabelZh, resolveNpcGenome } from "../shared/npc-genome";
 import { sampleAstrophysicsTelemetry } from "../shared/astrophysics";
 import { celestialCapture } from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
@@ -63,13 +69,17 @@ export function computeInteractionPrompt(state: Snapshot, me: Player): { label: 
   }
   const clue = LORE.find((l) => distance3(me, l) < 8);
   if (clue) return { label: `E · 阅读 ${clue.site}`, progress: 0 };
+  const discoveries = state.discoveries ?? [];
   const poiHit = findNearestPlanetPoi(me, me.planet, state.seed, POI_SCAN_RADIUS);
-  if (poiHit) {
-    const discovered = (state.discoveries ?? []).includes(poiHit.poi.id);
-    return {
-      label: discovered ? `已收录 · ${poiHit.poi.name}` : `E · 扫描 ${poiHit.poi.name}`,
-      progress: discovered ? 1 : 0,
-    };
+  const poiDiscovered = Boolean(poiHit && discoveries.includes(poiHit.poi.id));
+  if (poiHit && !poiDiscovered) {
+    return { label: `E · 扫描 ${poiHit.poi.name}`, progress: 0 };
+  }
+  const bioHit = findNearestScannableNpc(me, state.npcs, NPC_BIO_SCAN_RADIUS);
+  const bioGenome = bioHit ? resolveNpcGenome(bioHit.npc, state.seed) : null;
+  const bioScanned = Boolean(bioGenome && discoveries.includes(`bio:${bioGenome.taxonId}`));
+  if (bioGenome && !bioScanned) {
+    return { label: `E · 扫描生物 ${bioGenome.speciesName}`, progress: 0 };
   }
   const node = a.nodes.find((n) => n.readyAt <= state.time && distance3(me, n) < 11);
   if (node) {
@@ -89,6 +99,12 @@ export function computeInteractionPrompt(state: Snapshot, me: Player): { label: 
           : "长按 E · 与信标共鸣（支线升级）",
       progress: beacon.progress,
     };
+  }
+  if (poiHit) {
+    return { label: `已收录 · ${poiHit.poi.name}`, progress: 1 };
+  }
+  if (bioGenome) {
+    return { label: `已收录物种 · ${bioGenome.speciesName}`, progress: 1 };
   }
   return { label: "", progress: 0 };
 }
@@ -380,12 +396,14 @@ export class HudController {
           label.className = `enemy-label npc-tag-${disposition}`;
           label.style.left = point.x + "px";
           label.style.top = point.y + "px";
-          const role = dispositionLabelZh(disposition);
+          const genome = resolveNpcGenome(npc, state.seed);
+          const role = nicheLabelZh(genome.niche);
           const hp = npc.hp ?? npc.maxHp ?? 100;
           const maxHp = npc.maxHp ?? 100;
           const hpSuffix = disposition === "hostile" || hp < maxHp ? ` · ${hp}/${maxHp}` : "";
           const alertSuffix = npc.state === "charge" ? " · 锁定，移动闪避" : "";
-          label.textContent = `${npc.name ?? npc.id} · ${role}${hpSuffix}${alertSuffix}`;
+          const scanSuffix = discoveredSet.has(`bio:${genome.taxonId}`) ? " · 已收录" : "";
+          label.textContent = `${genome.speciesName} · ${role}${hpSuffix}${alertSuffix}${scanSuffix}`;
           return [label];
         }),
     );

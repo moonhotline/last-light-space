@@ -6,6 +6,7 @@ import {
   EcosystemController,
   evaluatePlanetHabitability,
 } from "../../frontend/space-escape/shared/npc-ecosystem";
+import { resolveNpcGenome } from "../../frontend/space-escape/shared/npc-genome";
 import {
   DEFAULT_COSMOS_SEED,
   SOLAR_SYSTEM,
@@ -301,7 +302,12 @@ test("NpcRenderer mounts exclusively downloaded GLTF templates with zero primiti
     blerkEntry.visual && blerkEntry.visual.position.y >= 1.1 - 1e-4,
     `centered GLTF (min.y=-1.1) must be lifted flush onto ground, got visual.position.y=${blerkEntry.visual?.position.y}`,
   );
-  assert.ok(Math.abs(blerkEntry.root.scale.x - (0.45 + 0.55 * 0.6)) < 1e-6, "scale must reflect biological maturity");
+  const blerkGenome = resolveNpcGenome(sampleNpcs[0], DEFAULT_COSMOS_SEED);
+  const expectedScaleX = (0.45 + 0.55 * 0.6) * blerkGenome.scaleX;
+  assert.ok(
+    Math.abs(blerkEntry.root.scale.x - expectedScaleX) < 1e-6,
+    `scale must reflect biological maturity * genome proportion (got ${blerkEntry.root.scale.x}, expected ${expectedScaleX})`,
+  );
 
   // Track skeleton.dispose() invocation on despawn
   let skeletonsDisposed = 0;

@@ -3,21 +3,31 @@
  *
  * Mounts ONLY real authored GLTF/GLB assets (`blerk`, `alien1`, `alien2`, `explorer`)
  * hydrated by `InterplanetarySystem.speciesTemplates` / `GameView.astronaut` — never
- * synthesizes primitive placeholder geometry. Computes exact bounding-box grounding lift
- * so feet sit flush on terrain and 3D spherical planet crusts (including `home_globe`),
- * fires hit/kill bursts and attack tracers, and disposes cloned GPU skeletons on despawn.
+ * synthesizes primitive placeholder geometry. Streams nearby planets on demand to avoid
+ * hydrating distant worlds, applies each organism's procedural genome (gravity-adapted
+ * morphological proportions + biome-adapted pigment tint & calibrated bioluminescent
+ * emissive accents), computes exact bounding-box grounding lift so feet sit flush on
+ * terrain and 3D spherical planet crusts, fires hit/kill bursts and attack tracers, and
+ * disposes both cloned GPU skeletons and deduplicated cloned materials cleanly on despawn.
  */
 
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
-import { SOLAR_SYSTEM } from "../shared/celestial";
+import { SOLAR_SYSTEM, getActiveCosmosSeed, normalizeCosmosSeed } from "../shared/celestial";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE } from "../shared/home-planet";
+import { resolveNpcGenome } from "../shared/npc-genome";
 import type { Vec } from "../shared/map";
-import type { EcosystemNpc, EcosystemSpecies } from "../shared/types";
+import type { EcosystemNpc, EcosystemSpecies, NpcGenome } from "../shared/types";
+
+export interface NpcRenderContext {
+  cosmosSeed?: number;
+  viewer?: { pos: Vec; planet: string | null };
+}
 
 interface RenderedNpcEntry {
   id: string;
   species: EcosystemSpecies;
+  phenotypeKey: string;
   root: THREE.Group;
   visual: THREE.Object3D | null;
   baseOffsetY: number;
@@ -25,6 +35,7 @@ interface RenderedNpcEntry {
   phase: number;
   lastHitId: number;
   lastAttackId: number;
+  clonedMaterials: THREE.Material[];
 }
 
 const _worldY = new THREE.Vector3(0, 1, 0);
@@ -37,6 +48,8 @@ const _basis = new THREE.Matrix4();
 const _targetQuat = new THREE.Quaternion();
 const _targetPos = new THREE.Vector3();
 const _bounds = new THREE.Box3();
+const _tintColor = new THREE.Color();
+const _emissiveColor = new THREE.Color();
 
 function planetCenterFor(planetId: string | null): Vec | null {
   if (!planetId) return null;
@@ -75,6 +88,54 @@ function computeSphericalOrientation(
   outQuat.setFromRotationMatrix(_basis);
 }
 
+function applyGenomeToMaterial(
+  source: THREE.Material,
+  genome: NpcGenome,
+  dedupMap: Map<THREE.Material, THREE.Material>,
+  clonedBucket: THREE.Material[],
+): THREE.Material {
+  const existing = dedupMap.get(source);
+  if (existing) return existing;
+
+  const candidate = source as THREE.MeshStandardMaterial;
+  const canTint = candidate.color instanceof THREE.Color;
+  const canEmit = candidate.emissive instanceof THREE.Color;
+  if (!canTint && !canEmit) return source;
+
+  const mat = source.clone();
+  dedupMap.set(source, mat);
+  clonedBucket.push(mat);
+
+  const tinted = mat as THREE.MeshStandardMaterial;
+  if (canTint) {
+    _tintColor.setHex(genome.tintHex);
+    // Blend procedural biome pigment softly so authored GLTF textures & shading stay rich
+    tinted.color.lerp(_tintColor, 0.38);
+  }
+  if (canEmit && genome.emissiveIntensity > 0.05) {
+    const hasAuthoredEmissive =
+      tinted.emissive.r + tinted.emissive.g + tinted.emissive.b > 1e-3;
+    if (hasAuthoredEmissive) {
+      _emissiveColor.setHex(genome.emissiveHex);
+      tinted.emissive.lerp(_emissiveColor, 0.35);
+      tinted.emissiveIntensity = Math.min(
+        1.2,
+        Math.max(tinted.emissiveIntensity ?? 0, genome.emissiveIntensity),
+      );
+    } else {
+      // Three.js MeshStandardMaterial initializes emissive=0x000000 with emissiveIntensity=1;
+      // assign genome.emissiveIntensity directly so non-emissive templates do not blow out bloom.
+      tinted.emissive.setHex(genome.emissiveHex);
+      tinted.emissiveIntensity = genome.emissiveIntensity;
+    }
+  }
+  return mat;
+}
+
+function phenotypeSignature(genome: NpcGenome): string {
+  return `${genome.taxonId}:${genome.tintHex}:${genome.emissiveHex}:${genome.emissiveIntensity}`;
+}
+
 export class NpcRenderer {
   readonly group = new THREE.Group();
   readonly entries = new Map<string, RenderedNpcEntry>();
@@ -90,9 +151,35 @@ export class NpcRenderer {
     this.scene.add(this.group);
   }
 
+  private isPlanetInRenderRange(
+    planetId: string | null,
+    viewer?: { pos: Vec; planet: string | null },
+  ): boolean {
+    if (!viewer) return true;
+    if ((planetId ?? null) === (viewer.planet ?? null)) return true;
+    const hc = HOME_PLANET_SPHERE.center;
+    if (!planetId || planetId === HOME_GLOBE_ID) {
+      const homeDist = Math.hypot(
+        viewer.pos.x - hc.x,
+        viewer.pos.y - hc.y,
+        viewer.pos.z - hc.z,
+      );
+      return homeDist < HOME_PLANET_SPHERE.atmosphereRadius + 2400;
+    }
+    const body = SOLAR_SYSTEM[planetId];
+    if (!body) return false;
+    const dist = Math.hypot(
+      viewer.pos.x - body.position.x,
+      viewer.pos.y - body.position.y,
+      viewer.pos.z - body.position.z,
+    );
+    return dist < body.atmosphereRadius * 4 + 1400;
+  }
+
   private tryHydrate(
     entry: RenderedNpcEntry,
     templates: ReadonlyMap<string, THREE.Group>,
+    genome?: NpcGenome,
   ) {
     if (entry.hydrated) return;
     const template = templates.get(entry.species);
@@ -107,11 +194,19 @@ export class NpcRenderer {
     const strayBoard = clone.getObjectByName("blerk-hoverboard");
     if (strayBoard) strayBoard.removeFromParent();
 
+    const dedupMaterials = new Map<THREE.Material, THREE.Material>();
     clone.traverse((node) => {
       if (node instanceof THREE.Mesh) {
         node.castShadow = true;
         node.receiveShadow = true;
         node.frustumCulled = true;
+        if (genome && node.material) {
+          node.material = Array.isArray(node.material)
+            ? node.material.map((m) =>
+                applyGenomeToMaterial(m, genome, dedupMaterials, entry.clonedMaterials),
+              )
+            : applyGenomeToMaterial(node.material, genome, dedupMaterials, entry.clonedMaterials);
+        }
       }
     });
 
@@ -137,12 +232,17 @@ export class NpcRenderer {
   }
 
   private releaseEntry(entry: RenderedNpcEntry) {
-    // Dispose cloned GPU skeleton bone textures without touching shared template geometries/materials
+    // Dispose cloned GPU skeleton bone textures and per-organism cloned materials
+    // without touching shared template geometries or textures.
     entry.root.traverse((node) => {
       if (node instanceof THREE.SkinnedMesh && node.skeleton) {
         node.skeleton.dispose();
       }
     });
+    for (const mat of entry.clonedMaterials) {
+      mat.dispose();
+    }
+    entry.clonedMaterials.length = 0;
     entry.root.removeFromParent();
   }
 
@@ -151,13 +251,18 @@ export class NpcRenderer {
     templates: ReadonlyMap<string, THREE.Group>,
     dt: number,
     worldTime: number,
+    ctx?: NpcRenderContext,
   ) {
     const activeIds = new Set<string>();
     const list = npcs ?? [];
     const validDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0;
     const safeTime = Number.isFinite(worldTime) ? worldTime : 0;
+    const seed = normalizeCosmosSeed(ctx?.cosmosSeed ?? getActiveCosmosSeed());
+    const viewer = ctx?.viewer;
 
     for (const npc of list) {
+      if (!this.isPlanetInRenderRange(npc.planet, viewer)) continue;
+
       const dead = (npc.hp !== undefined && npc.hp <= 0) || npc.state === "dead";
       const center = planetCenterFor(npc.planet);
       if (center) {
@@ -184,9 +289,11 @@ export class NpcRenderer {
       }
 
       activeIds.add(npc.id);
+      const genome = resolveNpcGenome(npc, seed);
+      const phenotypeKey = phenotypeSignature(genome);
       let entry = this.entries.get(npc.id);
       const newlyCreated = !entry;
-      if (!entry || entry.species !== npc.species) {
+      if (!entry || entry.species !== npc.species || entry.phenotypeKey !== phenotypeKey) {
         if (entry) {
           this.releaseEntry(entry);
           this.entries.delete(npc.id);
@@ -200,6 +307,7 @@ export class NpcRenderer {
         entry = {
           id: npc.id,
           species: npc.species,
+          phenotypeKey,
           root,
           visual: null,
           baseOffsetY: 0,
@@ -207,12 +315,13 @@ export class NpcRenderer {
           phase: (Math.abs(hash) % 628) / 100,
           lastHitId: npc.hitId ?? 0,
           lastAttackId: npc.attackId ?? 0,
+          clonedMaterials: [],
         };
         this.entries.set(npc.id, entry);
       }
 
       if (!entry.hydrated) {
-        this.tryHydrate(entry, templates);
+        this.tryHydrate(entry, templates, genome);
       }
 
       _targetPos.set(npc.x, npc.y, npc.z);
@@ -233,9 +342,13 @@ export class NpcRenderer {
         entry.root.quaternion.slerp(_targetQuat, rotAlpha);
       }
 
-      // Scale smoothly by organism biological maturity (living growth from emergence to adult)
-      const scale = 0.45 + 0.55 * Math.max(0.35, Math.min(1, npc.maturity));
-      entry.root.scale.setScalar(scale);
+      // Scale smoothly by organism biological maturity AND gravity-adapted genome proportions
+      const baseScale = 0.45 + 0.55 * Math.max(0.35, Math.min(1, npc.maturity));
+      entry.root.scale.set(
+        baseScale * genome.scaleX,
+        baseScale * genome.scaleY,
+        baseScale * genome.scaleZ,
+      );
 
       // Subtle locomotion cadence on top of exact feet-grounding lift
       if (entry.visual) {
@@ -273,7 +386,7 @@ export class NpcRenderer {
       }
     }
 
-    // Remove despawned, dead, or seed-replaced NPCs cleanly and free cloned GPU skeletons
+    // Remove out-of-range, despawned, dead, or seed-replaced NPCs cleanly and free cloned GPU resources
     for (const [id, entry] of this.entries) {
       if (!activeIds.has(id)) {
         this.releaseEntry(entry);

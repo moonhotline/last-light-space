@@ -435,7 +435,9 @@ export class Simulation {
     this.s.seed = cleanSeed;
     syncCosmosSeed(cleanSeed);
     this.s.npcs = this.ecosystem.reset(cleanSeed);
-    this.s.discoveries = (this.s.discoveries ?? []).filter((id) => !id.startsWith("exo_"));
+    this.s.discoveries = (this.s.discoveries ?? []).filter(
+      (id) => !id.startsWith("exo_") && !id.startsWith("bio:exo_"),
+    );
     return cleanSeed;
   }
   snapshot(): Snapshot {
