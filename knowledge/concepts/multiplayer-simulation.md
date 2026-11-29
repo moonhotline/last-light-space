@@ -8,7 +8,7 @@ tags:
   - authoritative-server
   - snapshot-interpolation
   - hermite-spline
-timestamp: 2026-11-29T03:48:24.507Z
+timestamp: 2026-11-29T04:19:41.051Z
 sources:
   - "frontend/space-escape/shared/simulation.ts"
 ---
