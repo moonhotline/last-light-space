@@ -8,7 +8,7 @@ tags:
   - steering-behaviors
   - decision-tree
   - npc
-timestamp: 2026-11-29T03:47:02.175Z
+timestamp: 2026-11-29T03:48:24.507Z
 sources:
   - "frontend/space-escape/shared/npc-ai.ts"
 ---

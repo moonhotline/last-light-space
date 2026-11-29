@@ -67,3 +67,4 @@
 | 2026-11-28 17:11 | PR #52 (f474f11) | moonhotline | 天体物理与大气, 运动物理系统 | feat(cosmos): singularity genesis evolution and 3D procedural exoplanets (PR 2) |
 | 2026-11-28 17:13 | Commit cf2656a | moonhotline | 天体物理与大气, 运动物理系统 | feat(cosmos): singularity genesis evolution and 3D procedural exoplanets (PR 2)  |
 | 2026-11-29 03:47 | PR #53 (8379b1d) | moonhotline | NPC 战术决策, 权威多人仿真, 渲染管线与 LOD | feat(npc): deterministic autonomous AI NPC ecosystem across home and exoplanets  |
+| 2026-11-29 03:48 | Commit 6c3e4da | moonhotline | NPC 战术决策, 权威多人仿真, 渲染管线与 LOD | feat(npc): deterministic autonomous AI NPC ecosystem across home and exoplanets  |
