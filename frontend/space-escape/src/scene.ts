@@ -31,6 +31,7 @@ import { PortalView } from "./portal-view";
 import { SPAWN_FLEET, SHIP_MAX_SPEED } from "../shared/adventure-data";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
+import { detailRifle } from "./equipment-detail";
 import type { PortalColor } from "../shared/portals";
 import { StardustParallaxStream } from "./stardust-stream";
 import {
@@ -109,6 +110,7 @@ export class GameView {
   private toolPass: RenderPass;
   private readonly toolScene = new THREE.Scene();
   private readonly toolCamera = new THREE.PerspectiveCamera(66, 1, 0.04, 8);
+  private readonly grappleMuzzlePosition = new THREE.Vector3();
   toolModel = new THREE.Group();
   private rifleEnvironment: THREE.WebGLRenderTarget | null = null;
   private flash = new THREE.Sprite(
@@ -399,7 +401,11 @@ export class GameView {
     muzzle.add(this.flash);
     this.flash.material.color.setHex(color);
 
-    const world = muzzle.getWorldPosition(new THREE.Vector3());
+    return this.projectToolPoint(muzzle, new THREE.Vector3());
+  }
+
+  private projectToolPoint(point: THREE.Object3D, world: THREE.Vector3) {
+    point.getWorldPosition(world);
     const ratio = this.toolCamera.projectionMatrix.elements[5] / this.camera.projectionMatrix.elements[5];
     world.x *= ratio;
     world.y *= ratio;
@@ -413,9 +419,9 @@ export class GameView {
     model.add(muzzle);
   }
 
-  private mountFirstPerson(source: THREE.Group, kind: "rifle" | "grapple" | "camera") {
+  private mountFirstPerson(source: THREE.Group, kind: "rifle" | "grapple" | "camera", fitted = false) {
     const size = kind === "rifle" ? 1.12 : kind === "grapple" ? 0.62 : 0.24;
-    const model = equipmentModel(source, size, kind === "camera" ? 0 : Math.PI);
+    const model = fitted ? source : equipmentModel(source, size, kind === "camera" ? 0 : Math.PI);
     model.name = `first_person_${kind}`;
     model.userData.asset = kind === "rifle" ? "hmg-379" : kind;
     const pos =
@@ -423,10 +429,14 @@ export class GameView {
         ? new THREE.Vector3(0.28, -0.14, -0.56)
         : new THREE.Vector3(0.34, -0.22, kind === "rifle" ? -0.85 : -0.68);
     model.position.copy(pos);
-    if (kind === "rifle") this.addMuzzle(model, 0.078, 0.084, -0.577);
+    if (kind === "rifle") {
+      if (fitted) this.addMuzzle(model, 0.08, 0.094, -0.63);
+      else this.addMuzzle(model, 0.078, 0.084, -0.577);
+    }
     this.toolModel.add(model);
     if (kind === "grapple") {
-      const light = new THREE.PointLight(0x65e6ff, 1.5, 2.4, 2);
+      this.addMuzzle(model, 0.012, -0.012, -0.192);
+      const light = new THREE.PointLight(0x65e6ff, 0.14, 0.9, 2);
       light.name = "grapple_point_light";
       light.position.set(0, 0.08, 0.2);
       model.add(light);
@@ -584,7 +594,9 @@ export class GameView {
           this.brightenRifle(hmgGltf.scene);
           this.rifleAsset = hmgGltf.scene;
           this.fpRifle?.removeFromParent();
-          this.fpRifle = this.mountFirstPerson(this.rifleAsset, "rifle");
+          const precisionRifle = detailRifle(this.rifleAsset);
+          this.brightenRifle(precisionRifle);
+          this.fpRifle = this.mountFirstPerson(precisionRifle, "rifle", true);
         }
         const hoverGltf = await loader.loadAsync("/assets/models/hoverboard/scene.gltf");
         if (hoverGltf?.scene) {
@@ -1353,6 +1365,11 @@ export class GameView {
 
     this.cinematic.uniforms.time.value = t;
     this.renderer.info.reset();
+    const muzzle = this.toolModel.visible && this.fpGrapple?.visible
+      ? this.fpGrapple.getObjectByName("weapon-muzzle")
+      : undefined;
+    this.adventure.updateGrappleCables(s, me,
+      muzzle && this.projectToolPoint(muzzle, this.grappleMuzzlePosition), dt, t);
     this.portals.update(s?.portals, this.camera, this.skyCamera, this.effects ? t : 0);
     this.toolPass.enabled = this.toolModel.visible;
     this.composer.render(dt);
