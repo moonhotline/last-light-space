@@ -74,3 +74,4 @@
 | 2026-11-29 08:59 | Commit 87ea7e9 | moonhotline | 天体物理与大气, 权威多人仿真, 渲染管线与 LOD | feat(cosmos): minimal HUD, 18-body star system with moons, and spherical ecologi |
 | 2026-11-29 09:21 | PR #56 (ed7c7d8) | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(space-escape): procedural NPC genomes, habitat herds, and food-web AI |
 | 2026-11-29 09:23 | Commit 2ae3187 | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(space-escape): procedural NPC genomes, habitat herds, and food-web AI (#56) |
+| 2026-11-30 09:02 | PR #57 (937f8b3) | moonhotline | 运动物理系统, 渲染管线与 LOD | Refine expedition rifle and grapple feedback |
