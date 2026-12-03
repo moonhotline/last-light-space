@@ -572,9 +572,9 @@ export class InterplanetarySystem {
       hydratePlanetSurfaceTexture(id, mat, () => this.onModelLoaded?.());
     }
 
-    // High-poly planetary sphere (64x48 for moons, 96x64 for procedural exoplanets with true 3D biome displacement)
-    const segW = body.procedural ? (body.isMoon ? 64 : 96) : 128;
-    const segH = body.procedural ? (body.isMoon ? 48 : 64) : 96;
+    // High-poly planetary sphere (80x60 for moons, 128x96 for procedural exoplanets with hills, ridges & craters)
+    const segW = body.procedural ? (body.isMoon ? 80 : 128) : 128;
+    const segH = body.procedural ? (body.isMoon ? 60 : 96) : 96;
     const geo = new THREE.SphereGeometry(body.radius, segW, segH);
     if (body.procedural) {
       const posAttr = geo.getAttribute("position");
