@@ -211,6 +211,26 @@ export function exoplanetRelief(
       rawFrac = equatorialBulge + zonalBands;
       break;
     }
+    case "bioluminescent_jungle": {
+      // Lush bioluminescent river basins ringed by towering stepped rainforest ridges
+      const basin = smoothstep(0.16, 0.0, Math.abs(base + 0.06));
+      rawFrac = -0.026 * basin + Math.pow(ridges, 1.55) * 0.056 + base * 0.018 + fine * 0.005;
+      break;
+    }
+    case "crystalline_tundra": {
+      // Faceted crystalline spires rising cleanly above glacial shelf terraces
+      const spire = Math.pow(Math.max(0, ridges - 0.22), 2.0) * 0.085;
+      const shelf = Math.floor((base * 0.5 + 0.5) * 3) / 3 - 0.5;
+      rawFrac = shelf * 0.028 + spire + fine * 0.004;
+      break;
+    }
+    case "sulfuric_geyser": {
+      // Recessed geothermal sulfur calderas and layered travertine rims
+      const caldera = smoothstep(0.2, 0.0, Math.abs(base - 0.14));
+      const rim = smoothstep(0.32, 0.16, Math.abs(base - 0.14)) * (1 - caldera);
+      rawFrac = -caldera * 0.038 + rim * 0.042 + ridges * 0.026 + fine * 0.006;
+      break;
+    }
     default:
       rawFrac = base * 0.025 + ridges * 0.03;
   }

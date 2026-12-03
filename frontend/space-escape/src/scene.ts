@@ -31,6 +31,7 @@ import { PortalView } from "./portal-view";
 import { SPAWN_FLEET, SHIP_MAX_SPEED } from "../shared/adventure-data";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
+import { detailRifle } from "./equipment-detail";
 import type { PortalColor } from "../shared/portals";
 import { StardustParallaxStream } from "./stardust-stream";
 import {
@@ -41,6 +42,9 @@ import {
   glowMaterial,
 } from "./world-environment";
 import { AvatarSystem } from "./avatar-system";
+import { PlanetPoiRenderer } from "./planet-poi-renderer";
+import { getActiveCosmosSeed } from "../shared/celestial";
+import type { PlanetPoiKind } from "../shared/planet-topology";
 import {
   createRadialGlowTexture,
   loadGltfWithRetry,
@@ -105,6 +109,7 @@ export class GameView {
   private toolPass: RenderPass;
   private readonly toolScene = new THREE.Scene();
   private readonly toolCamera = new THREE.PerspectiveCamera(66, 1, 0.04, 8);
+  private readonly grappleMuzzlePosition = new THREE.Vector3();
   toolModel = new THREE.Group();
   private rifleEnvironment: THREE.WebGLRenderTarget | null = null;
   private flash = new THREE.Sprite(
@@ -139,6 +144,8 @@ export class GameView {
   private flightShake = 0;
   private compiling = false;
   private avatarSystem: AvatarSystem;
+  poiRenderer: PlanetPoiRenderer;
+  private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
 
   beacons: THREE.Group[] = [];
   beaconBeams: THREE.Mesh[] = [];
@@ -218,6 +225,7 @@ export class GameView {
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
+    this.poiRenderer = new PlanetPoiRenderer(this.scene);
 
     this.buildSky();
 
@@ -381,7 +389,11 @@ export class GameView {
     muzzle.add(this.flash);
     this.flash.material.color.setHex(color);
 
-    const world = muzzle.getWorldPosition(new THREE.Vector3());
+    return this.projectToolPoint(muzzle, new THREE.Vector3());
+  }
+
+  private projectToolPoint(point: THREE.Object3D, world: THREE.Vector3) {
+    point.getWorldPosition(world);
     const ratio = this.toolCamera.projectionMatrix.elements[5] / this.camera.projectionMatrix.elements[5];
     world.x *= ratio;
     world.y *= ratio;
@@ -395,9 +407,9 @@ export class GameView {
     model.add(muzzle);
   }
 
-  private mountFirstPerson(source: THREE.Group, kind: "rifle" | "grapple" | "camera") {
+  private mountFirstPerson(source: THREE.Group, kind: "rifle" | "grapple" | "camera", fitted = false) {
     const size = kind === "rifle" ? 1.12 : kind === "grapple" ? 0.62 : 0.24;
-    const model = equipmentModel(source, size, kind === "camera" ? 0 : Math.PI);
+    const model = fitted ? source : equipmentModel(source, size, kind === "camera" ? 0 : Math.PI);
     model.name = `first_person_${kind}`;
     model.userData.asset = kind === "rifle" ? "hmg-379" : kind;
     const pos =
@@ -405,10 +417,14 @@ export class GameView {
         ? new THREE.Vector3(0.28, -0.14, -0.56)
         : new THREE.Vector3(0.34, -0.22, kind === "rifle" ? -0.85 : -0.68);
     model.position.copy(pos);
-    if (kind === "rifle") this.addMuzzle(model, 0.078, 0.084, -0.577);
+    if (kind === "rifle") {
+      if (fitted) this.addMuzzle(model, 0.08, 0.094, -0.63);
+      else this.addMuzzle(model, 0.078, 0.084, -0.577);
+    }
     this.toolModel.add(model);
     if (kind === "grapple") {
-      const light = new THREE.PointLight(0x65e6ff, 1.5, 2.4, 2);
+      this.addMuzzle(model, 0.012, -0.012, -0.192);
+      const light = new THREE.PointLight(0x65e6ff, 0.14, 0.9, 2);
       light.name = "grapple_point_light";
       light.position.set(0, 0.08, 0.2);
       model.add(light);
@@ -464,6 +480,7 @@ export class GameView {
       grappleGltf,
       cameraGltf,
       obeliskGltf,
+      coreGltf,
     ] = await Promise.all([
       loadGltfWithRetry(loader, "/assets/explorer-v4.glb"),
       loadGltfWithRetry(loader, "/assets/beacon.glb"),
@@ -473,7 +490,13 @@ export class GameView {
       loadGltfWithRetry(loader, "/assets/echo-grapple.glb"),
       loadGltfWithRetry(loader, "/assets/survey-camera.glb"),
       loadGltfWithRetry(loader, "/assets/obelisk.glb"),
+      loadGltfWithRetry(loader, "/assets/core.glb"),
     ]);
+
+    this.poiTemplates.set("ancient_obelisk", obeliskGltf.scene.clone(true));
+    this.poiTemplates.set("ruin_observatory", observatory.scene.clone(true));
+    this.poiTemplates.set("survey_beacon", beacon.scene.clone(true));
+    this.poiTemplates.set("energy_core", coreGltf.scene.clone(true));
 
     this.astronaut = explorer.scene;
     this.astronautAnimations = explorer.animations;
@@ -559,7 +582,9 @@ export class GameView {
           this.brightenRifle(hmgGltf.scene);
           this.rifleAsset = hmgGltf.scene;
           this.fpRifle?.removeFromParent();
-          this.fpRifle = this.mountFirstPerson(this.rifleAsset, "rifle");
+          const precisionRifle = detailRifle(this.rifleAsset);
+          this.brightenRifle(precisionRifle);
+          this.fpRifle = this.mountFirstPerson(precisionRifle, "rifle", true);
         }
         const hoverGltf = await loader.loadAsync("/assets/models/hoverboard/scene.gltf");
         if (hoverGltf?.scene) {
@@ -1253,6 +1278,22 @@ export class GameView {
       t,
       worldTime,
     });
+    const viewerPos = me || {
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+    };
+    const activeSeed = s?.seed ?? getActiveCosmosSeed();
+    if (this.interplanetary.mineralTemplate && !this.poiTemplates.has("mineral_grove")) {
+      this.poiTemplates.set("mineral_grove", this.interplanetary.mineralTemplate);
+    }
+    this.poiRenderer.update(
+      viewerPos,
+      me?.planet ?? null,
+      activeSeed,
+      this.poiTemplates,
+      worldTime,
+    );
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {
@@ -1302,6 +1343,11 @@ export class GameView {
 
     this.cinematic.uniforms.time.value = t;
     this.renderer.info.reset();
+    const muzzle = this.toolModel.visible && this.fpGrapple?.visible
+      ? this.fpGrapple.getObjectByName("weapon-muzzle")
+      : undefined;
+    this.adventure.updateGrappleCables(s, me,
+      muzzle && this.projectToolPoint(muzzle, this.grappleMuzzlePosition), dt, t);
     this.portals.update(s?.portals, this.camera, this.skyCamera, this.effects ? t : 0);
     this.toolPass.enabled = this.toolModel.visible;
     this.composer.render(dt);

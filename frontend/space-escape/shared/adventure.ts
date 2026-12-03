@@ -25,6 +25,7 @@ import {
 import { groundAt, distance3, distance, HALF, clamp, isInHomeBasin, type Vec } from "./map";
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
 import { HOME_GLOBE_ID, homeSphereRadiusAt, isOnHomeNorthCap } from "./home-planet";
+import { POI_SCAN_RADIUS, findNearestPlanetPoi, planetDiscoveryStats } from "./planet-topology";
 import {
   HOME_KARMAN_ALTITUDE,
   HOME_SCALE_HEIGHT,
@@ -381,6 +382,25 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
       }
       sim.emit(`${clue.title} · ${clue.short}`);
     }
+    return;
+  }
+
+  // Prioritize unscanned POI -> unscanned Bio-NPC -> already-scanned POI/Bio fallback
+  // so an already-scanned POI never shadows bio-scanning a nearby herd organism.
+  const discoveries = (sim.s.discoveries ??= []);
+  const poiHit = findNearestPlanetPoi(p, p.planet, sim.s.seed, POI_SCAN_RADIUS);
+  const poiNew = Boolean(poiHit && !discoveries.includes(poiHit.poi.id));
+  if (poiHit && poiNew) {
+    discoveries.push(poiHit.poi.id);
+    p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 20);
+    const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+    sim.emit(`已扫描 ${poiHit.poi.name} · ${poiHit.poi.summary} (${stats.found}/${stats.total})`);
+    return;
+  }
+
+  if (poiHit) {
+    const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+    sim.emit(`已收录 ${poiHit.poi.name} (${stats.found}/${stats.total})`);
   }
 }
 interface FlightTuning {

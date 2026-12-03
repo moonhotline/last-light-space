@@ -1,4 +1,5 @@
 import { weatherMaterials } from "./weathering";
+import { GrappleCable } from "./grapple-cable";
 import * as THREE from "three";
 import { createGltfLoader } from "./gltf-loader";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -93,7 +94,8 @@ export class AdventureView {
   ship = new THREE.Group();
   nodes: THREE.Group[] = [];
   clues: THREE.Group[] = [];
-  ropes = new Map<string, THREE.Line>();
+  ropes = new Map<string, GrappleCable>();
+  private readonly cableOrigin = new THREE.Vector3();
   private readonly traceGeometry = new THREE.CylinderGeometry(1, 0.24, 1, 6);
   private readonly spareTracers: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>[] = [];
   private readonly projectiles: {
@@ -311,32 +313,6 @@ export class AdventureView {
     this.scene.add(mesh);
     this.projectiles.push({ mesh, start, end, direction, distance, speed, tail, age: 0, impact });
   }
-  line(color: number) {
-    const g = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    const line = new THREE.Line(
-      g,
-      new THREE.LineBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      }),
-    );
-    line.frustumCulled = false;
-    line.visible = false;
-    this.scene.add(line);
-    return line;
-  }
-  setLine(line: THREE.Line, a: Vec, b: Vec) {
-    const p = line.geometry.getAttribute("position") as THREE.BufferAttribute;
-    p.setXYZ(0, a.x, a.y, a.z);
-    p.setXYZ(1, b.x, b.y, b.z);
-    p.needsUpdate = true;
-    line.visible = true;
-  }
   buildOutpost() {
     const mat = new THREE.MeshStandardMaterial({
       color: 0x3c474a,
@@ -422,6 +398,26 @@ export class AdventureView {
     this.effects.set(key, value);
     return previous !== undefined && value > previous;
   }
+  updateGrappleCables(s: Snapshot | null, me: Player | null, muzzle: THREE.Vector3 | undefined, dt: number, t: number) {
+    const players = s?.players ?? [];
+    for (const p of players) {
+      const local = me?.id === p.id ? me : null;
+      const data = local ?? p;
+      let cable = this.ropes.get(p.id);
+      if (!cable && data.grapple) {
+        cable = new GrappleCable();
+        this.ropes.set(p.id, cable);
+        this.scene.add(cable);
+      }
+      const origin = (local && muzzle) || this.cableOrigin.set(data.x, data.y + 0.35, data.z);
+      cable?.update(origin, data.grapple, dt, t);
+    }
+    for (const [id, cable] of this.ropes) {
+      if (players.some((p) => p.id === id)) continue;
+      cable.dispose();
+      this.ropes.delete(id);
+    }
+  }
   update(
     s: Snapshot | null,
     me: Player | null,
@@ -500,20 +496,7 @@ export class AdventureView {
         this.burst(n, 12, n.item === "ore" ? 0x9ce7ed : 0xffc08a, 5);
     });
     for (const p of s.players) {
-      const own = p.id === me?.id,
-        data = own ? me! : p;
-      let rope = this.ropes.get(p.id);
-      if (!rope) {
-        rope = this.line(0xb1e6e6);
-        this.ropes.set(p.id, rope);
-      }
-      rope.visible = !!data.grapple;
-      if (data.grapple)
-        this.setLine(
-          rope,
-          { x: data.x, y: data.y + 0.35, z: data.z },
-          data.grapple,
-        );
+      const own = p.id === me?.id;
       const near = !!me && Math.hypot(me.x - p.x, me.y - p.y, me.z - p.z) < 80;
       if (this.changed("shot" + p.id, p.shotId)) {
         const muzzle = own ? this.muzzle?.("rifle", RIFLE_TRACER) : undefined;
@@ -565,12 +548,5 @@ export class AdventureView {
         this.projectiles.splice(i, 1);
       }
     }
-    for (const [id, line] of this.ropes)
-      if (!s.players.some((p) => p.id === id)) {
-        this.scene.remove(line);
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
-        this.ropes.delete(id);
-      }
   }
 }

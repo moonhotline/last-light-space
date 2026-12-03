@@ -1727,6 +1727,20 @@ body[data-paused="true"] .reticle {
   margin-left: 6px;
   letter-spacing: 0.05em;
 }
+.poi-label {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  color: #bae6fd;
+  border-top: 2px solid #38bdf8;
+  background: rgba(10, 24, 34, 0.72);
+  padding: 5px 9px;
+  font: 10px/1.4 monospace;
+  pointer-events: none;
+  white-space: nowrap;
+}
+body[data-paused="true"] #poiLabels {
+  display: none;
+}
 .flight-controls {
   display: none;
   gap: 16px;
@@ -2059,4 +2073,15 @@ body[data-paused="true"] .reticle {
 .vf-hint {
   color: #94a3b8;
   font-size: 10px;
+}
+.enemy-label.poi-tag-open {
+  background: rgba(11, 24, 38, 0.82);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+}
+.enemy-label.poi-tag-done {
+  background: rgba(12, 32, 28, 0.78);
+  border-color: rgba(110, 231, 183, 0.52);
+  color: #a7f3d0;
+  opacity: 0.78;
 }

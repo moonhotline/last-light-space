@@ -16,6 +16,7 @@ import {
 
 export {
   DEFAULT_COSMOS_SEED,
+  DEFAULT_PROCEDURAL_PLANET_COUNT,
   celestialSurfaceRadiusAt,
   generateSeededPlanets,
   normalizeCosmosSeed,

@@ -191,6 +191,7 @@ export interface Snapshot {
   event: string;
   eventId: number;
   adventure: Adventure;
+  discoveries: string[];
   portals?: PortalPair;
   lastPortalColor?: PortalColor;
 }

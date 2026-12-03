@@ -62,6 +62,7 @@ export class Simulation {
       event: "星球着陆准备就绪",
       eventId: 0,
       adventure: createAdventure(),
+      discoveries: [],
     };
   }
   add(id: string, name = "探索员") {
@@ -429,6 +430,9 @@ export class Simulation {
 
     this.s.seed = cleanSeed;
     syncCosmosSeed(cleanSeed);
+    this.s.discoveries = (this.s.discoveries ?? []).filter(
+      (id) => !id.startsWith("exo_") && !id.startsWith("bio:exo_"),
+    );
     return cleanSeed;
   }
   snapshot(): Snapshot {
