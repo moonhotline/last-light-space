@@ -183,7 +183,6 @@ test("singularity genesis evolution launches seeded cosmos and skips cleanly", a
   await expect(page.locator("#genesisOverlay")).toBeHidden();
   await expect(page.locator("body")).toHaveAttribute("data-phase", "active");
   expect(await page.evaluate(() => (window as any).__lastLight.seed())).toBe(7749);
-  const npcCount = await page.evaluate(() => (window as any).__lastLight.snapshot()?.npcs?.length ?? 0);
-  expect(npcCount).toBeGreaterThanOrEqual(8);
+  expect(await page.evaluate(() => (window as any).__lastLight.snapshot()?.npcs)).toBeUndefined();
   expect(errors).toEqual([]);
 });

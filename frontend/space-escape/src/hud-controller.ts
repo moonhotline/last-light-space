@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { ITEMS, LORE, REPAIR, RESOURCE_SITES, type ItemId } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
-import { dispositionLabelZh, npcCenterPoint } from "../shared/npc-ecosystem";
 import { sampleAstrophysicsTelemetry } from "../shared/astrophysics";
 import { celestialCapture } from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
@@ -341,33 +340,6 @@ export class HudController {
         setText("targetDistance", `${Math.round(distance(p, target.p))} m`);
       }
     }
-
-    $("enemyLabels").replaceChildren(
-      ...(state.npcs ?? [])
-        .filter(
-          (npc) =>
-            (npc.hp ?? 1) > 0 &&
-            npc.state !== "dead" &&
-            (npc.planet ?? null) === (me.planet ?? null) &&
-            distance3(p, npc) < 75,
-        )
-        .flatMap((npc) => {
-          const point = view.projectPoint(npcCenterPoint(npc, 2.5));
-          if (!point) return [];
-          const disposition = npc.disposition ?? "indifferent";
-          const label = document.createElement("div");
-          label.className = `enemy-label npc-tag-${disposition}`;
-          label.style.left = point.x + "px";
-          label.style.top = point.y + "px";
-          const role = dispositionLabelZh(disposition);
-          const hp = npc.hp ?? npc.maxHp ?? 100;
-          const maxHp = npc.maxHp ?? 100;
-          const hpSuffix = disposition === "hostile" || hp < maxHp ? ` · ${hp}/${maxHp}` : "";
-          const alertSuffix = npc.state === "charge" ? " · 锁定，移动闪避" : "";
-          label.textContent = `${npc.name ?? npc.id} · ${role}${hpSuffix}${alertSuffix}`;
-          return [label];
-        }),
-    );
 
     const near = computeInteractionPrompt(state, me);
     setHidden("interaction", !near.label);

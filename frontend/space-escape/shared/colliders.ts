@@ -4,8 +4,6 @@
  * and authoritative physics simulation (MovementWorld).
  */
 import {
-  ALIEN1_POS,
-  ALIEN2_POS,
   DESTINATION,
   FIGHTER_POS,
   INTERGALACTIC_POS,
@@ -23,7 +21,6 @@ export const COLLISION_GROUP = {
   WORLD: 0x0001,
   INTERACTABLE: 0x0002,
   SHIP: 0x0004,
-  NPC: 0x0008,
   PLAYER: 0x0010,
 } as const;
 
@@ -194,37 +191,6 @@ export const GROVE_TREE_COLLIDERS: readonly CylinderColliderSpec[] = GROVE_TREES
   group: COLLISION_GROUP.WORLD,
 }));
 
-/** Static alien fauna & mineral outcrop colliders. */
-export const SPAWN_NPC_COLLIDERS: readonly CylinderColliderSpec[] = [
-  {
-    id: "alien1",
-    x: ALIEN1_POS.x,
-    y: ALIEN1_POS.y + 1.0,
-    z: ALIEN1_POS.z,
-    halfHeight: 1.0,
-    radius: 0.85,
-    group: COLLISION_GROUP.NPC,
-  },
-  {
-    id: "alien2",
-    x: ALIEN2_POS.x,
-    y: ALIEN2_POS.y + 1.25,
-    z: ALIEN2_POS.z,
-    halfHeight: 1.25,
-    radius: 0.95,
-    group: COLLISION_GROUP.NPC,
-  },
-  {
-    id: "blerk_idle",
-    x: 8,
-    y: groundAt(8, 335) + 1.1,
-    z: 335,
-    halfHeight: 1.05,
-    radius: 0.65,
-    group: COLLISION_GROUP.NPC,
-  },
-];
-
 export const MINERAL_COLLIDERS: readonly SphereColliderSpec[] = MINERAL_OUTCROPS.map((m) => ({
   id: `mineral_${m.id}`,
   x: m.x,
@@ -292,17 +258,3 @@ export const WARPGATE_FRAME_COLLIDERS: readonly BoxColliderSpec[] = (() => {
   }
   return result;
 })();
-
-/** Cave landmark position on the Echo Grove crater ridge (keeps landing pad clear). */
-export const CAVE_POS: Vec = {
-  x: -365,
-  y: groundAt(-365, -245) + 10,
-  z: -245,
-};
-
-/** Cave shell boundary colliders at Echo Grove ridge (preserves central walkable interior). */
-export const CAVE_COLLIDERS: readonly BoxColliderSpec[] = [
-  { id: "cave_arch_top", x: CAVE_POS.x, y: CAVE_POS.y + 13, z: CAVE_POS.z, hx: 16, hy: 3.2, hz: 16, group: COLLISION_GROUP.WORLD },
-  { id: "cave_wall_west", x: CAVE_POS.x - 15, y: CAVE_POS.y, z: CAVE_POS.z, hx: 3, hy: 12, hz: 14, group: COLLISION_GROUP.WORLD },
-  { id: "cave_wall_east", x: CAVE_POS.x + 15, y: CAVE_POS.y, z: CAVE_POS.z, hx: 3, hy: 12, hz: 14, group: COLLISION_GROUP.WORLD },
-];

@@ -9,8 +9,6 @@ import {
   SHIP_HOME,
   FIGHTER_POS,
   INTERGALACTIC_POS,
-  ALIEN1_POS,
-  ALIEN2_POS,
   MINERALS_POS,
 } from "../../frontend/space-escape/shared/adventure-data";
 import {
@@ -22,11 +20,8 @@ import {
 test("Spawn outpost entities layout guarantees non-clipping clearance and ground alignment", () => {
   const entities = {
     Player: { x: SPAWN.x, z: SPAWN.z },
-    Blerk: { x: 8, z: 335 },
     Fighter: { x: FIGHTER_POS.x, z: FIGHTER_POS.z },
     Intergalactic: { x: INTERGALACTIC_POS.x, z: INTERGALACTIC_POS.z },
-    Alien1: { x: ALIEN1_POS.x, z: ALIEN1_POS.z },
-    Alien2: { x: ALIEN2_POS.x, z: ALIEN2_POS.z },
     Minerals: { x: MINERALS_POS.x, z: MINERALS_POS.z },
   };
 
@@ -82,14 +77,12 @@ test("InterplanetarySystem reserves clean groups for downloaded spawn assets fro
 
   const system = new InterplanetarySystem(scene, camera);
 
-  // Check 5 required models exist and are visible
+  // Check required models exist and are visible (legacy enemy models deleted)
   assert.ok(system.fighterModel, "Light Fighter model must exist");
   assert.ok(system.intergalacticModel, "Intergalactic Cruiser model must exist");
-  assert.ok(system.alien1Model, "Alien Crawler model must exist");
-  assert.ok(system.alien2Model, "Reptillian Guardian model must exist");
   assert.ok(system.mineralsModel, "Minerals cluster model must exist");
 
-  for (const model of [system.fighterModel, system.intergalacticModel, system.alien1Model, system.alien2Model, system.mineralsModel]) {
+  for (const model of [system.fighterModel, system.intergalacticModel, system.mineralsModel]) {
     assert.equal(model.children.length, 0, "pending assets must have no placeholder geometry");
   }
 
@@ -100,26 +93,17 @@ test("InterplanetarySystem reserves clean groups for downloaded spawn assets fro
   assert.equal(system.intergalacticModel.position.x, INTERGALACTIC_POS.x);
   assert.equal(system.intergalacticModel.position.z, INTERGALACTIC_POS.z);
 
-  assert.equal(system.alien1Model.position.x, ALIEN1_POS.x);
-  assert.equal(system.alien1Model.position.z, ALIEN1_POS.z);
-
-  assert.equal(system.alien2Model.position.x, ALIEN2_POS.x);
-  assert.equal(system.alien2Model.position.z, ALIEN2_POS.z);
-
   assert.equal(system.mineralsModel.position.x, MINERALS_POS.x);
   assert.equal(system.mineralsModel.position.z, MINERALS_POS.z);
 
   // Frustum culling check: when camera looks at spawn, entities in view are visible
   system.step(1 / 30, { ...SPAWN, y: groundAt(SPAWN.x, SPAWN.z) + 0.85 });
   assert.equal(system.fighterModel.visible, true, "Fighter must be visible in forward view");
-  assert.equal(system.alien2Model.visible, true, "Alien2 must be visible in forward view");
   assert.equal(system.mineralsModel.visible, true, "Minerals must be visible in forward view");
 
   // Container scale must be strictly 1.0 to prevent double-scaling upon GLTF hydration
   assert.equal(system.fighterModel.scale.x, 1, "Fighter container scale must be 1");
   assert.equal(system.intergalacticModel.scale.x, 1, "Intergalactic container scale must be 1");
-  assert.equal(system.alien1Model.scale.x, 1, "Alien1 container scale must be 1");
-  assert.equal(system.alien2Model.scale.x, 1, "Alien2 container scale must be 1");
   assert.equal(system.mineralsModel.scale.x, 1, "Minerals container scale must be 1");
 
   // Simulate GLTF hydration with pre-scaled child nodes and verify exact normalized bounding sizes

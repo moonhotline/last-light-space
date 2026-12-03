@@ -9,7 +9,6 @@ import {
 } from "./adventure";
 import { type ItemId } from "./adventure-data";
 import { MovementWorld } from "./physics";
-import { EcosystemController } from "./npc-ecosystem";
 import { SOLAR_SYSTEM, celestialCapture, normalizeCosmosSeed, syncCosmosSeed } from "./celestial";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, isOnHomeNorthCap } from "./home-planet";
 import { eyePosition, playerUp, surfaceOrientation } from "./surface";
@@ -36,13 +35,11 @@ export class Simulation {
   physics = new MovementWorld();
   queues = new Map<string, Input[]>();
   latest = new Map<string, Input>();
-  ecosystem: EcosystemController;
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
   s: Snapshot;
   constructor(seed = Math.floor(Math.random() * 100000) + 1) {
     const cleanSeed = normalizeCosmosSeed(seed);
     syncCosmosSeed(cleanSeed);
-    this.ecosystem = new EcosystemController(cleanSeed);
     this.s = {
       phase: "lobby",
       tick: 0,
@@ -65,7 +62,6 @@ export class Simulation {
       event: "星球着陆准备就绪",
       eventId: 0,
       adventure: createAdventure(),
-      npcs: this.ecosystem.activeNpcs(),
     };
   }
   add(id: string, name = "探索员") {
@@ -317,11 +313,11 @@ export class Simulation {
         this.physics.move(p, i, supportsPortals ? portals : undefined);
       }
       interactAdventure(this, p, i);
+      if (p.toolCooldown > 0) p.toolCooldown = Math.max(0, p.toolCooldown - DT);
       if (i.fire) tool(this, p);
       if (i.interact && p.seat < 0) interactions.add(p.id);
     }
     this.physics.step();
-    s.npcs = this.ecosystem.tick(DT, s.time, s.players, this);
     this.physics.syncDynamicEntities(s.adventure, s.time);
     for (const p of s.players) {
       if (p.seat >= 0) continue;
@@ -433,7 +429,6 @@ export class Simulation {
 
     this.s.seed = cleanSeed;
     syncCosmosSeed(cleanSeed);
-    this.s.npcs = this.ecosystem.reset(cleanSeed);
     return cleanSeed;
   }
   snapshot(): Snapshot {

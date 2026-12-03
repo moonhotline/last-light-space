@@ -24,7 +24,6 @@ const MODULE_CONCEPT_MAP = [
   { pattern: /shared\/celestial\.ts/, concept: "concepts/celestial-system.md", name: "天体物理与大气" },
   { pattern: /shared\/interplanetary-nav\.ts/, concept: "concepts/interplanetary-nav.md", name: "星际轨道导航" },
   { pattern: /shared\/simulation\.ts/, concept: "concepts/multiplayer-simulation.md", name: "权威多人仿真" },
-  { pattern: /shared\/npc-ai\.ts/, concept: "concepts/npc-tactical-ai.md", name: "NPC 战术决策" },
   { pattern: /shared\/entity-system\.ts/, concept: "concepts/ecs-entity-system.md", name: "ECS Lite 系统" },
   { pattern: /(src\/scene\.ts|shared\/lod-culling\.ts)/, concept: "concepts/rendering-pipeline.md", name: "渲染管线与 LOD" },
   { pattern: /shared\/perf-benchmark\.ts/, concept: "concepts/performance-telemetry.md", name: "性能与抖动度量" },

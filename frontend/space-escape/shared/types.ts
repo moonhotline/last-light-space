@@ -142,48 +142,6 @@ export interface ResourceNode extends Vec {
   readyAt: number;
   hitId: number;
 }
-export type EcosystemSpecies = "blerk" | "alien1" | "alien2" | "explorer";
-export type NpcDisposition =
-  | "friendly"
-  | "curious"
-  | "indifferent"
-  | "skittish"
-  | "hostile";
-export type EcosystemBehavior =
-  | "idle"
-  | "forage"
-  | "wander"
-  | "curious"
-  | "follow"
-  | "patrol"
-  | "alert"
-  | "flee"
-  | "charge"
-  | "combat"
-  | "retreat"
-  | "stunned"
-  | "dead";
-export interface EcosystemNpc extends Vec {
-  id: string;
-  species: EcosystemSpecies;
-  /** null for north-polar basin; "home_globe" for outer home planet; celestial body id for solar/exoplanets */
-  planet: string | null;
-  vx: number;
-  vy: number;
-  vz: number;
-  yaw: number;
-  energy: number;
-  /** [0.35, 1] grows smoothly after organism emerges */
-  maturity: number;
-  state: EcosystemBehavior;
-  name?: string;
-  disposition?: NpcDisposition;
-  hp?: number;
-  maxHp?: number;
-  hitId?: number;
-  attackId?: number;
-  aim?: Vec;
-}
 export interface AdventureShip extends Vec {
   kind?: SpaceshipKind;
   flightRotation?: { x: number; y: number; z: number; w: number };
@@ -233,7 +191,6 @@ export interface Snapshot {
   event: string;
   eventId: number;
   adventure: Adventure;
-  npcs: EcosystemNpc[];
   portals?: PortalPair;
   lastPortalColor?: PortalColor;
 }

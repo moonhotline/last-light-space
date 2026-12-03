@@ -1611,18 +1611,6 @@ body[data-paused="true"] .reticle {
 #healthBar::-webkit-progress-value {
   background: #b7d8bd;
 }
-#damageFeedback {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  box-shadow: inset 0 0 120px #da514c;
-  opacity: 0;
-  transition: opacity 0.4s;
-}
-#damageFeedback.flash {
-  opacity: 0.6;
-  transition: none;
-}
 #hitFeedback {
   position: fixed;
   left: 50%;
@@ -1738,45 +1726,6 @@ body[data-paused="true"] .reticle {
   border-radius: 4px;
   margin-left: 6px;
   letter-spacing: 0.05em;
-}
-.enemy-label {
-  position: fixed;
-  transform: translate(-50%, -50%);
-  color: #ffd3bf;
-  border-top: 2px solid #e78e6f;
-  background: #291e1baf;
-  padding: 5px 9px;
-  font: 10px/1.4 monospace;
-  pointer-events: none;
-  white-space: nowrap;
-}
-.enemy-label.npc-tag-friendly {
-  color: #a7f3d0;
-  border-top-color: #6ee7b7;
-  background: rgba(11, 29, 24, 0.72);
-}
-.enemy-label.npc-tag-curious {
-  color: #bae6fd;
-  border-top-color: #7dd3fc;
-  background: rgba(10, 24, 34, 0.72);
-}
-.enemy-label.npc-tag-indifferent {
-  color: #e2e8f0;
-  border-top-color: #94a3b8;
-  background: rgba(15, 23, 34, 0.68);
-}
-.enemy-label.npc-tag-skittish {
-  color: #fef08a;
-  border-top-color: #fde047;
-  background: rgba(34, 28, 12, 0.72);
-}
-.enemy-label.npc-tag-hostile {
-  color: #fecaca;
-  border-top-color: #f87171;
-  background: rgba(41, 20, 20, 0.78);
-}
-body[data-paused="true"] #enemyLabels {
-  display: none;
 }
 .flight-controls {
   display: none;

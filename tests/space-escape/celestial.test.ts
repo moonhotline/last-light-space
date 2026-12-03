@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   SOLAR_SYSTEM,
   MINERAL_SAMPLES,
-  ALIEN_ROSTER,
   sphericalGravity,
   projectToSphere,
 } from "../../frontend/space-escape/shared/celestial";
@@ -59,11 +58,4 @@ test("mineral specimen catalog provides geological properties", () => {
   assert.ok(MINERAL_SAMPLES.pyrite);
   assert.ok(MINERAL_SAMPLES.amethyst);
   assert.ok(MINERAL_SAMPLES.celestite);
-});
-
-test("alien fauna roster differentiates friendly guides from hostile predators", () => {
-  assert.equal(ALIEN_ROSTER.blerk.faction, "friendly");
-  assert.equal(ALIEN_ROSTER.another_alien.faction, "hostile");
-  assert.equal(ALIEN_ROSTER.reptillian_alien.faction, "hostile");
-  assert.ok(ALIEN_ROSTER.reptillian_alien.attackDamage > 0);
 });

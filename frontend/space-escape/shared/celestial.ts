@@ -376,55 +376,6 @@ export const MINERAL_SAMPLES: Record<string, MineralSpecimen> = {
   },
 };
 
-/** Alien Fauna & Mob Archetypes */
-export interface AlienArchetype {
-  id: string;
-  name: string;
-  faction: "friendly" | "hostile";
-  maxHp: number;
-  speed: number;
-  attackRange: number;
-  attackDamage: number;
-  attackKind: "melee_leap" | "acid_spit" | "laser_drone";
-  modelUrl: string;
-}
-
-export const ALIEN_ROSTER: Record<string, AlienArchetype> = {
-  blerk: {
-    id: "blerk",
-    name: "Blerk (外星向导)",
-    faction: "friendly",
-    maxHp: 200,
-    speed: 6.5,
-    attackRange: 0,
-    attackDamage: 0,
-    attackKind: "melee_leap",
-    modelUrl: "/assets/alien-blerk.glb",
-  },
-  another_alien: {
-    id: "another_alien",
-    name: "异星潜行者 (Another Alien)",
-    faction: "hostile",
-    maxHp: 80,
-    speed: 9.2,
-    attackRange: 3.5,
-    attackDamage: 22,
-    attackKind: "melee_leap",
-    modelUrl: "/assets/alien-crawler.glb",
-  },
-  reptillian_alien: {
-    id: "reptillian_alien",
-    name: "重装蜥蜴卫士 (Reptillian Alien)",
-    faction: "hostile",
-    maxHp: 160,
-    speed: 4.8,
-    attackRange: 24,
-    attackDamage: 35,
-    attackKind: "acid_spit",
-    modelUrl: "/assets/alien-reptillian.glb",
-  },
-};
-
 /**
  * Mathematical Spherical Gravity calculation:
  * Returns the gravity acceleration vector pointing directly toward planet center.
