@@ -10,6 +10,7 @@ import {
 import { type ItemId } from "./adventure-data";
 import { MovementWorld } from "./physics";
 import { SOLAR_SYSTEM, celestialCapture, normalizeCosmosSeed, syncCosmosSeed } from "./celestial";
+import { runWorldGenPipeline, type WorldGenManifest } from "./worldgen-pipeline";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, isOnHomeNorthCap } from "./home-planet";
 import { eyePosition, playerUp, surfaceOrientation } from "./surface";
 import {
@@ -36,10 +37,11 @@ export class Simulation {
   queues = new Map<string, Input[]>();
   latest = new Map<string, Input>();
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
+  worldManifest: WorldGenManifest;
   s: Snapshot;
   constructor(seed = Math.floor(Math.random() * 100000) + 1) {
     const cleanSeed = normalizeCosmosSeed(seed);
-    syncCosmosSeed(cleanSeed);
+    this.worldManifest = runWorldGenPipeline(cleanSeed);
     this.s = {
       phase: "lobby",
       tick: 0,
@@ -429,7 +431,7 @@ export class Simulation {
     }
 
     this.s.seed = cleanSeed;
-    syncCosmosSeed(cleanSeed);
+    this.worldManifest = runWorldGenPipeline(cleanSeed);
     this.s.discoveries = (this.s.discoveries ?? []).filter(
       (id) => !id.startsWith("exo_") && !id.startsWith("bio:exo_"),
     );

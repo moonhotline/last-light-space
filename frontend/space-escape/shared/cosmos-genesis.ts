@@ -168,8 +168,20 @@ export function exoplanetRelief(
   const sz = nz * 2.4 + s * 0.37;
 
   const base = fbm3(sx, sy, sz, 4); // [-1, 1]
+  // Domain-warped rolling hills & local highland undulations so landed planets feel rich and explorable
+  const warpX = sx * 1.9 + base * 0.65;
+  const warpY = sy * 1.9 - base * 0.45;
+  const warpZ = sz * 1.9 + base * 0.55;
+  const hills = fbm3(warpX, warpY, warpZ, 3); // [-1, 1]
   const ridges = ridged3(sx * 1.7 + 4.1, sy * 1.7 - 2.9, sz * 1.7 + 1.3, 4); // [0, 1]
-  const fine = fbm3(nx * 9.5 + s, ny * 9.5, nz * 9.5 - s, 2);
+  const fine = fbm3(nx * 10.5 + s, ny * 10.5, nz * 10.5 - s, 2);
+
+  // Deterministic spherical impact crater bowls with raised ejecta rims
+  const craterField = ridged3(nx * 3.1 - s * 0.7, ny * 3.1 + s * 0.4, nz * 3.1 + s * 0.9, 2);
+  const craterBowl = smoothstep(0.86, 0.98, craterField);
+  const craterRim = smoothstep(0.74, 0.85, craterField) * (1 - craterBowl);
+  const craterDelta = body.biome === "ringed_giant" ? 0 : craterRim * 0.014 - craterBowl * 0.022;
+  const hillDelta = body.biome === "ringed_giant" ? 0 : hills * 0.015;
 
   let rawFrac: number;
   switch (body.biome) {
@@ -235,7 +247,7 @@ export function exoplanetRelief(
       rawFrac = base * 0.025 + ridges * 0.03;
   }
 
-  return r * clamp(rawFrac, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);
+  return r * clamp(rawFrac + hillDelta + craterDelta, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);
 }
 
 /** Canonical physical surface radius (meters) along unit normal (nx, ny, nz) for any celestial body. */
