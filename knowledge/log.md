@@ -77,3 +77,4 @@
 | 2026-11-30 09:02 | PR #57 (937f8b3) | moonhotline | 运动物理系统, 渲染管线与 LOD | Refine expedition rifle and grapple feedback |
 | 2026-12-03 15:33 | Commit 12e8a01 | moonhotline | 天体物理与大气, 运动物理系统, 权威多人仿真, 渲染管线与 LOD | feat(space): remove legacy enemy models/bloat and add ArrowUp/ArrowDown ship pit |
 | 2026-12-03 16:12 | Commit 482fa17 | moonhotline | 渲染管线与 LOD | feat(space): overhaul Homeworld Beneath the Rings glacial cliffs, lava rift, mis |
+| 2026-12-03 16:27 | Commit 80f516a | moonhotline | 权威多人仿真 | feat(space): add 6-stage deterministic WorldGen pipeline and high-relief exoplan |
