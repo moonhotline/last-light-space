@@ -75,3 +75,4 @@
 | 2026-11-29 09:21 | PR #56 (ed7c7d8) | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(space-escape): procedural NPC genomes, habitat herds, and food-web AI |
 | 2026-11-29 09:23 | Commit 2ae3187 | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(space-escape): procedural NPC genomes, habitat herds, and food-web AI (#56) |
 | 2026-11-30 09:02 | PR #57 (937f8b3) | moonhotline | 运动物理系统, 渲染管线与 LOD | Refine expedition rifle and grapple feedback |
+| 2026-12-03 16:12 | PR #59 (a7892cd) | moonhotline | 渲染管线与 LOD | feat(space): Homeworld Beneath the Rings glacial cliffs, lava rift, and twilight |
