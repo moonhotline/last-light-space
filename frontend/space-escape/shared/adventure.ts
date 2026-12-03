@@ -48,6 +48,7 @@ import {
   type SpaceshipKind,
 } from "./celestial";
 import { celestialFlightFrame } from "./celestial-flight";
+import { evaluatePlanetWeather } from "./worldgen-pipeline";
 import { Vector3 } from "three";
 export function createAdventure(): Adventure {
   return {
@@ -577,6 +578,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     // Newton's inverse-square gravity g(r) = g0 * (R / r)^2 with smooth atmospheric drag
     let gravity = 3;
     let atmoDrag = 0;
+    let atmoDensity = 0;
     let radialHomeNormal: Vector3 | null = null;
     if (frame.capture) {
       const capBody = frame.capture.body;
@@ -589,6 +591,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         profile.scaleHeight,
         profile.karmanAltitude,
       );
+      atmoDensity = rho;
       atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00012);
     } else {
       const hdx = s.x - HOME_PLANET_SPHERE.center.x;
@@ -611,6 +614,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         HOME_SCALE_HEIGHT,
         HOME_KARMAN_ALTITUDE,
       );
+      atmoDensity = rho;
       atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00009);
     }
     // Aerodynamic drag naturally decelerates unboosted / reentry craft in dense atmosphere;
@@ -619,6 +623,16 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const speedBeforeDrag = tangent.length();
       const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
       tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
+    }
+    // Dynamic atmospheric wind drift scaled by local atmospheric density (both home & exoplanets, zero HP drain)
+    if (pilot && !s.grounded && atmoDensity > 0.01 && !i.brake) {
+      const weather = evaluatePlanetWeather(frame.capture?.body ?? null, sim.s.time, sim.s.seed);
+      const densityScale = Math.min(1, atmoDensity);
+      const windPush = weather.windSpeed * weather.intensity * densityScale * 0.14 * DT;
+      if (windPush > 1e-4) {
+        tangent.addScaledVector(frame.right, weather.windDirX * windPush);
+        tangent.addScaledVector(frame.forward, weather.windDirZ * windPush);
+      }
     }
     const pitchLift =
       pilot && !s.grounded && !i.brake && Math.abs(forward) > 0.05 && Math.abs(s.pitch ?? 0) > 0.02

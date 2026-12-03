@@ -43,7 +43,9 @@ import {
 } from "./world-environment";
 import { AvatarSystem } from "./avatar-system";
 import { PlanetPoiRenderer } from "./planet-poi-renderer";
-import { getActiveCosmosSeed } from "../shared/celestial";
+import { EcologyRenderer } from "./ecology-renderer";
+import { PlanetaryWeatherSystem } from "./weather-system";
+import { SOLAR_SYSTEM, celestialCapture, getActiveCosmosSeed } from "../shared/celestial";
 import type { PlanetPoiKind } from "../shared/planet-topology";
 import {
   createRadialGlowTexture,
@@ -146,6 +148,8 @@ export class GameView {
   private compiling = false;
   private avatarSystem: AvatarSystem;
   poiRenderer: PlanetPoiRenderer;
+  ecologyRenderer: EcologyRenderer;
+  weatherSystem: PlanetaryWeatherSystem;
   private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
 
   beacons: THREE.Group[] = [];
@@ -227,6 +231,8 @@ export class GameView {
     this.scene.add(this.stardustStream.group);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
     this.poiRenderer = new PlanetPoiRenderer(this.scene);
+    this.ecologyRenderer = new EcologyRenderer(this.scene);
+    this.weatherSystem = new PlanetaryWeatherSystem(this.scene);
 
     this.buildSky();
 
@@ -1299,6 +1305,38 @@ export class GameView {
       this.poiTemplates,
       worldTime,
     );
+    const explicitBody = me?.planet ? SOLAR_SYSTEM[me.planet] ?? null : null;
+    const capturedBody = explicitBody ?? celestialCapture(viewerPos)?.body ?? null;
+    const atmoAlt = capturedBody
+      ? Math.max(
+          0,
+          Math.hypot(
+            viewerPos.x - capturedBody.position.x,
+            viewerPos.y - capturedBody.position.y,
+            viewerPos.z - capturedBody.position.z,
+          ) - capturedBody.radius,
+        )
+      : Math.max(
+          0,
+          Math.hypot(
+            viewerPos.x - HOME_PLANET_SPHERE.center.x,
+            viewerPos.y - HOME_PLANET_SPHERE.center.y,
+            viewerPos.z - HOME_PLANET_SPHERE.center.z,
+          ) - HOME_PLANET_SPHERE.radius,
+        );
+    const atmoLimit = capturedBody
+      ? Math.max(120, capturedBody.atmosphereRadius - capturedBody.radius)
+      : Math.max(240, HOME_PLANET_SPHERE.atmosphereRadius - HOME_PLANET_SPHERE.radius);
+    const atmoFactor = clamp(1 - atmoAlt / atmoLimit, 0, 1);
+    this.ecologyRenderer.update(
+      viewerPos,
+      capturedBody?.id ?? me?.planet ?? null,
+      activeSeed,
+      this.interplanetary.mineralTemplate,
+      atmoFactor,
+      worldTime,
+    );
+    this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed);
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {

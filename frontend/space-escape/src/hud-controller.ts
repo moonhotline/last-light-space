@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { ITEMS, LORE, REPAIR, RESOURCE_SITES, type ItemId } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
 import { sampleAstrophysicsTelemetry } from "../shared/astrophysics";
-import { celestialCapture } from "../shared/celestial";
+import { SOLAR_SYSTEM, celestialCapture } from "../shared/celestial";
+import { evaluatePlanetWeather } from "../shared/worldgen-pipeline";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { distance, distance3, sector } from "../shared/map";
 import { missionObjective } from "../shared/objectives";
@@ -265,7 +266,15 @@ export class HudController {
       const activePlanetId = me.planet ?? (tel.bodyId !== "home" && tel.bodyId !== "space" ? tel.bodyId : null);
       const discStats = planetDiscoveryStats(activePlanetId, state.seed, state.discoveries);
       const discSuffix = discStats.total > 0 ? ` · 生态 ${discStats.found}/${discStats.total}` : "";
-      const text = `${tel.bodyLabel} · g ${tel.gravity.toFixed(2)} m/s² · h ${Math.round(tel.altitude)} m · v/vₑ ${tel.escapeRatio.toFixed(2)} · ${tel.temperatureK} K${heatSuffix}${discSuffix}`;
+      const weatherBody = activePlanetId ? SOLAR_SYSTEM[activePlanetId] ?? null : null;
+      const weatherSuffix =
+        tel.bodyId !== "space" && tel.altitude < 450
+          ? (() => {
+              const w = evaluatePlanetWeather(weatherBody, state.time, state.seed);
+              return ` · ${w.labelZh} ${w.windSpeed}m/s`;
+            })()
+          : "";
+      const text = `${tel.bodyLabel} · g ${tel.gravity.toFixed(2)} m/s² · h ${Math.round(tel.altitude)} m · v/vₑ ${tel.escapeRatio.toFixed(2)} · ${tel.temperatureK} K${heatSuffix}${weatherSuffix}${discSuffix}`;
       if (physEl.textContent !== text) physEl.textContent = text;
       physEl.classList.toggle("reentry-hot", tel.reentryHeat > 0.25);
     }
