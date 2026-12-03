@@ -89,6 +89,59 @@ const hill = (
   sz: number,
   h: number,
 ) => h * Math.exp(-(((x - cx) / sx) ** 2) - ((z - cz) / sz) ** 2);
+
+/**
+ * Deterministic Beneath-the-Rings glacial geothermal rift field (SSOT for terrain height,
+ * Rapier collision, lava fissure emissive shading, and canyon steam mist).
+ */
+export function geothermalRiftInfo(x: number, z: number): {
+  dist: number;
+  depth: number;
+  intensity: number;
+  terrace: number;
+} {
+  // Primary western glacial-volcanic rift & secondary eastern ice fracture
+  const cx1 = -128 + Math.sin(z * 0.0105) * 46 + Math.cos(z * 0.0052) * 24;
+  const env1 = smooth((z + 460) / 90) * (1 - smooth((z - 190) / 85));
+  const d1 = Math.abs(x - cx1);
+
+  const cx2 = 235 + Math.cos(z * 0.011) * 34;
+  const env2 = smooth((z + 380) / 85) * (1 - smooth((z - 140) / 80));
+  const d2 = Math.abs(x - cx2);
+
+  // Protect spawn camp, laboratory, outpost, destination grove, and main authored route
+  const spawnSafe = smooth((Math.hypot(x, z - 345) - 68) / 36);
+  const labSafe = smooth((Math.hypot(x - 12, z - 192) - 38) / 28);
+  const outpostSafe = smooth((Math.hypot(x - 176, z + 68) - 42) / 30);
+  const groveSafe = smooth((Math.hypot(x + 310, z + 210) - 55) / 35);
+  const routeSafe = smooth((routeInfo(x, z).d - 28) / 32);
+  const safeMask = spawnSafe * labSafe * outpostSafe * groveSafe * routeSafe;
+
+  const evalRift = (d: number, env: number, maxDepth: number) => {
+    const mask = env * safeMask;
+    if (mask <= 0.001 || d > 76) return { depth: 0, intensity: 0, terrace: 0 };
+    const t = clamp((d - 11) / 52, 0, 1);
+    const wall = 1 - smooth(t);
+    // Stair-stepped glacial ice shelves along canyon walls
+    const stepProfile = Math.floor(wall * 4) / 4 * 0.32 + wall * 0.68;
+    const depth = maxDepth * stepProfile * mask;
+    const fissure = (1 - smooth((d - 4) / 14)) * mask;
+    const terrace = (1 - smooth(Math.abs(d - 32) / 26)) * mask;
+    return { depth, intensity: fissure, terrace };
+  };
+
+  const r1 = evalRift(d1, env1, 28);
+  const r2 = evalRift(d2, env2, 20);
+  const useFirst = r1.depth >= r2.depth;
+  const best = useFirst ? r1 : r2;
+  return {
+    dist: useFirst ? d1 : d2,
+    depth: best.depth,
+    intensity: best.intensity,
+    terrace: best.terrace,
+  };
+}
+
 export function terrainRaw(x: number, z: number) {
   const broad = noise(x * 0.005 + 12, z * 0.005 - 20),
     detail = noise(x * 0.045, z * 0.045);
@@ -134,6 +187,9 @@ export function terrainRaw(x: number, z: number) {
   y = y * (1 - blend) + (route.h + detail * 0.8) * blend;
   // The crystal arch crosses this 22 m wide, shallow ravine; walking around remains possible.
   y -= 30 * Math.exp(-(((x - 77) / 17) ** 4) - ((z - 59) / 40) ** 4);
+  // Beneath-the-Rings glacial geothermal rift canyon & terraced ice cliffs
+  const rift = geothermalRiftInfo(x, z);
+  y -= rift.depth;
   const labBlend =
     1 -
     smooth((Math.max(Math.abs(x - 12) / 18, Math.abs(z - 192) / 18) - 1) / 0.7);

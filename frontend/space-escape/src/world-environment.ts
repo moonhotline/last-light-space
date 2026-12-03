@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { HOME_COLLAR_RADIUS, HOME_PLANET_SPHERE, homeSphereRelief } from "../shared/home-planet";
 import {
   clamp,
+  geothermalRiftInfo,
+  groundAt,
   hash,
   noise,
   ROCKS,
@@ -32,7 +34,9 @@ export const glowMaterial = (color: number, opacity = 0.5) =>
 export interface BasinEnvironmentResult {
   terrain: THREE.Mesh;
   rocks: THREE.InstancedMesh;
+  riftAtmosphere: THREE.Group;
   homePlanetGroup: THREE.Group;
+  riftUniforms: { time: { value: number } };
   cloudUniforms: { time: { value: number }; opacity: { value: number } };
   limbUniforms: { intensity: { value: number } };
   atmoUniforms: { intensity: { value: number } };
@@ -49,13 +53,17 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
 
   const normals = g.getAttribute("normal");
   const colors = new Float32Array(vertices.length);
+  const riftGlow = new Float32Array(vertices.length / 3);
   const uv = new Float32Array((vertices.length / 3) * 2);
-  const dark = new THREE.Color(0x364e61);
-  const ice = new THREE.Color(0x9aafb5);
-  const sand = new THREE.Color(0x8d9290);
-  const snow = new THREE.Color(0xdce9ee);
+  const dark = new THREE.Color(0x252d38);
+  const ice = new THREE.Color(0x8ecae6);
+  const glacialCliff = new THREE.Color(0x5eaed6);
+  const sand = new THREE.Color(0x7d8a96);
+  const snow = new THREE.Color(0xe6f1fa);
   const redRock = new THREE.Color(0x8d4d3d);
   const blueIce = new THREE.Color(0x9fc4cf);
+  const lavaHot = new THREE.Color(0xff5216);
+  const lavaCore = new THREE.Color(0xffbe4f);
   const oceanDeep = new THREE.Color(0x114972);
   const oceanShoal = new THREE.Color(0x2884a8);
   const goldCoast = new THREE.Color(0xb88b52);
@@ -69,21 +77,38 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     const y = vertices[i * 3 + 1];
     const z = vertices[i * 3 + 2];
     const flat = normals.getY(i);
+    const rift = geothermalRiftInfo(x, z);
     temp
       .copy(dark)
       .lerp(
-        ice,
-        smooth((flat - 0.62) / 0.37) * (0.38 + noise(x * 0.015, z * 0.015) * 0.48),
+        snow,
+        smooth((flat - 0.66) / 0.32) * (0.48 + noise(x * 0.015, z * 0.015) * 0.44),
       );
-    temp.lerp(sand, noise(x * 0.009 + 12, z * 0.009) * 0.22);
-    temp.multiplyScalar(0.8 + noise(x * 0.11, z * 0.11) * 0.28);
-    if (y > 170) temp.lerp(ice, smooth((y - 170) / 100) * Math.max(0, flat) * 0.52);
+    temp.lerp(sand, noise(x * 0.009 + 12, z * 0.009) * 0.16);
+    temp.multiplyScalar(0.84 + noise(x * 0.11, z * 0.11) * 0.26);
+    if (y > 155) temp.lerp(snow, smooth((y - 155) / 95) * Math.max(0, flat) * 0.62);
     const north = smooth((z - 520) / 420);
     const west = smooth((-x - 520) / 520) * smooth((-z - 60) / 620);
     const east = smooth((x - 520) / 560) * smooth((z + 180) / 720);
-    temp.lerp(snow, north * 0.32);
-    temp.lerp(redRock, west * 0.34);
-    temp.lerp(blueIce, east * 0.28);
+    temp.lerp(snow, north * 0.36);
+    temp.lerp(redRock, west * 0.24);
+    temp.lerp(blueIce, east * 0.32);
+
+    // Beneath-the-Rings terraced glacial canyon cliffs and glowing geothermal lava fissures
+    if (rift.terrace > 0.05 && flat < 0.88) {
+      temp.lerp(glacialCliff, rift.terrace * smooth((0.88 - flat) / 0.32) * 0.82);
+    } else if (rift.depth > 3) {
+      temp.lerp(ice, clamp(rift.depth / 28, 0, 1) * 0.38);
+    }
+    if (rift.intensity > 0.08) {
+      const crack = 1 - Math.abs(noise(x * 0.085 + 7, z * 0.085 - 3) * 2 - 1);
+      const lavaAmt = smooth((crack - 0.42) / 0.46) * rift.intensity;
+      temp.lerp(dark, rift.intensity * 0.65);
+      temp.lerp(lavaHot, lavaAmt * 0.92);
+      if (lavaAmt > 0.55) temp.lerp(lavaCore, (lavaAmt - 0.55) * 1.9);
+      riftGlow[i] = lavaAmt;
+    }
+
     // Beyond the playable basin, smoothly transition the outer spherical collar into golden continents & sapphire seas
     const radialXZ = Math.hypot(x, z);
     if (radialXZ > 1450) {
@@ -95,12 +120,14 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
       landColor.copy(goldCoast).lerp(oliveHighland, smooth((continent - 0.52) / 0.28));
       coastalColor.lerp(landColor, smooth((continent - 0.45) / 0.14));
       temp.lerp(coastalColor, collarBlend * 0.92);
+      riftGlow[i] *= 1 - collarBlend;
     }
     temp.toArray(colors, i * 3);
     uv[i * 2] = x / 35;
     uv[i * 2 + 1] = z / 35;
   }
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  g.setAttribute("aRiftGlow", new THREE.BufferAttribute(riftGlow, 1));
   g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
 
   // Baked 1024x1024 seamless PBR terrain/rock textures (replaces CPU DataTexture loop at boot)
@@ -125,21 +152,110 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const terrainNormal = loadPbrMap(PBR_TEXTURE_PATHS.terrainNormal, false);
   const terrainRoughness = loadPbrMap(PBR_TEXTURE_PATHS.terrainRoughness, false);
 
+  const riftUniforms = { time: { value: 0 } };
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.9,
-    metalness: 0.08,
+    roughness: 0.84,
+    metalness: 0.09,
     map: terrainAlbedo,
     ...(terrainNormal
-      ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.85, 0.85) }
+      ? { normalMap: terrainNormal, normalScale: new THREE.Vector2(0.95, 0.95) }
       : { bumpMap: terrainAlbedo, bumpScale: 0.28 }),
     ...(terrainRoughness ? { roughnessMap: terrainRoughness } : {}),
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRiftTime = riftUniforms.time;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float aRiftGlow;\nvarying float vRiftGlow;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRiftGlow = aRiftGlow;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uRiftTime;\nvarying float vRiftGlow;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        if (vRiftGlow > 0.02) {
+          float pulse = 0.85 + 0.15 * sin(uRiftTime * 1.9 + vRiftGlow * 6.0);
+          vec3 lavaEmit = mix(vec3(1.0, 0.26, 0.04), vec3(1.0, 0.72, 0.24), clamp(vRiftGlow, 0.0, 1.0));
+          totalEmissiveRadiance += lavaEmit * vRiftGlow * pulse * 2.3;
+        }`,
+      );
+  };
   const terrain = new THREE.Mesh(g, mat);
   terrain.receiveShadow = true;
+
+  // Volumetric canyon geothermal mist & warm rift underglow lights
+  const riftAtmosphere = new THREE.Group();
+  riftAtmosphere.name = "beneath-rings-rift-atmosphere";
+  const mistCount = 260;
+  const mistPos = new Float32Array(mistCount * 3);
+  const mistCol = new Float32Array(mistCount * 3);
+  const mistPhase = new Float32Array(mistCount);
+  const warmMist = new THREE.Color(0xff8442);
+  const coolMist = new THREE.Color(0xa6cde8);
+  const mCol = new THREE.Color();
+  for (let i = 0; i < mistCount; i++) {
+    const z = -420 + hash(i, 71) * 600;
+    const cx = -128 + Math.sin(z * 0.0105) * 46 + Math.cos(z * 0.0052) * 24;
+    const x = cx + (hash(i, 73) - 0.5) * 68;
+    const gy = groundAt(x, z);
+    const lift = 3 + hash(i, 79) * 24;
+    mistPos.set([x, gy + lift, z], i * 3);
+    const warmMix = smooth((14 - lift) / 12) * smooth((24 - Math.abs(x - cx)) / 20);
+    mCol.copy(coolMist).lerp(warmMist, warmMix * 0.75);
+    mCol.toArray(mistCol, i * 3);
+    mistPhase[i] = hash(i, 83) * Math.PI * 2;
+  }
+  const mistGeo = new THREE.BufferGeometry();
+  mistGeo.setAttribute("position", new THREE.BufferAttribute(mistPos, 3));
+  mistGeo.setAttribute("color", new THREE.BufferAttribute(mistCol, 3));
+  mistGeo.setAttribute("aPhase", new THREE.BufferAttribute(mistPhase, 1));
+  const mistMat = new THREE.ShaderMaterial({
+    uniforms: { time: riftUniforms.time },
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      attribute float aPhase;
+      uniform float time;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        float drift = mod(time * 2.2 + aPhase * 3.0, 18.0);
+        p.y += drift;
+        p.x += sin(time * 0.45 + aPhase) * 3.5;
+        vColor = color;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        float viewDist = max(0.0, -mv.z);
+        float distFade = 1.0 - smoothstep(450.0, 1100.0, viewDist);
+        vAlpha = sin((drift / 18.0) * 3.14159) * 0.24 * distFade;
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(2400.0 / max(12.0, viewDist), 0.0, 96.0) * step(0.005, distFade);
+      }`,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float soft = pow(1.0 - d, 2.2);
+        gl_FragColor = vec4(vColor, soft * vAlpha);
+      }`,
+  });
+  const mistPoints = new THREE.Points(mistGeo, mistMat);
+  mistPoints.name = "rift-geothermal-mist";
+  mistPoints.frustumCulled = false;
+  riftAtmosphere.add(mistPoints);
+
+  for (const lz of [-300, -160, -20, 110]) {
+    const lx = -128 + Math.sin(lz * 0.0105) * 46 + Math.cos(lz * 0.0052) * 24;
+    const light = new THREE.PointLight(0xff5e1f, 38, 120, 1.6);
+    light.position.set(lx, groundAt(lx, lz) + 8, lz);
+    riftAtmosphere.add(light);
+  }
 
   const rockGeo = new THREE.IcosahedronGeometry(1, 3);
   const rp = rockGeo.getAttribute("position");
@@ -294,7 +410,7 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   homeAtmo.name = "home-planet-atmosphere";
   homePlanetGroup.add(homeAtmo);
 
-  return { terrain, rocks, homePlanetGroup, cloudUniforms, limbUniforms, atmoUniforms };
+  return { terrain, rocks, riftAtmosphere, homePlanetGroup, riftUniforms, cloudUniforms, limbUniforms, atmoUniforms };
 }
 
 export interface CosmicSkyResult {
@@ -323,8 +439,13 @@ export function buildCosmicSky(
       void main() {
         vec3 d = normalize(vPosition);
         vec3 deepCosmos = vec3(0.004, 0.008, 0.018);
-        float horizonBand = exp(-pow(abs(d.y) * 5.2, 1.6)) * (1.0 - spaceFactor * 0.92);
-        vec3 horizonTint = vec3(0.09, 0.16, 0.24) * horizonBand;
+        float horizonBand = exp(-pow(abs(d.y) * 4.8, 1.5)) * (1.0 - spaceFactor * 0.94);
+        vec3 sunDir = normalize(vec3(-0.65, 0.16, -0.52));
+        vec2 horiz = d.xz;
+        float horizLen = length(horiz);
+        vec2 horizDir = horizLen > 1e-4 ? horiz / horizLen : vec2(0.0);
+        float sunAzimuth = pow(max(0.0, dot(horizDir, normalize(sunDir.xz))), 3.0);
+        vec3 horizonTint = mix(vec3(0.11, 0.19, 0.30), vec3(0.56, 0.27, 0.11), sunAzimuth * 0.82) * horizonBand;
         vec3 c = deepCosmos + horizonTint;
 
         vec3 galNormal = normalize(vec3(0.36, 0.62, -0.69));

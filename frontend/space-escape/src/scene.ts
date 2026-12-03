@@ -136,6 +136,7 @@ export class GameView {
     initialized: false,
   };
   private homePlanetCloudUniforms: { time: { value: number }; opacity: { value: number } } | null = null;
+  private riftUniforms: { time: { value: number } } | null = null;
   private homePlanetLimbUniforms: { intensity: { value: number } } | null = null;
   private homePlanetAtmoUniforms: { intensity: { value: number } } | null = null;
   private skyStarUniforms: { time: { value: number } } | null = null;
@@ -231,10 +232,11 @@ export class GameView {
 
     const env = buildBasinEnvironment();
     this.terrain = env.terrain;
+    this.riftUniforms = env.riftUniforms;
     this.homePlanetCloudUniforms = env.cloudUniforms;
     this.homePlanetLimbUniforms = env.limbUniforms;
     this.homePlanetAtmoUniforms = env.atmoUniforms;
-    this.scene.add(this.terrain);
+    this.scene.add(this.terrain, env.riftAtmosphere);
     requestAnimationFrame(() => {
       this.scene.add(env.rocks);
       requestAnimationFrame(() => {
@@ -1158,6 +1160,9 @@ export class GameView {
       this.camera.position.y - hpC.y,
       this.camera.position.z - hpC.z,
     );
+    if (this.riftUniforms) {
+      this.riftUniforms.time.value = t;
+    }
     if (this.homePlanetCloudUniforms) {
       this.homePlanetCloudUniforms.time.value = t;
       const camAlt = Math.max(0, homeRadialDist - (HOME_PLANET_SPHERE.radius + 95));
