@@ -134,6 +134,8 @@ test("home planet spherical relief produces genuine 3D topography and seamless n
     assert.ok(Math.abs(r - expected) < 0.05, "globe vertex radius must match homeSphereRadiusAt");
   }
   assert.ok(meshMaxR - meshMinR > 90, `expected >90m vertical relief on rendered globe, got ${meshMaxR - meshMinR}`);
+  assert.ok(env.terrain.geometry.getAttribute("aRiftGlow"), "home terrain must expose geothermal rift glow attribute");
+  assert.ok(env.riftAtmosphere.getObjectByName("rift-geothermal-mist"), "home terrain must mount canyon geothermal mist");
 });
 
 test("minimal HUD removes objective and vitals cards while retaining speed, XYZ, physics telemetry, and weapon selectors", () => {
