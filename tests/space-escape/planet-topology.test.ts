@@ -25,7 +25,6 @@ import {
   type PlanetPoiKind,
 } from "../../frontend/space-escape/shared/planet-topology";
 import { initPhysics } from "../../frontend/space-escape/shared/physics";
-import { resolveNpcGenome } from "../../frontend/space-escape/shared/npc-genome";
 import { Simulation } from "../../frontend/space-escape/shared/simulation";
 import { idleInput } from "../../frontend/space-escape/shared/types";
 import { buildProceduralPlanetMaterial } from "../../frontend/space-escape/src/celestial-visuals";
@@ -190,21 +189,8 @@ test("pressing E scans planetary ecological POIs, updates discoveries, refills f
   assert.ok(p.fuel >= 55, `scanning ecological POI should grant fuel boost, got ${p.fuel}`);
   assert.deepEqual(planetDiscoveryStats(exo.id, 2026, snap.discoveries), { found: 1, total: pois.length });
 
-  // If an unscanned procedural wildlife herd member stands next to this POI, prompt prioritizes the bio-scan;
-  // once local wildlife taxa are cataloged too, standing by the POI displays its "已收录" state.
   const promptAfter = computeInteractionPrompt(snap, p);
-  if (promptAfter.label.includes("扫描生物")) {
-    for (const npc of snap.npcs) {
-      if (npc.planet === exo.id) {
-        const bioKey = `bio:${resolveNpcGenome(npc, 2026).taxonId}`;
-        if (!sim.s.discoveries.includes(bioKey)) sim.s.discoveries.push(bioKey);
-      }
-    }
-    const promptAllScanned = computeInteractionPrompt(sim.snapshot(), p);
-    assert.ok(promptAllScanned.label.includes("已收录"), `expected discovered label, got "${promptAllScanned.label}"`);
-  } else {
-    assert.ok(promptAfter.label.includes("已收录"), `expected discovered label, got "${promptAfter.label}"`);
-  }
+  assert.ok(promptAfter.label.includes("已收录"), `expected discovered label, got "${promptAfter.label}"`);
 
   // Also record a home_globe discovery and confirm setCosmosSeed clears exo_* but preserves home_globe
   const homePoi = getPlanetPois(HOME_GLOBE_ID, 2026)[0];

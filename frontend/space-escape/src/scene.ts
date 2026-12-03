@@ -42,7 +42,6 @@ import {
   glowMaterial,
 } from "./world-environment";
 import { AvatarSystem } from "./avatar-system";
-import { NpcRenderer } from "./npc-renderer";
 import { PlanetPoiRenderer } from "./planet-poi-renderer";
 import { getActiveCosmosSeed } from "../shared/celestial";
 import type { PlanetPoiKind } from "../shared/planet-topology";
@@ -145,7 +144,6 @@ export class GameView {
   private flightShake = 0;
   private compiling = false;
   private avatarSystem: AvatarSystem;
-  npcRenderer: NpcRenderer;
   poiRenderer: PlanetPoiRenderer;
   private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
 
@@ -227,16 +225,6 @@ export class GameView {
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
-    this.npcRenderer = new NpcRenderer(
-      this.scene,
-      (p, n, c, s) => this.burst(p, n, c, s),
-      (origin, target) => {
-        this.adventure.spawnNpcProjectile(origin, target);
-        if (Math.hypot(this.camera.position.x - origin.x, this.camera.position.z - origin.z) < 100) {
-          this.sound("enemy");
-        }
-      },
-    );
     this.poiRenderer = new PlanetPoiRenderer(this.scene);
 
     this.buildSky();
@@ -763,9 +751,6 @@ export class GameView {
       "portal-undo": [670, 230, 0.19],
       "portal-transit": [440, 1220, 0.31],
       grapple: [280, 1100, 0.32],
-      kill: [160, 32, 0.65],
-      hurt: [110, 42, 0.35],
-      enemy: [340, 70, 0.22],
       shutter: [1600, 380, 0.09],
       trick: [440 * pitch, 880 * pitch, 0.22],
     };
@@ -1293,19 +1278,12 @@ export class GameView {
       t,
       worldTime,
     });
-    if (this.astronaut.children.length > 0 && !this.interplanetary.speciesTemplates.has("explorer")) {
-      this.interplanetary.speciesTemplates.set("explorer", this.astronaut);
-    }
     const viewerPos = me || {
       x: this.camera.position.x,
       y: this.camera.position.y,
       z: this.camera.position.z,
     };
     const activeSeed = s?.seed ?? getActiveCosmosSeed();
-    this.npcRenderer.update(s?.npcs, this.interplanetary.speciesTemplates, dt, worldTime, {
-      cosmosSeed: activeSeed,
-      viewer: { pos: viewerPos, planet: me?.planet ?? null },
-    });
     if (this.interplanetary.mineralTemplate && !this.poiTemplates.has("mineral_grove")) {
       this.poiTemplates.set("mineral_grove", this.interplanetary.mineralTemplate);
     }
@@ -1445,16 +1423,6 @@ export class GameView {
     s.beacons.forEach((b) => dot(b, b.active ? "#b0f5ff" : "#eabf83", 3));
     dot(s.adventure.ship, "#d1e3dc", 5);
     dot(missionObjective(s, me).p, "#ffe1a6", 5);
-    const npcColor = {
-      friendly: "#6ee7b7",
-      curious: "#7dd3fc",
-      indifferent: "#cbd5e1",
-      skittish: "#fde68a",
-      hostile: "#f28d78",
-    } as const;
-    (s.npcs ?? [])
-      .filter((n) => n.planet === null && (n.hp ?? 1) > 0 && n.state !== "dead")
-      .forEach((n) => dot(n, npcColor[n.disposition ?? "friendly"], 2.2));
     s.markers.forEach((m) => dot(m, "#ffc97f", 3));
     s.players.forEach((p) =>
       dot(p, p.id === me.id ? "#ffffff" : `#${COLORS[p.color].toString(16)}`, 3),

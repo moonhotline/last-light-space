@@ -18,10 +18,8 @@ import {
   syncCosmosSeed,
 } from "../../frontend/space-escape/shared/celestial";
 import { groundAt } from "../../frontend/space-escape/shared/map";
-import { EcosystemController } from "../../frontend/space-escape/shared/npc-ecosystem";
 import { idleInput } from "../../frontend/space-escape/shared/types";
 import { computeCelestialAlignment } from "../../frontend/space-escape/src/interplanetary";
-import { NpcRenderer } from "../../frontend/space-escape/src/npc-renderer";
 
 await initPhysics();
 
@@ -262,92 +260,23 @@ test("fighter auto-recall (KeyY) works outside Kepler basin on home globe and on
   );
 });
 
-test("guard drone GLB is deleted; unified EcosystemController covers all 5 dispositions, outer home globe, and kill bursts", (t) => {
-  const dronePath = resolve("frontend/space-escape/public/assets/drone.glb");
-  assert.equal(existsSync(dronePath), false, "guard drone asset drone.glb must be deleted");
-
-  const c1 = new EcosystemController(7749);
-  const c2 = new EcosystemController(7749);
-  const c3 = new EcosystemController(99123);
-  t.after(() => syncCosmosSeed(DEFAULT_COSMOS_SEED));
-
-  assert.deepEqual(c1.activeNpcs(), c2.activeNpcs(), "same cosmos seed must generate identical NPC ecosystem");
-  assert.notEqual(
-    `${c1.activeNpcs()[0].name}:${c1.activeNpcs()[0].x}`,
-    `${c3.activeNpcs()[0].name}:${c3.activeNpcs()[0].x}`,
-    "different seeds must vary NPCs",
-  );
-
-  const allNpcs = c1.tick(1 / 30, 500, []);
-  const dispositions = new Set(allNpcs.map((n) => n.disposition));
-  for (const d of ["friendly", "curious", "indifferent", "skittish", "hostile"] as const) {
-    assert.ok(dispositions.has(d), `missing disposition: ${d}`);
+test("legacy enemy models, armed alien NPCs, and orphaned skybox/corridor bloat are permanently deleted", () => {
+  const deletedPaths = [
+    "frontend/space-escape/public/assets/drone.glb",
+    "frontend/space-escape/public/assets/models/alien1",
+    "frontend/space-escape/public/assets/models/alien2",
+    "frontend/space-escape/public/assets/models/blerk",
+    "frontend/space-escape/public/assets/models/corridor",
+    "frontend/space-escape/public/assets/models/cave",
+    "frontend/space-escape/public/assets/models/sky",
+    "frontend/space-escape/shared/npc-ecosystem.ts",
+    "frontend/space-escape/shared/npc-ai.ts",
+    "frontend/space-escape/src/npc-renderer.ts",
+  ];
+  for (const rel of deletedPaths) {
+    assert.equal(existsSync(resolve(rel)), false, `expected ${rel} to be deleted`);
   }
-  assert.ok(allNpcs.some((n) => n.planet === null), "expected basin NPCs");
-  assert.ok(allNpcs.some((n) => n.planet === HOME_GLOBE_ID), "expected outer home-globe NPCs");
-  assert.ok(allNpcs.some((n) => n.planet === "exo_1"), "expected seeded exoplanet NPCs");
-
-  const allowedSpecies = new Set(["blerk", "alien1", "alien2", "explorer"]);
-  for (const npc of allNpcs) {
-    assert.ok(allowedSpecies.has(npc.species), `invalid NPC species: ${npc.species}`);
-  }
-
-  // Verify NpcRenderer fires kill burst on defeat and aligns outer home_globe NPCs radially
-  const scene = new THREE.Scene();
-  const bursts: { count: number }[] = [];
-  const renderer = new NpcRenderer(scene, (_p, count) => bursts.push({ count }));
-  const emptyTemplates = new Map<string, THREE.Group>();
-  renderer.update(allNpcs, emptyTemplates, 1 / 30, 1);
-
-  const globeNpc = allNpcs.find((n) => n.planet === HOME_GLOBE_ID)!;
-  const globeEntry = renderer.entries.get(globeNpc.id)!;
-  const hc = HOME_PLANET_SPHERE.center;
-  const expectedUp = new THREE.Vector3(globeNpc.x - hc.x, globeNpc.y - hc.y, globeNpc.z - hc.z).normalize();
-  const actualUp = new THREE.Vector3(0, 1, 0).applyQuaternion(globeEntry.root.quaternion);
-  assert.ok(actualUp.dot(expectedUp) > 0.999, "outer home_globe NPC must align radially with planet normal");
-
-  const victim = allNpcs[0];
-  victim.hp = 0;
-  victim.state = "dead";
-  victim.hitId = (victim.hitId ?? 0) + 1;
-  renderer.update(allNpcs, emptyTemplates, 1 / 30, 2);
-  assert.ok(bursts.some((b) => b.count === 36), "killing an NPC must trigger the 36-particle kill burst");
-  assert.equal(renderer.entries.has(victim.id), false, "dead NPC must be removed and disposed");
-  renderer.dispose();
-});
-
-test("ecosystem NPCs exhibit distinct disposition behaviors (friendly follow, indifferent wander, skittish flee)", (t) => {
   const sim = new Simulation(2026);
-  t.after(() => {
-    sim.dispose();
-    syncCosmosSeed(DEFAULT_COSMOS_SEED);
-  });
-  const p = sim.add("observer");
-  sim.start(p.id);
-  const friendly = sim.s.npcs.find((n) => n.planet === null && n.disposition === "friendly")!;
-  const indifferent = sim.s.npcs.find((n) => n.planet === null && n.disposition === "indifferent")!;
-  const skittish = sim.s.npcs.find((n) => n.planet === null && n.disposition === "skittish")!;
-  assert.ok(friendly && indifferent && skittish);
-
-  Object.assign(p, { x: 20, z: 220, y: groundAt(20, 220) + 0.85, planet: null, grounded: true });
-  Object.assign(friendly, { x: 40, z: 220, y: groundAt(40, 220) });
-  Object.assign(indifferent, { x: 28, z: 228, y: groundAt(28, 228) });
-  Object.assign(skittish, { x: 26, z: 214, y: groundAt(26, 214) });
-  sim.physics.reset(p.id, p);
-
-  const skittishStartDist = Math.hypot(skittish.x - p.x, skittish.z - p.z);
-  let skittishFled = false;
-  for (let i = 0; i < 45; i++) {
-    sim.tick();
-    if (skittish.state === "flee") skittishFled = true;
-  }
-
-  assert.equal(friendly.state, "follow", "friendly NPC should follow nearby player");
-  assert.notEqual(indifferent.state, "follow", "indifferent NPC must not follow player");
-  assert.notEqual(indifferent.state, "flee", "indifferent NPC must not flee unprovoked");
-  assert.equal(skittishFled, true, "skittish NPC should enter flee state when player approaches");
-  assert.ok(
-    Math.hypot(skittish.x - p.x, skittish.z - p.z) > skittishStartDist + 2,
-    "skittish NPC must actually move away from player",
-  );
+  assert.equal("npcs" in sim.s, false, "Snapshot must not expose legacy enemy/NPC array");
+  sim.dispose();
 });

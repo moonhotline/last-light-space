@@ -533,14 +533,15 @@ function toggleHoverboard() {
 
 function makeInput(): Input {
   const active = !panel && !reconnecting;
+  const aboard = (me?.seat ?? -1) >= 0;
   const input: Input = {
     seq: ++sequence,
     portalAction: active ? portalActions.shift() : undefined,
     portalTransit: me?.portalTransit ?? 0,
     warpUntil: state?.adventure.ship.warpUntil ?? 0,
     forward: active
-      ? Number(keys.has("KeyW") || keys.has("ArrowUp")) -
-        Number(keys.has("KeyS") || keys.has("ArrowDown"))
+      ? Number(keys.has("KeyW") || (!aboard && keys.has("ArrowUp"))) -
+        Number(keys.has("KeyS") || (!aboard && keys.has("ArrowDown")))
       : 0,
     side: active ? Number(keys.has("KeyD")) - Number(keys.has("KeyA")) : 0,
     yaw,
@@ -570,17 +571,22 @@ function makeInput(): Input {
 function step() {
   if (!state || state.phase === "lobby" || !me || reconnecting) return;
   if (!panel) {
+    const aboard = me.seat >= 0;
     yaw +=
       (Number(keys.has("ArrowLeft") || keys.has("KeyJ")) -
         Number(keys.has("ArrowRight") || keys.has("KeyL"))) *
       DT *
       1.5;
+    const arrowPitch = aboard
+      ? (Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"))) * 1.4
+      : 0;
     const pitchDelta =
-      (Number(keys.has("KeyI")) -
-        Number(keys.has("ArrowDown") && !keys.has("KeyS")) -
+      (arrowPitch +
+        Number(keys.has("KeyI")) -
         (keys.has("KeyK") ? 3.0 : 0)) *
       DT;
-    pitch = Math.max(-1.3, Math.min(1.3, pitch + pitchDelta));
+    const maxPitchLimit = aboard ? 0.82 : 1.3;
+    pitch = Math.max(-maxPitchLimit, Math.min(maxPitchLimit, pitch + pitchDelta));
   }
   if (playerReloadTime > 0) {
     playerReloadTime = Math.max(0, playerReloadTime - DT);
@@ -599,19 +605,11 @@ function step() {
   if (sim) {
     if (panel) return;
     const input = makeInput();
-    const guideFollowing = view.interplanetary.guideDialogue(me, input.interact);
-    if (guideFollowing !== null) {
-      notice(guideFollowing ? "Blerk 已加入队伍" : "Blerk 暂时停留在原地");
-    }
     sim.input(me.id, input);
     sim.tick();
     receive(sim.snapshot());
   } else if (room && predicted && prediction) {
     const i = makeInput();
-    const guideFollowing = view.interplanetary.guideDialogue(me, i.interact);
-    if (guideFollowing !== null) {
-      notice(guideFollowing ? "Blerk 已加入队伍" : "Blerk 暂时停留在原地");
-    }
     room.send("input", i);
     pending.push(i);
     if (pending.length > 120) {

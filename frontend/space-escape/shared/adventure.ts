@@ -26,8 +26,6 @@ import { groundAt, distance3, distance, HALF, clamp, isInHomeBasin, type Vec } f
 import { HOME_PLANET_SPHERE, SHIP_COLLIDER_SPECS } from "./colliders";
 import { HOME_GLOBE_ID, homeSphereRadiusAt, isOnHomeNorthCap } from "./home-planet";
 import { POI_SCAN_RADIUS, findNearestPlanetPoi, planetDiscoveryStats } from "./planet-topology";
-import { NPC_BIO_SCAN_RADIUS, findNearestScannableNpc, hitEcosystemNpc, npcCenterPoint } from "./npc-ecosystem";
-import { resolveNpcGenome } from "./npc-genome";
 import {
   HOME_KARMAN_ALTITUDE,
   HOME_SCALE_HEIGHT,
@@ -132,53 +130,31 @@ export function tool(sim: SimulationHost, p: Player) {
     y: e.y + direction.y * 65,
     z: e.z + direction.z * 65,
   };
-  const targets = [
-    ...(sim.s.npcs ?? [])
-      .filter((npc) => {
-        if (
-          (npc.hp ?? 1) <= 0 ||
-          npc.state === "dead" ||
-          (npc.planet ?? null) !== (p.planet ?? null)
-        ) {
-          return false;
-        }
-        const center = npcCenterPoint(npc, 1.1);
-        return distance3(e, center) < 65 && towards(p, center);
-      })
-      .map((npc) => ({
-        type: "npc" as const,
-        target: npcCenterPoint(npc, 1.1),
-        npc,
-      })),
-    ...a.nodes
-      .filter(
-        (n) => n.readyAt <= sim.s.time && distance3(e, n) < 11 && towards(p, n),
-      )
-      .map((n) => ({ type: "node" as const, target: n, node: n })),
-  ].sort((x, y) => distance3(e, x.target) - distance3(e, y.target));
+  const targets = a.nodes
+    .filter(
+      (n) => n.readyAt <= sim.s.time && distance3(e, n) < 11 && towards(p, n),
+    )
+    .map((n) => ({ type: "node" as const, target: n, node: n }))
+    .sort((x, y) => distance3(e, x.target) - distance3(e, y.target));
   const hit = targets.find((t) => sim.physics.visible(e, t.target));
   if (!hit) return;
   p.shotImpact = true;
   p.shotEnd = { x: hit.target.x, y: hit.target.y, z: hit.target.z };
-  if (hit.type === "npc") {
-    hitEcosystemNpc(sim, p, hit.npc, 25);
-  } else {
-    const n = a.nodes[hit.node.id];
-    n.hp--;
-    n.hitId++;
-    p.hitKind = "mine";
-    if (n.hp <= 0) {
-      if (p.inventory[n.item] + n.amount > 99) {
-        n.hp = 1;
-        sim.emit("物品堆叠已满 · 将材料送回飞船");
-        return;
-      }
-      p.inventory[n.item] += n.amount;
-      n.readyAt = sim.s.time + (n.item === "core" ? 1e9 : 90);
-      n.hp = RESOURCE_SITES[n.id].hp;
-      p.hitKind = "collect";
-      sim.emit(`${ITEMS[n.item].name} +${n.amount} · Tab 查看物品栏`);
+  const n = a.nodes[hit.node.id];
+  n.hp--;
+  n.hitId++;
+  p.hitKind = "mine";
+  if (n.hp <= 0) {
+    if (p.inventory[n.item] + n.amount > 99) {
+      n.hp = 1;
+      sim.emit("物品堆叠已满 · 将材料送回飞船");
+      return;
     }
+    p.inventory[n.item] += n.amount;
+    n.readyAt = sim.s.time + (n.item === "core" ? 1e9 : 90);
+    n.hp = RESOURCE_SITES[n.id].hp;
+    p.hitKind = "collect";
+    sim.emit(`${ITEMS[n.item].name} +${n.amount} · Tab 查看物品栏`);
   }
 }
 type BoardingPlayer = Vec & { planet?: string | null };
@@ -422,24 +398,9 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
     return;
   }
 
-  const bioHit = findNearestScannableNpc(p, sim.s.npcs, NPC_BIO_SCAN_RADIUS);
-  const bioGenome = bioHit ? resolveNpcGenome(bioHit.npc, sim.s.seed) : null;
-  const bioKey = bioGenome ? `bio:${bioGenome.taxonId}` : "";
-  const bioNew = Boolean(bioGenome && !discoveries.includes(bioKey));
-  if (bioGenome && bioNew) {
-    discoveries.push(bioKey);
-    p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 15);
-    sim.emit(`已收录物种 ${bioGenome.speciesName} · ${bioGenome.dietLabel} · ${bioGenome.adaptationNote}`);
-    return;
-  }
-
   if (poiHit) {
     const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
     sim.emit(`已收录 ${poiHit.poi.name} (${stats.found}/${stats.total})`);
-    return;
-  }
-  if (bioGenome) {
-    sim.emit(`已收录物种 ${bioGenome.speciesName} · ${bioGenome.adaptationNote}`);
   }
 }
 interface FlightTuning {
@@ -463,13 +424,13 @@ interface FlightTuning {
 const FLIGHT_TUNING: Record<SpaceshipKind, FlightTuning> = {
   light_fighter: {
     turnRate: 1.8, turnResponse: 12, maxBank: 0.52, rollResponse: 12,
-    maxPitch: 0.36, pitchResponse: 8.5, lateralAssist: 1.65,
+    maxPitch: 0.82, pitchResponse: 8.5, lateralAssist: 1.65,
     acceleration: 48, drag: 0.28, boostDrag: 0.16, surfaceSpeed: 98, surfaceBoost: SHIP_MAX_SPEED,
     cruiseSpeed: 285, cruiseBoost: SHIP_MAX_SPEED, climbForce: 150,
   },
   intergalactic: {
     turnRate: 0.8, turnResponse: 4, maxBank: 0.4, rollResponse: 5,
-    maxPitch: 0.22, pitchResponse: 4.5, lateralAssist: 0.85,
+    maxPitch: 0.62, pitchResponse: 4.5, lateralAssist: 0.85,
     acceleration: 25, drag: 0.11, boostDrag: 0.11, surfaceSpeed: 66, surfaceBoost: SHIP_MAX_SPEED,
     cruiseSpeed: 265, cruiseBoost: SHIP_MAX_SPEED, climbForce: 112.5,
   },
@@ -556,16 +517,15 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     const previousSpeed = tangent.length();
     const isClimbing = (i.jump || i.jet) && !!pilot;
 
-    // Three-axis pitch attitude coupled to climb, dive/brake, boost lift, and subtle mouse pitch trim
-    const mousePitchTrim = pilot && !s.grounded ? clamp(i.pitch, -0.65, 0.65) * 0.24 : 0;
+    // Three-axis pitch attitude: direct pilot pitch (ArrowUp/ArrowDown or look pitch) + climb/dive assist
+    const pilotPitchInput = pilot && !s.grounded ? clamp(i.pitch, -tuning.maxPitch, tuning.maxPitch) : 0;
     const targetPitch = s.grounded
       ? 0
       : clamp(
-          (isClimbing ? tuning.maxPitch * 0.62 : 0) -
-            (i.brake ? tuning.maxPitch * 0.48 : 0) +
-            (boosting ? 0.055 : 0) +
-            clamp(radialSpeed / 130, -0.25, 0.25) * 0.42 +
-            mousePitchTrim,
+          pilotPitchInput +
+            (isClimbing ? tuning.maxPitch * 0.32 : 0) -
+            (i.brake ? tuning.maxPitch * 0.28 : 0) +
+            (boosting ? 0.04 : 0),
           -tuning.maxPitch,
           tuning.maxPitch,
         );
@@ -660,8 +620,12 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
       tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
     }
+    const pitchLift =
+      pilot && !s.grounded && !i.brake && Math.abs(forward) > 0.05 && Math.abs(s.pitch ?? 0) > 0.02
+        ? Math.sin(s.pitch ?? 0) * forward * acceleration * 0.85
+        : 0;
     let radial = radialSpeed * Math.exp(-vyDamping * DT) +
-      (climbForce - descentForce - (frame.capture || radialHomeNormal ? 0 : gravity)) * DT;
+      (climbForce + pitchLift - descentForce - (frame.capture || radialHomeNormal ? 0 : gravity)) * DT;
 
     // Gentle low-altitude ground-effect cushion when settling without forced brake dive
     if (!inDeepSpace && !frame.capture && !radialHomeNormal && !isClimbing && !i.brake && radial < -5) {

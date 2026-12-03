@@ -1,10 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import {
   SOLAR_SYSTEM,
   MINERAL_SAMPLES,
-  ALIEN_ROSTER,
   celestialCapture,
   getActiveCosmosSeed,
   geodesicArcDistance,
@@ -29,12 +27,10 @@ import {
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { exoplanetRelief } from "../shared/cosmos-genesis";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, homeSphereRadiusAt } from "../shared/home-planet";
-import { CAVE_POS, MINERAL_OUTCROPS } from "../shared/colliders";
+import { MINERAL_OUTCROPS } from "../shared/colliders";
 import { groundAt, isInHomeBasin } from "../shared/map";
 import type { AdventureShip } from "../shared/types";
 import {
-  ALIEN1_POS,
-  ALIEN2_POS,
   MINERALS_POS,
   SPAWN_FLEET,
 } from "../shared/adventure-data";
@@ -378,8 +374,6 @@ export class InterplanetarySystem {
   shipMeshes: Map<SpaceshipKind, THREE.Group> = new Map();
   fighterModel: THREE.Group | null = null;
   intergalacticModel: THREE.Group | null = null;
-  alien1Model: THREE.Group | null = null;
-  alien2Model: THREE.Group | null = null;
   mineralsModel: THREE.Group | null = null;
   private adventureShip: THREE.Group | null = null;
 
@@ -395,47 +389,14 @@ export class InterplanetarySystem {
   mineralNodes: THREE.Group = new THREE.Group();
   assetLibrary: THREE.Group = new THREE.Group();
   downloadedAssets = new Map<string, THREE.Group>();
-  /** Pristine un-mutated species clones reserved exclusively for ecosystem NPC instancing. */
-  speciesTemplates = new Map<string, THREE.Group>();
   /** Pristine mineral cluster clone reserved for planetary ecological POI rendering. */
   mineralTemplate: THREE.Group | null = null;
   assetErrors: string[] = [];
-  guideModel: THREE.Group | null = null;
-  guideFollowing = false;
-  guideHoverboard: THREE.Group | null = null;
-  guideInteractHeld = false;
-  guideMixer: THREE.AnimationMixer | null = null;
-  guideActions: Record<"idle" | "run" | "shoot", THREE.AnimationAction | null> = { idle: null, run: null, shoot: null };
-  guideState: "idle" | "run" | "shoot" = "idle";
-  guideShootTimer = 0;
-  caveModel: THREE.Group | null = null;
-  skyModel: THREE.Group | null = null;
-  solarModel: THREE.Group | null = null;
   mercuryOrbitEntered = false; // Legacy status for Mercury-specific consumers
   private capturedPlanet: string | null = null;
   private renderedCosmosSeed = getActiveCosmosSeed();
 
   onModelLoaded?: () => void;
-
-  attachBlerkHoverboard(): THREE.Group | null {
-    if (!this.guideModel) return null;
-    const existing = this.guideModel.getObjectByName("blerk-hoverboard");
-    if (existing) {
-      this.guideHoverboard = existing as THREE.Group;
-      return this.guideHoverboard;
-    }
-
-    const asset = this.downloadedAssets.get("hoverboard");
-    if (!asset) return null;
-    const board = asset.clone(true);
-    board.name = "blerk-hoverboard";
-
-    board.position.set(0, 0.05, 0);
-    board.visible = false;
-    this.guideModel.add(board);
-    this.guideHoverboard = board;
-    return board;
-  }
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.scene = scene;
@@ -455,18 +416,6 @@ export class InterplanetarySystem {
     }
     this.fighterModel = this.shipMeshes.get("light_fighter")!;
     this.intergalacticModel = this.shipMeshes.get("intergalactic")!;
-
-    this.alien1Model = new THREE.Group();
-    this.alien1Model.position.set(ALIEN1_POS.x, ALIEN1_POS.y, ALIEN1_POS.z);
-    this.alien1Model.rotation.set(0, 1.2, 0);
-    this.alien1Model.visible = true;
-    this.scene.add(this.alien1Model);
-
-    this.alien2Model = new THREE.Group();
-    this.alien2Model.position.set(ALIEN2_POS.x, ALIEN2_POS.y, ALIEN2_POS.z);
-    this.alien2Model.rotation.set(0, -0.8, 0);
-    this.alien2Model.visible = true;
-    this.scene.add(this.alien2Model);
 
     this.mineralsModel = new THREE.Group();
     this.mineralsModel.position.set(MINERALS_POS.x, MINERALS_POS.y, MINERALS_POS.z);
@@ -752,18 +701,6 @@ export class InterplanetarySystem {
   switchShip(kind: SpaceshipKind) {
     this.activeShip = this.shipState ? this.shipState.kind ?? "light_fighter" : kind;
   }
-  guideDialogue(player: { x: number; y: number; z: number }, pressed: boolean) {
-    const guide = this.guideModel;
-    const near = guide && Math.hypot(
-      player.x - guide.position.x,
-      player.y - guide.position.y,
-      player.z - guide.position.z,
-    ) < 8;
-    const toggled = pressed && !this.guideInteractHeld && !!near;
-    this.guideInteractHeld = pressed;
-    if (toggled) this.guideFollowing = !this.guideFollowing;
-    return toggled ? this.guideFollowing : null;
-  }
   private parkShip(kind: SpaceshipKind, model: THREE.Group) {
     const spawn = SPAWN_FLEET[kind];
     alignShipToGround(model, spawn.position.x, spawn.position.z,
@@ -878,78 +815,6 @@ export class InterplanetarySystem {
         }
       }
     }
-    // Leave visibility to gameplay. Three.js culls each mesh with current render matrices.
-    if (this.guideMixer) {
-      this.guideMixer.update(dt);
-    }
-    if (this.guideModel) {
-      let desiredState: "idle" | "run" | "shoot" = "idle";
-      const dx = shipPos.x - this.guideModel.position.x;
-      const dz = shipPos.z - this.guideModel.position.z;
-      const distanceToPlayer = Math.hypot(dx, dz);
-
-      // Enemy check: alien predators or combat encounters
-      const alien1 = this.alien1Model || this.downloadedAssets.get("alien1");
-      const alien2 = this.alien2Model || this.downloadedAssets.get("alien2");
-      let nearEnemy = false;
-      let enemyTarget: THREE.Vector3 | null = null;
-      for (const enemy of [alien1, alien2]) {
-        if (enemy && enemy.visible && enemy.userData.isHostile) {
-          const eDist = Math.hypot(
-            enemy.position.x - this.guideModel.position.x,
-            enemy.position.z - this.guideModel.position.z
-          );
-          if (eDist < 25) {
-            nearEnemy = true;
-            enemyTarget = enemy.position;
-            break;
-          }
-        }
-      }
-
-      if (nearEnemy && enemyTarget) {
-        // Combat state: turn towards enemy and shoot
-        desiredState = "shoot";
-        const aimAngle = Math.atan2(
-          enemyTarget.x - this.guideModel.position.x,
-          enemyTarget.z - this.guideModel.position.z
-        );
-        this.guideModel.rotation.y = THREE.MathUtils.damp(this.guideModel.rotation.y, aimAngle, 10, dt);
-      } else if (this.guideFollowing && distanceToPlayer > 4) {
-        // Patrol & follow running state
-        desiredState = "run";
-        const step = Math.min(distanceToPlayer - 3, dt * 7);
-        this.guideModel.position.x += (dx / Math.max(distanceToPlayer, 0.001)) * step;
-        this.guideModel.position.z += (dz / Math.max(distanceToPlayer, 0.001)) * step;
-        const moveAngle = Math.atan2(dx, dz);
-        this.guideModel.rotation.y = THREE.MathUtils.damp(this.guideModel.rotation.y, moveAngle, 10, dt);
-      } else {
-        // Idle standby state
-        desiredState = "idle";
-      }
-
-      this.guideModel.position.y =
-        groundAt(this.guideModel.position.x, this.guideModel.position.z) +
-        (desiredState === "run" ? 1.4 : 1.1);
-      if (this.guideHoverboard) {
-        this.guideHoverboard.visible = desiredState === "run";
-      }
-
-      // Cross-fade state machine transitions
-      if (this.guideState !== desiredState && this.guideActions[desiredState]) {
-        const currentAction = this.guideActions[this.guideState];
-        const nextAction = this.guideActions[desiredState];
-        if (currentAction && nextAction) {
-          currentAction.fadeOut(0.2);
-          nextAction.reset().fadeIn(0.2).play();
-          this.guideState = desiredState;
-        }
-      }
-    }
-    if (this.caveModel) this.caveModel.visible = true;
-    if (this.skyModel) this.skyModel.visible = this.flightMode === "cruise";
-    if (this.solarModel) this.solarModel.visible = this.flightMode === "cruise";
-
     // Mineral clusters crystal oscillation
     this.mineralNodes.children.forEach((c, idx) => {
       c.rotation.y += 0.4 * dt * (idx % 2 === 0 ? 1 : -1);
@@ -1020,112 +885,13 @@ export class InterplanetarySystem {
     for (const [id, key, url] of [
       ["mercury", "mercury", "/assets/models/mercury/scene.gltf"],
       ["kepler", "kepler_surface", "/assets/models/stylized_planet/scene.gltf"],
-      ["stylized", "stylized_planet", "/assets/models/stylized_planet/scene.gltf"],
       ["earth", "earth", "/assets/models/earth/scene.gltf"],
     ] as const) {
       await replacePlanet(id, key, url);
     }
 
-    for (const [key, url, size] of [
-      ["cave", "/assets/models/cave/scene.gltf", 40],
-      ["sky", "/assets/models/sky/scene.gltf", 40],
-      ["solar_system", "/assets/models/solar_system/scene.gltf", 80],
-    ] as const) {
-      const model = await loadModel(key, url, size);
-      if (model) {
-        clean3DEntityText(model);
-      }
-    }
     await loadModel("hoverboard", "/assets/models/hoverboard/scene.gltf", 1.35);
     await Promise.allSettled([
-      loadModel("blerk", "/assets/models/blerk/scene-web.glb", 2.2).then((template) => {
-        if (template) {
-          this.speciesTemplates.set("blerk", SkeletonUtils.clone(template) as THREE.Group);
-          const model = SkeletonUtils.clone(template) as THREE.Group;
-          model.position.set(8, groundAt(8, 335) + 1.1, 335);
-          this.guideModel = model;
-          this.scene.add(model);
-
-          // Setup Cleck/Blerk skeletal animation clips (Idle, Run, Shoot)
-          const mixer = new THREE.AnimationMixer(model);
-          this.guideMixer = mixer;
-
-          // Target existing or child groups for keyframe tracks
-          const trackTarget = model.children[0]?.name || "";
-          const prefix = trackTarget ? `${trackTarget}.` : "";
-
-          // 1. Idle clip: subtle breathing and posture swaying
-          const idleTrackPos = new THREE.VectorKeyframeTrack(
-            `${prefix}position`,
-            [0, 1.2, 2.4],
-            [0, 0, 0,  0, 0.04, 0,  0, 0, 0]
-          );
-          const idleTrackRot = new THREE.QuaternionKeyframeTrack(
-            `${prefix}quaternion`,
-            [0, 1.2, 2.4],
-            [0, 0, 0, 1,  0, 0.035, 0, 0.999,  0, 0, 0, 1]
-          );
-          const idleClip = new THREE.AnimationClip("Idle", 2.4, [idleTrackPos, idleTrackRot]);
-
-          // 2. Run clip: energetic patrol movement with stride bounce
-          const runTrackPos = new THREE.VectorKeyframeTrack(
-            `${prefix}position`,
-            [0, 0.25, 0.5, 0.75, 1.0],
-            [0, 0, 0,  0, 0.12, 0,  0, 0, 0,  0, 0.12, 0,  0, 0, 0]
-          );
-          const runTrackRot = new THREE.QuaternionKeyframeTrack(
-            `${prefix}quaternion`,
-            [0, 0.25, 0.5, 0.75, 1.0],
-            [
-              0, 0, 0.06, 0.998,
-              0.04, 0, 0, 0.999,
-              0, 0, -0.06, 0.998,
-              0.04, 0, 0, 0.999,
-              0, 0, 0.06, 0.998,
-            ]
-          );
-          const runClip = new THREE.AnimationClip("Run", 1.0, [runTrackPos, runTrackRot]);
-
-          // 3. Shoot clip: combat recoil and weapon discharge stance
-          const shootTrackPos = new THREE.VectorKeyframeTrack(
-            `${prefix}position`,
-            [0, 0.08, 0.2, 0.4],
-            [0, 0, 0,  0, 0.02, -0.14,  0, 0.01, -0.05,  0, 0, 0]
-          );
-          const shootTrackRot = new THREE.QuaternionKeyframeTrack(
-            `${prefix}quaternion`,
-            [0, 0.08, 0.2, 0.4],
-            [
-              0, 0, 0, 1,
-              -0.08, 0, 0, 0.997,
-              -0.02, 0, 0, 1.0,
-              0, 0, 0, 1,
-            ]
-          );
-          const shootClip = new THREE.AnimationClip("Shoot", 0.4, [shootTrackPos, shootTrackRot]);
-
-          this.guideActions.idle = mixer.clipAction(idleClip);
-          this.guideActions.run = mixer.clipAction(runClip);
-          this.guideActions.shoot = mixer.clipAction(shootClip);
-          this.attachBlerkHoverboard();
-          this.guideActions.idle.play();
-          this.guideState = "idle";
-        }
-      }),
-      loadModel("alien1", "/assets/models/alien1/scene.gltf", 2.2).then((model) => {
-        if (model) {
-          clean3DEntityText(model);
-          this.speciesTemplates.set("alien1", SkeletonUtils.clone(model) as THREE.Group);
-          if (this.alien1Model) this.alien1Model.add(model);
-        }
-      }),
-      loadModel("alien2", "/assets/models/alien2/scene.gltf", 2.6).then((model) => {
-        if (model) {
-          clean3DEntityText(model);
-          this.speciesTemplates.set("alien2", SkeletonUtils.clone(model) as THREE.Group);
-          if (this.alien2Model) this.alien2Model.add(model);
-        }
-      }),
       loadModel("minerals", "/assets/models/minerals/scene.gltf", 2.5).then((model) => {
         if (model) {
           clean3DEntityText(model);
@@ -1139,22 +905,6 @@ export class InterplanetarySystem {
         }
       }),
     ]);
-    this.caveModel = this.downloadedAssets.get("cave") || null;
-    this.skyModel = this.downloadedAssets.get("sky") || null;
-    this.solarModel = this.downloadedAssets.get("solar_system") || null;
-    if (this.caveModel) {
-      this.caveModel.position.set(CAVE_POS.x, CAVE_POS.y, CAVE_POS.z);
-      this.caveModel.visible = true;
-      this.scene.add(this.caveModel);
-    }
-    if (this.skyModel) {
-      this.skyModel.position.copy(SOLAR_SYSTEM.kepler.position);
-      this.scene.add(this.skyModel);
-    }
-    if (this.solarModel) {
-      this.solarModel.position.copy(SOLAR_SYSTEM.kepler.position);
-      this.systemGroup.add(this.solarModel);
-    }
     this.onModelLoaded?.();
   }
 }

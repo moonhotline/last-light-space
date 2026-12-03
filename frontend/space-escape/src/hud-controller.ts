@@ -1,13 +1,6 @@
 import * as THREE from "three";
 import { ITEMS, LORE, REPAIR, RESOURCE_SITES, type ItemId } from "../shared/adventure-data";
 import { shipBoardingTarget } from "../shared/adventure";
-import {
-  NPC_BIO_SCAN_RADIUS,
-  dispositionLabelZh,
-  findNearestScannableNpc,
-  npcCenterPoint,
-} from "../shared/npc-ecosystem";
-import { nicheLabelZh, resolveNpcGenome } from "../shared/npc-genome";
 import { sampleAstrophysicsTelemetry } from "../shared/astrophysics";
 import { celestialCapture } from "../shared/celestial";
 import { celestialFlightFrame } from "../shared/celestial-flight";
@@ -75,12 +68,6 @@ export function computeInteractionPrompt(state: Snapshot, me: Player): { label: 
   if (poiHit && !poiDiscovered) {
     return { label: `E · 扫描 ${poiHit.poi.name}`, progress: 0 };
   }
-  const bioHit = findNearestScannableNpc(me, state.npcs, NPC_BIO_SCAN_RADIUS);
-  const bioGenome = bioHit ? resolveNpcGenome(bioHit.npc, state.seed) : null;
-  const bioScanned = Boolean(bioGenome && discoveries.includes(`bio:${bioGenome.taxonId}`));
-  if (bioGenome && !bioScanned) {
-    return { label: `E · 扫描生物 ${bioGenome.speciesName}`, progress: 0 };
-  }
   const node = a.nodes.find((n) => n.readyAt <= state.time && distance3(me, n) < 11);
   if (node) {
     return {
@@ -102,9 +89,6 @@ export function computeInteractionPrompt(state: Snapshot, me: Player): { label: 
   }
   if (poiHit) {
     return { label: `已收录 · ${poiHit.poi.name}`, progress: 1 };
-  }
-  if (bioGenome) {
-    return { label: `已收录物种 · ${bioGenome.speciesName}`, progress: 1 };
   }
   return { label: "", progress: 0 };
 }
@@ -370,7 +354,7 @@ export class HudController {
             if (!point) return [];
             const done = discoveredSet.has(poi.id);
             const label = document.createElement("div");
-            label.className = `enemy-label ${done ? "poi-tag-done" : "poi-tag-open"}`;
+            label.className = `poi-label ${done ? "poi-tag-done" : "poi-tag-open"}`;
             label.style.left = point.x + "px";
             label.style.top = point.y + "px";
             label.textContent = `${poi.name} · ${Math.round(dist)} m${done ? " · 已收录" : ""}`;
@@ -378,36 +362,7 @@ export class HudController {
           })
         : [];
 
-    $("enemyLabels").replaceChildren(
-      ...poiLabels,
-      ...(state.npcs ?? [])
-        .filter(
-          (npc) =>
-            (npc.hp ?? 1) > 0 &&
-            npc.state !== "dead" &&
-            (npc.planet ?? null) === (me.planet ?? null) &&
-            distance3(p, npc) < 75,
-        )
-        .flatMap((npc) => {
-          const point = view.projectPoint(npcCenterPoint(npc, 2.5));
-          if (!point) return [];
-          const disposition = npc.disposition ?? "indifferent";
-          const label = document.createElement("div");
-          label.className = `enemy-label npc-tag-${disposition}`;
-          label.style.left = point.x + "px";
-          label.style.top = point.y + "px";
-          const genome = resolveNpcGenome(npc, state.seed);
-          const role = nicheLabelZh(genome.niche);
-          const hp = npc.hp ?? npc.maxHp ?? 100;
-          const maxHp = npc.maxHp ?? 100;
-          const hpSuffix = disposition === "hostile" || hp < maxHp ? ` · ${hp}/${maxHp}` : "";
-          const alertSuffix = npc.state === "charge" ? " · 锁定，移动闪避" : "";
-          const scanSuffix = discoveredSet.has(`bio:${genome.taxonId}`) ? " · 已收录" : "";
-          label.textContent = `${genome.speciesName} · ${role}${hpSuffix}${alertSuffix}${scanSuffix}`;
-          return [label];
-        }),
-    );
-
+    $("poiLabels").replaceChildren(...poiLabels);
     const near = computeInteractionPrompt(state, me);
     setHidden("interaction", !near.label);
     setText("interactionText", near.label);

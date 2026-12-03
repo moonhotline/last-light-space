@@ -100,11 +100,11 @@ test("registering AdventureView's fighter removes the duplicate fleet container"
   assert.deepEqual(externalFighter.position.toArray(), [25, 900, -80], "AdventureView owns fighter animation");
 });
 
-test("asset hydration retains every existing ship, alien and mineral node without corridor interior", async () => {
+test("asset hydration retains every existing ship and mineral node without corridor interior or deleted alien models", async () => {
   const system = createSystem();
   const containers = [
     ...system.shipMeshes.values(),
-    system.alien1Model!, system.alien2Model!, system.mineralsModel!,
+    system.mineralsModel!,
   ];
   const existing: { node: THREE.Object3D; parent: THREE.Object3D | null }[] = [];
   for (const container of containers) {
@@ -113,7 +113,7 @@ test("asset hydration retains every existing ship, alien and mineral node withou
   }
   const { loader } = fixtureLoader([
     ...shipAssets.map(([, , url]) => url),
-    ...["alien1", "alien2", "minerals"].map((key) => `/assets/models/${key}/scene.gltf`),
+    "/assets/models/minerals/scene.gltf",
   ]);
   for (let pass = 0; pass < 2; pass++) {
     await system.loadAssets(loader);
@@ -125,6 +125,9 @@ test("asset hydration retains every existing ship, alien and mineral node withou
     }
   }
   assert.equal(system.downloadedAssets.has("corridor"), false, "corridor interior must stay permanently removed");
+  assert.equal(system.downloadedAssets.has("alien1"), false, "alien1 must stay permanently removed");
+  assert.equal(system.downloadedAssets.has("alien2"), false, "alien2 must stay permanently removed");
+  assert.equal(system.downloadedAssets.has("blerk"), false, "blerk must stay permanently removed");
 });
 
 test("failed ship downloads preserve rendered models and never synthesize fallback hulls", async () => {
@@ -176,11 +179,10 @@ test("retired generated hull files and placeholder factories cannot return to th
   assert.doesNotMatch(source, /makePlaceholder|CapsuleGeometry|OctahedronGeometry/);
 });
 
-test("spawn aliens and minerals mount only downloaded assets and remain empty on failure", async () => {
+test("spawn minerals mount only downloaded assets and remain empty on failure", async () => {
   for (const succeeds of [false, true]) {
     const system = createSystem();
-    const entries = [["alien1", system.alien1Model!], ["alien2", system.alien2Model!],
-      ["minerals", system.mineralsModel!]] as const;
+    const entries = [["minerals", system.mineralsModel!]] as const;
     const urls = entries.map(([key]) => `/assets/models/${key}/scene.gltf`);
     const { loader, models } = fixtureLoader(succeeds ? urls : []);
     await system.loadAssets(loader);

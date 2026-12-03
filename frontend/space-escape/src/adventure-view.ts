@@ -287,9 +287,6 @@ export class AdventureView {
     this.buildGrove();
     this.buildOutpost();
   }
-  spawnNpcProjectile(origin: Vec, target: Vec) {
-    this.spawnProjectile(origin, target, 0xff5533, 140, 3.0, 0.028, true);
-  }
   private spawnProjectile(
     origin: Vec, target: Vec, color: number, speed: number, tail: number, width: number,
     impact: boolean, muzzle?: THREE.Vector3,
@@ -507,7 +504,6 @@ export class AdventureView {
           340, 6, 0.016, p.shotImpact === true, muzzle);
         if (near) this.sound("rifle");
         if (own && p.hitKind) {
-          if (p.hitKind === "kill") this.sound("kill");
           if (p.hitKind === "collect") this.sound("pickup");
           const hit = document.getElementById("hitFeedback");
           hit?.classList.add("flash");
@@ -529,17 +525,6 @@ export class AdventureView {
       if (this.changed("grapple" + p.id, p.grappleId) && own) {
         this.sound("grapple");
         if (p.grapple) this.burst(p.grapple, 16, 0xb1e8eb, 4);
-      }
-      if (this.changed("damage" + p.id, p.damageId) && own) {
-        this.sound("hurt");
-        document.getElementById("damageFeedback")?.classList.add("flash");
-        setTimeout(
-          () =>
-            document
-              .getElementById("damageFeedback")
-              ?.classList.remove("flash"),
-          100,
-        );
       }
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) {

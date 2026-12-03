@@ -53,31 +53,6 @@ test("Mercury surfaceMesh possesses visible cosmic emissive glow against deep sp
   assert.equal(mercury.surfaceMesh.visible, true);
 });
 
-test("Blerk equips hoverboard and activates repulsor surfing when following at speed", () => {
-  const scene = new Scene();
-  const system = new InterplanetarySystem(scene, new PerspectiveCamera());
-  const placeholder = new Group();
-  system.downloadedAssets.set("hoverboard", new Group());
-  system.guideModel = placeholder;
-  scene.add(placeholder);
-
-  const hoverboard = system.attachBlerkHoverboard();
-  assert.ok(hoverboard);
-  assert.equal(hoverboard.name, "blerk-hoverboard");
-  assert.equal(hoverboard.parent, placeholder);
-  assert.equal(hoverboard.visible, false);
-
-  // Trigger follow update: distance > 4 triggers run & hoverboard surfing
-  system.guideFollowing = true;
-  system.step(0.1, new Vector3(100, 20, 335));
-  assert.equal(hoverboard.visible, true, "Hoverboard should deploy when Blerk is running/surfing");
-  assert.ok(system.guideModel.position.y > groundAt(system.guideModel.position.x, system.guideModel.position.z) + 1.2);
-
-  // Trigger idle update: close distance
-  system.step(0.1, new Vector3(system.guideModel.position.x + 1, 20, system.guideModel.position.z));
-  assert.equal(hoverboard.visible, false, "Hoverboard should stow when Blerk is idle");
-});
-
 test("InterplanetarySystem preserves all planets and docks spaceship at starting position with frustum culling", () => {
   const scene = new Scene();
   const camera = new PerspectiveCamera(60, 1, 0.1, 10000);
@@ -166,7 +141,7 @@ test("spawn entities stay visible on frame zero and native frusta track camera t
   const scene = new Scene();
   const camera = new PerspectiveCamera(60, 1, 0.1, 10000);
   const system = new InterplanetarySystem(scene, camera);
-  const entities = [...system.shipMeshes.values(), system.alien1Model!, system.alien2Model!, system.mineralsModel!];
+  const entities = [...system.shipMeshes.values(), system.mineralsModel!];
   const body = new Mesh(new SphereGeometry(2), new MeshStandardMaterial());
   system.shipMeshes.get("light_fighter")!.add(body);
   system.step(0, FIGHTER_POS);

@@ -20,7 +20,6 @@ import {
   type CelestialBody,
 } from "./celestial";
 import {
-  CAVE_COLLIDERS,
   COLLISION_GROUP,
   HOME_PLANET_SPHERE,
   GROVE_TREE_COLLIDERS,
@@ -32,7 +31,6 @@ import {
   ROCK_COLLIDERS,
   SCENIC_COLLIDERS,
   SHIP_COLLIDER_SPECS,
-  SPAWN_NPC_COLLIDERS,
   WARPGATE_FRAME_COLLIDERS,
   type BoxColliderSpec,
 } from "./colliders";
@@ -62,7 +60,7 @@ export const initPhysics = (wasmModule?: unknown) =>
 
 const ALL_SOLID_FOR_PLAYER = makeCollisionGroups(
   COLLISION_GROUP.PLAYER,
-  COLLISION_GROUP.WORLD | COLLISION_GROUP.INTERACTABLE | COLLISION_GROUP.SHIP | COLLISION_GROUP.NPC,
+  COLLISION_GROUP.WORLD | COLLISION_GROUP.INTERACTABLE | COLLISION_GROUP.SHIP,
 );
 const WORLD_ONLY_QUERY = makeCollisionGroups(
   COLLISION_GROUP.PLAYER,
@@ -81,16 +79,14 @@ const SHIP_MEMBERSHIP = makeCollisionGroups(
   COLLISION_GROUP.SHIP,
   COLLISION_GROUP.PLAYER | COLLISION_GROUP.SHIP,
 );
-const NPC_MEMBERSHIP = makeCollisionGroups(COLLISION_GROUP.NPC, COLLISION_GROUP.PLAYER);
 const PLAYER_MEMBERSHIP = makeCollisionGroups(
   COLLISION_GROUP.PLAYER,
-  COLLISION_GROUP.WORLD | COLLISION_GROUP.INTERACTABLE | COLLISION_GROUP.SHIP | COLLISION_GROUP.NPC,
+  COLLISION_GROUP.WORLD | COLLISION_GROUP.INTERACTABLE | COLLISION_GROUP.SHIP,
 );
 
 function membershipFor(group: number): number {
   if (group === COLLISION_GROUP.INTERACTABLE) return INTERACTABLE_MEMBERSHIP;
   if (group === COLLISION_GROUP.SHIP) return SHIP_MEMBERSHIP;
-  if (group === COLLISION_GROUP.NPC) return NPC_MEMBERSHIP;
   return WORLD_MEMBERSHIP;
 }
 
@@ -211,19 +207,18 @@ export class MovementWorld {
       this.portalSurfaces.set(collider.handle, { center, halfSize });
     }
 
-    // Scenic obelisks, lore monoliths, outpost posts, cave walls, and warp gate frames
+    // Scenic obelisks, lore monoliths, outpost posts, and warp gate frames
     for (const box of [
       ...SCENIC_COLLIDERS,
       ...LORE_COLLIDERS,
       ...OUTPOST_COLLIDERS,
-      ...CAVE_COLLIDERS,
       ...WARPGATE_FRAME_COLLIDERS,
     ]) {
       this.addStaticBox(box);
     }
 
-    // Echo Grove tree trunks & spawn alien/NPC static volumes
-    for (const cyl of [...GROVE_TREE_COLLIDERS, ...SPAWN_NPC_COLLIDERS]) {
+    // Echo Grove tree trunks
+    for (const cyl of GROVE_TREE_COLLIDERS) {
       this.world.createCollider(
         RAPIER.ColliderDesc.cylinder(cyl.halfHeight, cyl.radius)
           .setTranslation(cyl.x, cyl.y, cyl.z)

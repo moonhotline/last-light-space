@@ -85,8 +85,6 @@ export const SPAWN_FLEET: Record<SpaceshipKind, SpawnShip> = {
     boardingRadius: 20, yaw: -0.15, halfWidth: 9, halfLength: 5.45, clearance: 0.08,
   },
 };
-export const ALIEN1_POS = atGround(-11, 352, 0.9);      // 异星潜行者 (Alien Crawler / Stalker)
-export const ALIEN2_POS = atGround(9.5, 350, 1.2);      // 重装蜥蜴卫士 (Reptillian Alien Guardian)
 export const MINERALS_POS = atGround(3.5, 348, 0.6);    // 异星矿物样本晶体节点 (Minerals)
 export const LAB = atGround(12, 192);
 export const OUTPOST = atGround(176, -68);
