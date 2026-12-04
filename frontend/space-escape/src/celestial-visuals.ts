@@ -535,9 +535,98 @@ export function buildPlanetCloudMaterial(options: {
   });
 }
 
+let proceduralDetailMaps: {
+  albedo: THREE.Texture;
+  normal: THREE.Texture;
+  requested: boolean;
+  albedoLoaded: boolean;
+  normalLoaded: boolean;
+  listeners: Set<() => void>;
+} | null = null;
+
+function makeNeutralPixelTexture(r: number, g: number, b: number, srgb: boolean): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
- * GPU-evaluated 3D spherical biome material for seeded procedural exoplanets.
- * Zero CPU DataTexture cost at boot; deterministic per-planet seed & biome visuals.
+ * Shared lazily-hydrated PBR terrain detail maps reused across all Planet Tech v4
+ * procedural exoplanets and local high-density terrain patches.
+ * Starts as valid 1x1 neutral DataTextures for zero-warning frame-0 & Node test safety,
+ * and notifies all subscribed ShaderMaterials (with unsubscribe on material dispose).
+ */
+export function getProceduralDetailMaps(onHydrated?: () => void) {
+  if (!proceduralDetailMaps) {
+    proceduralDetailMaps = {
+      albedo: makeNeutralPixelTexture(182, 182, 182, true),
+      normal: makeNeutralPixelTexture(128, 128, 255, false),
+      requested: false,
+      albedoLoaded: false,
+      normalLoaded: false,
+      listeners: new Set(),
+    };
+  }
+  const state = proceduralDetailMaps;
+  let unsubscribe = () => {};
+  if (onHydrated) {
+    if (state.albedoLoaded || state.normalLoaded) {
+      onHydrated();
+    }
+    if (!state.albedoLoaded || !state.normalLoaded) {
+      state.listeners.add(onHydrated);
+      unsubscribe = () => {
+        state.listeners.delete(onHydrated);
+      };
+    }
+  }
+  if (!state.requested && typeof Image !== "undefined") {
+    state.requested = true;
+    const notifyAll = () => {
+      for (const cb of state.listeners) cb();
+      if (state.albedoLoaded && state.normalLoaded) {
+        state.listeners.clear();
+      }
+    };
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      PBR_TEXTURE_PATHS.terrainAlbedo,
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        state.albedo = tex;
+        state.albedoLoaded = true;
+        notifyAll();
+      },
+      undefined,
+      () => {},
+    );
+    loader.load(
+      PBR_TEXTURE_PATHS.terrainNormal,
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 4;
+        state.normal = tex;
+        state.normalLoaded = true;
+        notifyAll();
+      },
+      undefined,
+      () => {},
+    );
+  }
+  return { albedo: state.albedo, normal: state.normal, unsubscribe };
+}
+
+/**
+ * GPU-evaluated Planet Tech v4 3D spherical biome material for seeded procedural exoplanets.
+ * Combines triplanar PBR terrain detail, slope-angle cliff rock blending, 10 matter-state biomes,
+ * and Star Citizen-style holographic radar scan pulses (manual E-scan + seeded survey sweeps).
  */
 export function buildProceduralPlanetMaterial(body: CelestialBody) {
   const biomeIndexMap: Record<string, number> = {
@@ -550,9 +639,12 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     bioluminescent_jungle: 6,
     crystalline_tundra: 7,
     sulfuric_geyser: 8,
+    verdant_meadow: 9,
   };
   const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
-  return new THREE.ShaderMaterial({
+  const landing = body.landingSite;
+  const detailMaps = getProceduralDetailMaps();
+  const mat = new THREE.ShaderMaterial({
     uniforms: {
       baseColor: { value: new THREE.Color(body.color) },
       accentColor: { value: new THREE.Color(body.accentColor ?? body.atmosphereColor) },
@@ -561,6 +653,13 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       biome: { value: biomeId },
       baseRadius: { value: Math.max(1, body.radius) },
       sunDir: { value: new THREE.Vector3(-0.65, 0.35, -0.58).normalize() },
+      uTime: { value: 0 },
+      uScanTime: { value: -100 },
+      uScanOrigin: { value: new THREE.Vector3(landing.x, landing.y, landing.z) },
+      uScanColor: { value: new THREE.Color(body.accentColor ?? body.atmosphereColor) },
+      uAmbientOrigin: { value: new THREE.Vector3(landing.x, landing.y, landing.z) },
+      uDetailAlbedo: { value: detailMaps.albedo },
+      uDetailNormal: { value: detailMaps.normal },
     },
     vertexShader: `
       #include <common>
@@ -589,6 +688,13 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uniform float seed;
       uniform float biome;
       uniform vec3 sunDir;
+      uniform float uTime;
+      uniform float uScanTime;
+      uniform vec3 uScanOrigin;
+      uniform vec3 uScanColor;
+      uniform vec3 uAmbientOrigin;
+      uniform sampler2D uDetailAlbedo;
+      uniform sampler2D uDetailNormal;
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
@@ -619,27 +725,49 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         }
         return v;
       }
-      float ridged(vec3 p) {
-        float v = 0.0;
-        float a = 0.52;
-        for (int i = 0; i < 4; i++) {
-          float r = 1.0 - abs(n3(p) * 2.0 - 1.0);
-          v += a * r * r;
-          p = p * 2.15 + vec3(-2.1, 1.4, 0.8);
-          a *= 0.48;
-        }
-        return v;
+      vec3 triplanarWeights(vec3 n) {
+        vec3 an = abs(n);
+        vec3 w = an * an;
+        w = w * w;
+        return w / max(0.0001, w.x + w.y + w.z);
+      }
+      vec3 triplanarAlbedo(sampler2D tex, vec3 pos, vec3 n, float scale) {
+        vec3 w = triplanarWeights(n);
+        return texture2D(tex, pos.yz * scale).rgb * w.x
+             + texture2D(tex, pos.xz * scale).rgb * w.y
+             + texture2D(tex, pos.xy * scale).rgb * w.z;
+      }
+      vec3 triplanarBumpDelta(sampler2D tex, vec3 pos, vec3 n, float scale) {
+        vec3 w = triplanarWeights(n);
+        // Project only tangent-space (xy) slope offsets onto each orthogonal projection plane
+        // so a flat (0.5, 0.5, 1.0) normal map adds strictly zero world-space bias.
+        vec2 bx = texture2D(tex, pos.yz * scale).rg * 2.0 - 1.0;
+        vec2 by = texture2D(tex, pos.xz * scale).rg * 2.0 - 1.0;
+        vec2 bz = texture2D(tex, pos.xy * scale).rg * 2.0 - 1.0;
+        return vec3(0.0, bx.x, bx.y) * w.x
+             + vec3(by.x, 0.0, by.y) * w.y
+             + vec3(bz.x, bz.y, 0.0) * w.z;
       }
 
       void main() {
         #include <logdepthbuf_fragment>
         vec3 p = vUnit * 2.6 + vec3(seed, -seed * 0.7, seed * 0.4);
         vec3 warp = vec3(fbm(p + 1.3), fbm(p - 2.7), fbm(p + 4.1)) * 0.65;
-        float elev = fbm(p + warp);
-        float ridge = ridged(p * 2.2 + warp);
         float micro = fbm(vUnit * 18.0 + seed);
+        float camDist = length(cameraPosition - vWorldPos);
+        float nearWeight = 1.0 - smoothstep(140.0, 680.0, camDist);
 
-        vec3 n = normalize(vNormalWorld);
+        // World-space triplanar PBR detail (1-12 m scale) fades smoothly with distance to prevent moire
+        vec3 baseN = normalize(vNormalWorld);
+        vec3 triAlb = triplanarAlbedo(uDetailAlbedo, vWorldPos, baseN, 0.075);
+        vec3 triBump = triplanarBumpDelta(uDetailNormal, vWorldPos, baseN, 0.075);
+        float worldGrain = fbm(vWorldPos * 0.14 + vec3(seed));
+        vec3 n = normalize(baseN + triBump * (0.38 * nearWeight));
+
+        // Slope angle relative to outward spherical normal drives Planet Tech v4 cliff rock splatting
+        float slope = 1.0 - clamp(abs(dot(baseN, normalize(vUnit))), 0.0, 1.0);
+        float cliffMask = smoothstep(0.14, 0.44, slope);
+
         vec3 s = normalize(sunDir);
         vec3 v = normalize(cameraPosition - vWorldPos);
         float ndl = dot(n, s);
@@ -651,42 +779,47 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         vec3 emissive = vec3(0.0);
 
         if (biome < 0.5) {
-          // Oceanic: recessed 3D ocean basins + sandy shores + snow-capped volcanic peaks
+          // Liquid Oceanic: recessed specular oceans + sandy shores + alpine peaks
           float land = smoothstep(-0.008, 0.005, vRelief);
           float seaDepth = smoothstep(-0.022, -0.006, vRelief);
           vec3 sea = mix(baseColor * 0.52, baseColor * 1.25, seaDepth);
           vec3 coast = mix(accentColor, vec3(0.24, 0.38, 0.28), smoothstep(0.006, 0.032, vRelief));
           coast = mix(coast, vec3(0.86, 0.91, 0.95), smoothstep(0.042, 0.066, vRelief + micro * 0.006));
+          coast = mix(coast, vec3(0.26, 0.28, 0.31), cliffMask * 0.65);
           albedo = mix(sea, coast * (0.82 + 0.32 * micro), land);
-          specMask = (1.0 - land) * 0.65;
+          specMask = (1.0 - land) * 0.72;
         } else if (biome < 1.5) {
-          // Arid Canyon: carved 3D canyons & sedimentary terracotta mesa strata
+          // Solid Arid Canyon (Hurston / Daymar): terracotta mesas, strata, dark cliff walls
           float elevNorm = clamp((vRelief + 0.048) / 0.11, 0.0, 1.0);
-          float strata = 0.5 + 0.5 * sin(vRelief * 420.0 + micro * 2.4);
+          float strata = 0.5 + 0.5 * sin(vRelief * 420.0 + micro * 2.4 + worldGrain * 1.5);
           albedo = mix(baseColor * 0.58, accentColor, smoothstep(0.18, 0.85, elevNorm)) * (0.76 + 0.24 * strata + 0.12 * micro);
+          albedo = mix(albedo, baseColor * 0.38, cliffMask * 0.62);
         } else if (biome < 2.5) {
-          // Cryo Ice: bright glacial shelves & deep cyan 3D carved crevasses
+          // Glacial Cryo Ice (MicroTech): snow-capped alpine crests, dark slate cliffs, specular crevasses
           float crack = 1.0 - smoothstep(-0.026, -0.004, vRelief);
-          float crest = smoothstep(0.0, 0.045, vRelief);
-          albedo = mix(baseColor, accentColor, crest);
+          float crest = smoothstep(-0.004, 0.042, vRelief);
+          albedo = mix(baseColor * 0.88, accentColor, crest);
           albedo = mix(albedo, vec3(0.14, 0.44, 0.68), crack * 0.72);
-          specMask = 0.35 * (1.0 - crack);
+          albedo = mix(albedo, vec3(0.18, 0.24, 0.32), cliffMask * 0.75);
+          specMask = 0.42 * (1.0 - cliffMask * 0.7);
         } else if (biome < 3.5) {
-          // Volcanic: dark basalt ridges with glowing molten magma inside actual 3D carved rifts
+          // Sulfur/Magma Volcanic (Pyro): dark basalt ridges + glowing molten rifts in recessed valleys
           float lava = (1.0 - smoothstep(-0.026, -0.005, vRelief)) * (0.7 + 0.3 * micro);
           float peak = smoothstep(0.012, 0.062, vRelief);
           albedo = mix(baseColor * 0.68, baseColor * 1.45, micro * 0.6 + peak * 0.4);
+          albedo = mix(albedo, vec3(0.12, 0.10, 0.09), cliffMask * 0.65);
           emissive = mix(vec3(1.0, 0.22, 0.03), vec3(1.0, 0.78, 0.24), 1.0 - smoothstep(-0.032, -0.012, vRelief)) * lava * 2.2;
         } else if (biome < 4.5) {
-          // Emerald Biosphere: recessed turquoise seas + jade continents + alpine peaks
+          // Emerald Biosphere: turquoise seas + lush continents + rocky alpine peaks
           float land = smoothstep(-0.008, 0.004, vRelief);
           vec3 sea = vec3(0.06, 0.28, 0.38);
           vec3 jungle = mix(baseColor, accentColor, smoothstep(0.004, 0.042, vRelief + micro * 0.006));
           jungle = mix(jungle, vec3(0.84, 0.90, 0.94), smoothstep(0.046, 0.068, vRelief));
+          jungle = mix(jungle, vec3(0.24, 0.26, 0.28), cliffMask * 0.68);
           albedo = mix(sea, jungle * (0.84 + 0.26 * micro), land);
           specMask = (1.0 - land) * 0.5;
         } else if (biome < 5.5) {
-          // Ringed Gas/Ice Giant: swirling zonal bands coupled to 3D equatorial bulge
+          // Gaseous Ringed Giant: swirling zonal bands coupled to 3D equatorial bulge
           float bandCoord = vUnit.y * 12.0 + vRelief * 28.0 + warp.x * 1.8 + fbm(vec3(vUnit.x * 4.0, vUnit.y * 16.0, vUnit.z * 4.0)) * 1.2;
           float bands = 0.5 + 0.5 * sin(bandCoord * 3.14159);
           albedo = mix(baseColor, accentColor, bands) * (0.85 + 0.25 * micro);
@@ -695,39 +828,90 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
           float valley = 1.0 - smoothstep(-0.022, 0.002, vRelief);
           float canopy = smoothstep(-0.004, 0.048, vRelief);
           albedo = mix(baseColor * 0.72, vec3(0.08, 0.36, 0.34), canopy) * (0.82 + 0.3 * micro);
+          albedo = mix(albedo, vec3(0.09, 0.14, 0.18), cliffMask * 0.6);
           emissive = accentColor * valley * (0.55 + 0.45 * micro) * 1.35;
           specMask = valley * 0.35;
         } else if (biome < 7.5) {
-          // Crystalline Tundra: indigo glacier flats + shimmering lavender crystal spires
+          // Solid Crystalline Tundra: indigo glacier flats + shimmering crystal spires
           float spire = smoothstep(0.012, 0.056, vRelief);
           albedo = mix(baseColor, accentColor, spire) * (0.85 + 0.28 * micro);
+          albedo = mix(albedo, vec3(0.20, 0.24, 0.36), cliffMask * 0.55);
           emissive = accentColor * spire * 0.28;
           specMask = 0.25 + spire * 0.65;
-        } else {
-          // Sulfuric Geyser: ochre travertine shelves + luminous golden fumarole basins
+        } else if (biome < 8.5) {
+          // Pyro Sulfuric Caldera: ochre travertine terraces + basalt cliffs + luminous sulfur rifts
           float vent = 1.0 - smoothstep(-0.028, -0.004, vRelief);
           float strata = 0.5 + 0.5 * sin(vRelief * 360.0 + micro * 3.0);
-          albedo = mix(baseColor * 0.75, accentColor * 0.9, smoothstep(-0.02, 0.04, vRelief)) * (0.78 + 0.24 * strata);
-          emissive = vec3(1.0, 0.78, 0.16) * vent * (0.65 + 0.35 * micro) * 1.4;
-          specMask = vent * 0.4;
+          albedo = mix(baseColor * 0.72, accentColor * 0.88, smoothstep(-0.02, 0.04, vRelief)) * (0.78 + 0.24 * strata);
+          albedo = mix(albedo, vec3(0.18, 0.14, 0.11), cliffMask * 0.72);
+          emissive = vec3(1.0, 0.74, 0.16) * vent * (0.65 + 0.35 * micro) * 1.55;
+          specMask = vent * 0.42;
+        } else {
+          // Verdant Meadow: sunlit botanical grasslands, wildflower plateaus, shallow stream basins, exposed rock cliffs
+          float stream = 1.0 - smoothstep(-0.016, -0.003, vRelief);
+          float meadowMix = smoothstep(-0.004, 0.036, vRelief + (micro - 0.5) * 0.012);
+          vec3 lush = mix(baseColor, accentColor, meadowMix * (0.45 + 0.55 * worldGrain));
+          lush = mix(lush, vec3(0.30, 0.28, 0.24), cliffMask * 0.72);
+          albedo = mix(lush, vec3(0.14, 0.46, 0.54), stream * 0.78);
+          specMask = stream * 0.55;
         }
 
-        // Polar frost caps on temperate/icy worlds
-        if (biome < 2.5 || (biome > 3.5 && biome < 4.5)) {
+        // Apply triplanar PBR albedo grain on non-gaseous solid/meadow/glacial crusts when close
+        if (biome < 4.5 || biome > 5.5) {
+          vec3 detailFactor = mix(vec3(1.0), mix(vec3(0.68), triAlb * 1.68, 0.65) * (0.86 + 0.28 * worldGrain), nearWeight * 0.88);
+          albedo *= detailFactor;
+        }
+
+        // Polar frost caps on temperate/icy/meadow worlds
+        if (biome < 2.5 || (biome > 3.5 && biome < 4.5) || biome > 8.5) {
           float pole = smoothstep(0.78, 0.94, abs(vUnit.y) + (micro - 0.5) * 0.08);
           albedo = mix(albedo, vec3(0.86, 0.92, 0.96), pole * 0.75);
         }
 
+        // Star Citizen-style holographic radar scan pulse (manual E scan + gentle seeded ambient survey sweep)
+        vec3 scanGlow = vec3(0.0);
+        float manualAge = uTime - uScanTime;
+        if (manualAge >= 0.0 && manualAge < 4.5) {
+          float waveR = manualAge * 58.0;
+          float dScan = length(vWorldPos - uScanOrigin);
+          float band = exp(-abs(dScan - waveR) * 0.14) * (1.0 - smoothstep(2.6, 4.5, manualAge));
+          float grid = smoothstep(0.91, 0.99, max(max(abs(sin(vWorldPos.x * 0.52)), abs(sin(vWorldPos.y * 0.52))), abs(sin(vWorldPos.z * 0.52))));
+          scanGlow += uScanColor * (band * 1.55 + band * grid * 2.1);
+        }
+        // Seeded ambient planetary survey pulse visible when exploring near the surface
+        if (nearWeight > 0.05) {
+          float period = 13.0 + fract(seed * 3.17) * 8.0;
+          float phase = mod(uTime + seed * 11.3, period);
+          if (phase < 4.2) {
+            float ambR = phase * 42.0;
+            float dAmb = length(vWorldPos - uAmbientOrigin);
+            float band = exp(-abs(dAmb - ambR) * 0.16) * (1.0 - smoothstep(2.4, 4.2, phase)) * nearWeight;
+            float grid = smoothstep(0.92, 0.99, max(max(abs(sin(vWorldPos.x * 0.46)), abs(sin(vWorldPos.y * 0.46))), abs(sin(vWorldPos.z * 0.46))));
+            scanGlow += uScanColor * (band * 0.62 + band * grid * 0.95);
+          }
+        }
+
         vec3 halfVec = normalize(s + v + vec3(1e-5));
         float spec = pow(max(0.0, dot(n, halfVec)), 36.0) * specMask * diffuse;
-        vec3 ambient = albedo * 0.14 + atmoColor * 0.05;
-        vec3 col = ambient + albedo * diffuse * 1.08 + vec3(0.95, 0.98, 1.0) * spec + atmoColor * rim * 0.45 * (0.3 + 0.7 * diffuse) + emissive;
+        vec3 ambient = albedo * 0.16 + atmoColor * 0.06;
+        vec3 col = ambient + albedo * diffuse * 1.12 + vec3(0.95, 0.98, 1.0) * spec + atmoColor * rim * 0.45 * (0.3 + 0.7 * diffuse) + emissive + scanGlow;
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
     fog: false,
   });
+
+  // Refresh texture uniforms asynchronously once browser PBR maps finish loading;
+  // unsubscribe cleanly on material dispose so syncCosmosSeed never retains stale closures.
+  const { unsubscribe } = getProceduralDetailMaps(() => {
+    if (!proceduralDetailMaps) return;
+    mat.uniforms.uDetailAlbedo.value = proceduralDetailMaps.albedo;
+    mat.uniforms.uDetailNormal.value = proceduralDetailMaps.normal;
+  });
+  mat.addEventListener("dispose", unsubscribe);
+
+  return mat;
 }
 
 export function buildPlanetaryRings(body: CelestialBody) {

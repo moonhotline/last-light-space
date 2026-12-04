@@ -579,10 +579,12 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     let gravity = 3;
     let atmoDrag = 0;
     let atmoDensity = 0;
+    let surfaceAlt = 0;
     let radialHomeNormal: Vector3 | null = null;
     if (frame.capture) {
       const capBody = frame.capture.body;
-      const capR = capBody.radius + Math.max(0, frame.capture.altitude);
+      surfaceAlt = Math.max(0, frame.capture.altitude);
+      const capR = capBody.radius + surfaceAlt;
       gravity = inverseSquareGravity(capBody.gravity, capBody.radius, capR) * frame.capture.weight;
       const profile = bodyAtmosphereProfile(capBody);
       const rho = atmosphericDensity(
@@ -602,6 +604,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const hny = hdy / homeDist;
       const hnz = hdz / homeDist;
       const homeAlt = Math.max(0, homeDist - homeSphereRadiusAt(hnx, hny, hnz));
+      surfaceAlt = homeAlt;
       const homeG = inverseSquareGravity(HOME_SURFACE_GRAVITY, HOME_PLANET_SPHERE.radius, homeDist);
       // Scale smoothly so basin hover feel remains light while orbital gravity decays naturally
       gravity = Math.min(3.4, homeG * 0.45);
@@ -624,8 +627,8 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
       tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
     }
-    // Dynamic atmospheric wind drift scaled by local atmospheric density (both home & exoplanets, zero HP drain)
-    if (pilot && !s.grounded && atmoDensity > 0.01 && !i.brake) {
+    // Dynamic atmospheric wind drift scaled by local atmospheric density above landing-flare altitude (zero HP drain)
+    if (pilot && !s.grounded && surfaceAlt > 10 && atmoDensity > 0.01 && !i.brake) {
       const weather = evaluatePlanetWeather(frame.capture?.body ?? null, sim.s.time, sim.s.seed);
       const densityScale = Math.min(1, atmoDensity);
       const windPush = weather.windSpeed * weather.intensity * densityScale * 0.14 * DT;
