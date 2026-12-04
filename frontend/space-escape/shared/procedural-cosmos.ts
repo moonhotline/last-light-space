@@ -33,7 +33,17 @@ export type ProceduralBiome =
   | "ringed_giant"
   | "bioluminescent_jungle"
   | "crystalline_tundra"
-  | "sulfuric_geyser";
+  | "sulfuric_geyser"
+  | "verdant_meadow";
+
+/** Physical dominant phase / landform archetype of a procedural world. */
+export type PlanetMatterState =
+  | "gaseous"
+  | "liquid"
+  | "solid"
+  | "meadow"
+  | "sulfur_lava"
+  | "glacial";
 
 export interface CelestialBody {
   id: string;
@@ -57,6 +67,7 @@ export interface CelestialBody {
   procedural?: boolean;
   seed?: number;
   biome?: ProceduralBiome;
+  matterState?: PlanetMatterState;
   accentColor?: number;
   hasClouds?: boolean;
   equilibriumTempK?: number;
@@ -71,6 +82,7 @@ export const DEFAULT_PROCEDURAL_PLANET_COUNT = 18;
 
 interface BiomePreset {
   biome: ProceduralBiome;
+  matterState: PlanetMatterState;
   labelZh: string;
   subtitle: string;
   radiusRange: [number, number];
@@ -89,6 +101,7 @@ interface BiomePreset {
 const BIOME_PRESETS: readonly BiomePreset[] = [
   {
     biome: "oceanic",
+    matterState: "liquid",
     labelZh: "蔚蓝水世界",
     subtitle: "OCEANIC ARCHIPELAGO",
     radiusRange: [440, 650],
@@ -105,6 +118,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "arid_canyon",
+    matterState: "solid",
     labelZh: "赤漠裂谷星",
     subtitle: "ARID CANYON FRONTIER",
     radiusRange: [380, 560],
@@ -121,11 +135,12 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "cryo_ice",
-    labelZh: "极寒冰环星",
-    subtitle: "CRYO GLACIAL CRUST",
+    matterState: "glacial",
+    labelZh: "极光冰川星",
+    subtitle: "CRYO GLACIAL ALPINE",
     radiusRange: [360, 540],
     gravityRange: [3.4, 6.0],
-    color: 0x9ecae1,
+    color: 0x8fbcd8,
     accentColor: 0xe8f6ff,
     atmosphereColor: 0x7dd3fc,
     hasClouds: true,
@@ -137,6 +152,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "volcanic",
+    matterState: "sulfur_lava",
     labelZh: "熔岩炼狱星",
     subtitle: "TECTONIC MAGMA WORLD",
     radiusRange: [360, 520],
@@ -153,6 +169,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "emerald_biosphere",
+    matterState: "meadow",
     labelZh: "翡翠生命星",
     subtitle: "EMERALD BIOSPHERE",
     radiusRange: [460, 660],
@@ -169,6 +186,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "ringed_giant",
+    matterState: "gaseous",
     labelZh: "光环气巨星",
     subtitle: "RINGED GAS GIANT",
     radiusRange: [680, 920],
@@ -185,6 +203,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "bioluminescent_jungle",
+    matterState: "meadow",
     labelZh: "荧光丛林星",
     subtitle: "BIOLUMINESCENT CANOPY",
     radiusRange: [420, 620],
@@ -201,6 +220,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "crystalline_tundra",
+    matterState: "solid",
     labelZh: "晶簇苔原星",
     subtitle: "CRYSTALLINE TUNDRA",
     radiusRange: [370, 550],
@@ -217,8 +237,9 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "sulfuric_geyser",
-    labelZh: "硫磺热泉星",
-    subtitle: "SULFURIC GEOTHERMAL",
+    matterState: "sulfur_lava",
+    labelZh: "硫磺熔岩星",
+    subtitle: "PYRO SULFUR CALDERA",
     radiusRange: [360, 530],
     gravityRange: [5.2, 8.8],
     color: 0x785a28,
@@ -231,6 +252,23 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
     albedo: 0.34,
     greenhouse: 165,
   },
+  {
+    biome: "verdant_meadow",
+    matterState: "meadow",
+    labelZh: "植物草甸星",
+    subtitle: "VERDANT MEADOW HIGHLANDS",
+    radiusRange: [430, 610],
+    gravityRange: [6.0, 8.9],
+    color: 0x3a7a42,
+    accentColor: 0xc6db68,
+    atmosphereColor: 0x7be0b4,
+    hasClouds: true,
+    ringChance: 0.2,
+    ringColor: 0xbce6c2,
+    landmarkKinds: ["plateau", "basin"],
+    albedo: 0.32,
+    greenhouse: 28,
+  },
 ];
 
 const MOON_BIOMES: readonly ProceduralBiome[] = [
@@ -239,6 +277,7 @@ const MOON_BIOMES: readonly ProceduralBiome[] = [
   "bioluminescent_jungle",
   "arid_canyon",
   "sulfuric_geyser",
+  "verdant_meadow",
   "oceanic",
 ];
 
@@ -387,6 +426,7 @@ function makeBody(params: {
     procedural: true,
     seed: params.planetSeed,
     biome: params.preset.biome,
+    matterState: params.preset.matterState,
     hasClouds: params.preset.hasClouds,
     equilibriumTempK,
     orbitalPeriodSec,
@@ -417,14 +457,14 @@ export function generateSeededPlanets(
   const rng = createSeededRng(cleanSeed);
   const clampedCount = Math.max(0, Math.min(24, Math.floor(count)));
 
-  // Reserve natural moons when generating a full star system while guaranteeing all 9 primary biomes for count >= 9
+  // Reserve natural moons when generating a full star system while guaranteeing all 10 primary biomes for count >= 10
   const moonCount =
-    clampedCount > 9
-      ? Math.min(6, Math.max(0, clampedCount - 9), Math.floor((clampedCount - 6) / 2))
+    clampedCount > 10
+      ? Math.min(6, Math.max(0, clampedCount - 10), Math.floor((clampedCount - 6) / 2))
       : 0;
   const primaryCount = clampedCount - moonCount;
 
-  // Shuffle biome order deterministically so the first 9 primary worlds cover all 9 archetypes
+  // Shuffle biome order deterministically so the first 10 primary worlds cover all 10 archetypes across all 6 matter states
   const biomeOrder = [...BIOME_PRESETS];
   for (let i = biomeOrder.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));

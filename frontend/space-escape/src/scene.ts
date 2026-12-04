@@ -151,6 +151,7 @@ export class GameView {
   ecologyRenderer: EcologyRenderer;
   weatherSystem: PlanetaryWeatherSystem;
   private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
+  private lastDiscoveryCount = 0;
 
   beacons: THREE.Group[] = [];
   beaconBeams: THREE.Mesh[] = [];
@@ -1337,6 +1338,11 @@ export class GameView {
       worldTime,
     );
     this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed);
+    const discoveryCount = s?.discoveries.length ?? 0;
+    if (discoveryCount > this.lastDiscoveryCount) {
+      this.interplanetary.triggerScanPulse(viewerPos, capturedBody?.id ?? me?.planet ?? null);
+    }
+    this.lastDiscoveryCount = discoveryCount;
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {
