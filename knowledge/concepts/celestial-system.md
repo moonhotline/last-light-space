@@ -8,7 +8,7 @@ tags:
   - gravity
   - atmospheric-fog
   - coordinates
-timestamp: 2026-12-13T03:42:23.367Z
+timestamp: 2026-12-13T05:58:55.577Z
 sources:
   - "frontend/space-escape/shared/celestial.ts"
 ---
