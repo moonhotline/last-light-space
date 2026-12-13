@@ -21,6 +21,12 @@ import { InterplanetarySystem } from "../../frontend/space-escape/src/interplane
 import { LocalTerrainPatch } from "../../frontend/space-escape/src/local-terrain-patch";
 import { PlanetPoiRenderer } from "../../frontend/space-escape/src/planet-poi-renderer";
 import type { PlanetPoiKind } from "../../frontend/space-escape/shared/planet-topology";
+import { tickShip } from "../../frontend/space-escape/shared/adventure";
+import { initPhysics } from "../../frontend/space-escape/shared/physics";
+import { Simulation } from "../../frontend/space-escape/shared/simulation";
+import { idleInput } from "../../frontend/space-escape/shared/types";
+
+await initPhysics();
 
 test("seeded cosmos covers all 6 matter states and 10 procedural biomes and reshapes on seed switch", () => {
   const base = Object.values(BASE_SOLAR_SYSTEM);
@@ -49,11 +55,15 @@ test("seeded cosmos covers all 6 matter states and 10 procedural biomes and resh
   assert.ok(biomes.has("sulfuric_geyser"), "expected Pyro sulfuric_geyser biome");
   assert.ok(biomes.has("cryo_ice"), "expected MicroTech cryo_ice biome");
 
-  // Switching seed from 2026 to 4096 reshapes world distribution & biome assignments
+  // Switching seed from 2026 to 4096 reshapes world distribution, biome assignments & harmonic palettes
   const changedPositions = s2026.filter(
     (b, i) => b.position.x !== s4096[i].position.x || b.biome !== s4096[i].biome,
   );
   assert.ok(changedPositions.length >= 16, "seed switch must reshape procedural worlds");
+
+  const cryoA = s2026.find((b) => b.biome === "cryo_ice")!;
+  const cryoB = s4096.find((b) => b.biome === "cryo_ice")!;
+  assert.notEqual(cryoA.color, cryoB.color, "same biome across seeds must vary harmonic surface palette");
 });
 
 test("exoplanetRelief produces bounded ground-scale topography across meadow, Pyro sulfur, and MicroTech glacial biomes", () => {
@@ -199,4 +209,45 @@ test("PlanetPoiRenderer mounts biome GLTF scatter without primitives and adapts 
   }
 
   renderer.dispose();
+});
+
+test("ship handling tuning gives agile fighter turn-carving and decisive retro-brake over heavy cruiser", (t) => {
+  const sim = new Simulation(2026);
+  t.after(() => sim.dispose());
+  const pilot = sim.add("pilot");
+  sim.start(pilot.id);
+  const ship = sim.s.adventure.ship;
+  ship.seats[0] = pilot.id;
+  pilot.seat = 0;
+
+  const measureAgility = (kind: "light_fighter" | "intergalactic") => {
+    Object.assign(ship, {
+      kind,
+      repaired: true,
+      grounded: false,
+      x: 0,
+      y: 260,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: -90,
+      yaw: 0,
+      yawVelocity: 0,
+      bank: 0,
+      pitch: 0,
+    });
+    const inputs = new Map([[pilot.id, { ...idleInput(), forward: 1, yaw: 0.9 }]]);
+    for (let k = 0; k < 20; k++) tickShip(sim, inputs);
+    const turnedYaw = ship.yaw;
+    const speedBeforeBrake = Math.hypot(ship.vx, ship.vz);
+    inputs.set(pilot.id, { ...idleInput(), brake: true, yaw: ship.yaw });
+    for (let k = 0; k < 20; k++) tickShip(sim, inputs);
+    const speedAfterBrake = Math.hypot(ship.vx, ship.vz);
+    return { turnedYaw, brakeDrop: speedBeforeBrake - speedAfterBrake };
+  };
+
+  const fighter = measureAgility("light_fighter");
+  const cruiser = measureAgility("intergalactic");
+  assert.ok(fighter.turnedYaw > cruiser.turnedYaw * 1.4, "light fighter must turn significantly more crisply than cruiser");
+  assert.ok(fighter.brakeDrop > 45, `retro-brake must decisively arrest speed, got drop=${fighter.brakeDrop.toFixed(1)}`);
 });

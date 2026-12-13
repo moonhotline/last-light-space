@@ -771,8 +771,8 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         vec3 s = normalize(sunDir);
         vec3 v = normalize(cameraPosition - vWorldPos);
         float ndl = dot(n, s);
-        float diffuse = smoothstep(-0.18, 0.85, ndl);
-        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.4);
+        float diffuse = smoothstep(-0.10, 0.78, ndl);
+        float rim = pow(1.0 - clamp(dot(baseN, v), 0.0, 1.0), 3.4);
 
         vec3 albedo = baseColor;
         float specMask = 0.0;
@@ -803,12 +803,13 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
           albedo = mix(albedo, vec3(0.18, 0.24, 0.32), cliffMask * 0.75);
           specMask = 0.42 * (1.0 - cliffMask * 0.7);
         } else if (biome < 3.5) {
-          // Sulfur/Magma Volcanic (Pyro): dark basalt ridges + glowing molten rifts in recessed valleys
-          float lava = (1.0 - smoothstep(-0.026, -0.005, vRelief)) * (0.7 + 0.3 * micro);
+          // Sulfur/Magma Volcanic (Pyro): dark cooled basalt ridges + sharp glowing magma rifts
+          float fissure = smoothstep(0.40, 0.68, micro);
+          float lava = (1.0 - smoothstep(-0.024, -0.004, vRelief)) * fissure;
           float peak = smoothstep(0.012, 0.062, vRelief);
-          albedo = mix(baseColor * 0.68, baseColor * 1.45, micro * 0.6 + peak * 0.4);
-          albedo = mix(albedo, vec3(0.12, 0.10, 0.09), cliffMask * 0.65);
-          emissive = mix(vec3(1.0, 0.22, 0.03), vec3(1.0, 0.78, 0.24), 1.0 - smoothstep(-0.032, -0.012, vRelief)) * lava * 2.2;
+          albedo = mix(baseColor * 0.56, baseColor * 1.28, micro * 0.55 + peak * 0.45);
+          albedo = mix(albedo, vec3(0.08, 0.065, 0.06), cliffMask * 0.72);
+          emissive = mix(vec3(1.15, 0.24, 0.02), vec3(1.55, 0.82, 0.20), 1.0 - smoothstep(-0.032, -0.012, vRelief)) * lava * 1.65;
         } else if (biome < 4.5) {
           // Emerald Biosphere: turquoise seas + lush continents + rocky alpine peaks
           float land = smoothstep(-0.008, 0.004, vRelief);
@@ -892,9 +893,10 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         }
 
         vec3 halfVec = normalize(s + v + vec3(1e-5));
-        float spec = pow(max(0.0, dot(n, halfVec)), 36.0) * specMask * diffuse;
-        vec3 ambient = albedo * 0.16 + atmoColor * 0.06;
-        vec3 col = ambient + albedo * diffuse * 1.12 + vec3(0.95, 0.98, 1.0) * spec + atmoColor * rim * 0.45 * (0.3 + 0.7 * diffuse) + emissive + scanGlow;
+        float spec = pow(max(0.0, dot(n, halfVec)), 42.0) * specMask * diffuse;
+        vec3 ambient = albedo * 0.065 + atmoColor * 0.025;
+        vec3 rayleighRim = atmoColor * rim * (0.14 + 0.86 * diffuse) * 0.56;
+        vec3 col = ambient + albedo * diffuse * 1.18 + vec3(0.95, 0.98, 1.0) * spec + rayleighRim + emissive + scanGlow;
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

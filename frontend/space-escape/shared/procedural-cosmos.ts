@@ -364,6 +364,50 @@ function isClear(pos: Vec3, footprint: number, existing: readonly CelestialBody[
   return true;
 }
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+/** Pure deterministic HSL color harmonizer so each cosmos seed produces distinct world palettes. */
+function shiftColorHsl(hex: number, dH: number, dS: number, dL: number): number {
+  const r = ((hex >>> 16) & 255) / 255;
+  const g = ((hex >>> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) * 0.5;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  const nh = (((h + dH) % 1) + 1) % 1;
+  const ns = clamp01(s + dS);
+  const nl = clamp01(l + dL);
+  if (ns === 0) {
+    const c = Math.round(nl * 255);
+    return (c << 16) | (c << 8) | c;
+  }
+  const q = nl < 0.5 ? nl * (1 + ns) : nl + ns - nl * ns;
+  const p = 2 * nl - q;
+  const hue2rgb = (t: number) => {
+    const tt = ((t % 1) + 1) % 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const nr = Math.round(hue2rgb(nh + 1 / 3) * 255);
+  const ng = Math.round(hue2rgb(nh) * 255);
+  const nb = Math.round(hue2rgb(nh - 1 / 3) * 255);
+  return (nr << 16) | (ng << 8) | nb;
+}
+
 function makeBody(params: {
   id: string;
   name: string;
@@ -390,6 +434,14 @@ function makeBody(params: {
     params.preset.greenhouse,
   );
   const orbitalPeriodSec = Math.round(keplerOrbitalPeriod(orbitalDist, 2.4e11));
+  const paletteRng = createSeededRng(params.planetSeed ^ 0x2f6e2b1);
+  const dH = (paletteRng() - 0.5) * 0.12;
+  const dS = (paletteRng() - 0.5) * 0.14;
+  const dL = (paletteRng() - 0.5) * 0.1;
+  const color = shiftColorHsl(params.preset.color, dH, dS, dL);
+  const accentColor = shiftColorHsl(params.preset.accentColor, dH * 0.85, dS * 0.7, dL * 0.6);
+  const atmosphereColor = shiftColorHsl(params.preset.atmosphereColor, dH * 0.7, dS * 0.5, dL * 0.4);
+  const ringColor = shiftColorHsl(params.preset.ringColor, dH * 0.6, dS * 0.4, dL * 0.5);
   return {
     id: params.id,
     name: params.name,
@@ -398,9 +450,9 @@ function makeBody(params: {
     atmosphereRadius: params.atmosphereRadius,
     gravity: params.gravity,
     position: params.pos,
-    color: params.preset.color,
-    accentColor: params.preset.accentColor,
-    atmosphereColor: params.preset.atmosphereColor,
+    color,
+    accentColor,
+    atmosphereColor,
     unlocked: true,
     landable: true,
     landingSite: {
@@ -422,7 +474,9 @@ function makeBody(params: {
       z: params.pos.z,
     },
     rotationSpeed: params.rotationSpeed,
-    landmarks: params.landmarks,
+    landmarks: params.landmarks.map((lm) =>
+      lm.color === params.preset.accentColor ? { ...lm, color: accentColor } : lm,
+    ),
     procedural: true,
     seed: params.planetSeed,
     biome: params.preset.biome,
@@ -438,7 +492,7 @@ function makeBody(params: {
           hasRings: true,
           ringInnerRadius: params.ringInnerRadius,
           ringOuterRadius: params.ringOuterRadius,
-          ringColor: params.preset.ringColor,
+          ringColor,
         }
       : {}),
   };
