@@ -175,6 +175,9 @@ export function exoplanetRelief(
   const hills = fbm3(warpX, warpY, warpZ, 3); // [-1, 1]
   const ridges = ridged3(sx * 1.7 + 4.1, sy * 1.7 - 2.9, sz * 1.7 + 1.3, 4); // [0, 1]
   const fine = fbm3(nx * 10.5 + s, ny * 10.5, nz * 10.5 - s, 2);
+  // Local ground-scale micro-relief (~10-40 m ridges/dunes visible at explorer eye level on 2.5 m local terrain patches)
+  const localMicro = fbm3(nx * 28.0 - s * 1.3, ny * 28.0 + s * 0.8, nz * 28.0 + s * 0.5, 2);
+  const microFrac = localMicro * 0.0042;
 
   // Deterministic spherical impact crater bowls with raised ejecta rims
   const craterField = ridged3(nx * 3.1 - s * 0.7, ny * 3.1 + s * 0.4, nz * 3.1 + s * 0.9, 2);
@@ -188,32 +191,40 @@ export function exoplanetRelief(
     case "volcanic": {
       // Dramatic basaltic calderas, jagged peaks, and recessed magma rifts
       const rift = smoothstep(0.18, 0.0, Math.abs(base + 0.12));
-      rawFrac = Math.pow(ridges, 1.8) * 0.068 + base * 0.016 - rift * 0.042 + fine * 0.006;
+      rawFrac = Math.pow(ridges, 1.8) * 0.068 + base * 0.016 - rift * 0.042 + fine * 0.006 + microFrac * 1.15;
       break;
     }
     case "arid_canyon": {
-      // Terraced mesas and deep carved tectonic canyon networks
-      const terrace = Math.floor((base * 0.5 + 0.5) * 4) / 4;
+      // Smooth C1 terraced mesas and deep carved tectonic canyon networks
+      const mesaRaw = base * 0.5 + 0.5;
+      const terrace = mesaRaw - Math.sin(mesaRaw * Math.PI * 8) * 0.032;
       const canyon = smoothstep(0.14, 0.0, Math.abs(base));
-      rawFrac = (terrace - 0.35) * 0.055 + ridges * 0.026 - canyon * 0.046 + fine * 0.005;
+      rawFrac = (terrace - 0.35) * 0.055 + ridges * 0.026 - canyon * 0.046 + fine * 0.005 + microFrac;
       break;
     }
     case "cryo_ice": {
-      // Fractured glacial shelves, ridged pressure crests, and impact bowls
+      // MicroTech-style jagged alpine pressure ridges, glacial shelves, and carved crevasses
       const crack = smoothstep(0.1, 0.0, Math.abs(base - 0.18));
-      rawFrac = Math.pow(ridges, 2.2) * 0.048 + base * 0.015 - crack * 0.036 + fine * 0.005;
+      rawFrac = Math.pow(ridges, 1.85) * 0.056 + base * 0.015 - crack * 0.036 + fine * 0.006 + microFrac * 1.2;
       break;
     }
     case "oceanic": {
       // Smooth recessed ocean basin with sharp volcanic island chains
       const land = smoothstep(0.08, 0.32, base);
-      rawFrac = -0.018 * (1 - land) + land * (0.02 + Math.pow(ridges, 1.6) * 0.054) + fine * 0.004 * land;
+      rawFrac = -0.018 * (1 - land) + land * (0.02 + Math.pow(ridges, 1.6) * 0.054 + microFrac) + fine * 0.004 * land;
       break;
     }
     case "emerald_biosphere": {
       // Rolling continents, highlands, and alpine mountain belts
       const land = smoothstep(-0.1, 0.22, base);
-      rawFrac = -0.022 * (1 - land) + land * (0.02 + base * 0.018 + Math.pow(ridges, 1.7) * 0.048) + fine * 0.004;
+      rawFrac = -0.022 * (1 - land) + land * (0.02 + base * 0.018 + Math.pow(ridges, 1.7) * 0.048 + microFrac) + fine * 0.004;
+      break;
+    }
+    case "verdant_meadow": {
+      // Soft rolling terraced meadows, sunlit highland plateaus, and shallow meandering valleys
+      const valley = smoothstep(0.15, 0.0, Math.abs(base + 0.04));
+      const rolling = base * 0.024 + Math.pow(ridges, 1.45) * 0.034;
+      rawFrac = rolling - valley * 0.018 + fine * 0.005 + microFrac * 0.85;
       break;
     }
     case "ringed_giant": {
@@ -226,25 +237,26 @@ export function exoplanetRelief(
     case "bioluminescent_jungle": {
       // Lush bioluminescent river basins ringed by towering stepped rainforest ridges
       const basin = smoothstep(0.16, 0.0, Math.abs(base + 0.06));
-      rawFrac = -0.026 * basin + Math.pow(ridges, 1.55) * 0.056 + base * 0.018 + fine * 0.005;
+      rawFrac = -0.026 * basin + Math.pow(ridges, 1.55) * 0.056 + base * 0.018 + fine * 0.005 + microFrac;
       break;
     }
     case "crystalline_tundra": {
       // Faceted crystalline spires rising cleanly above glacial shelf terraces
       const spire = Math.pow(Math.max(0, ridges - 0.22), 2.0) * 0.085;
-      const shelf = Math.floor((base * 0.5 + 0.5) * 3) / 3 - 0.5;
-      rawFrac = shelf * 0.028 + spire + fine * 0.004;
+      const shelfRaw = base * 0.5 + 0.5;
+      const shelf = shelfRaw - Math.sin(shelfRaw * Math.PI * 6) * 0.04 - 0.5;
+      rawFrac = shelf * 0.028 + spire + fine * 0.004 + microFrac * 0.9;
       break;
     }
     case "sulfuric_geyser": {
-      // Recessed geothermal sulfur calderas and layered travertine rims
+      // Pyro-style recessed geothermal sulfur calderas and smooth terraced basalt rims
       const caldera = smoothstep(0.2, 0.0, Math.abs(base - 0.14));
       const rim = smoothstep(0.32, 0.16, Math.abs(base - 0.14)) * (1 - caldera);
-      rawFrac = -caldera * 0.038 + rim * 0.042 + ridges * 0.026 + fine * 0.006;
+      rawFrac = -caldera * 0.038 + rim * 0.044 + Math.pow(ridges, 1.5) * 0.032 + fine * 0.006 + microFrac * 1.1;
       break;
     }
     default:
-      rawFrac = base * 0.025 + ridges * 0.03;
+      rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
   }
 
   return r * clamp(rawFrac + hillDelta + craterDelta, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);

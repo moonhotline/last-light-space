@@ -33,7 +33,17 @@ export type ProceduralBiome =
   | "ringed_giant"
   | "bioluminescent_jungle"
   | "crystalline_tundra"
-  | "sulfuric_geyser";
+  | "sulfuric_geyser"
+  | "verdant_meadow";
+
+/** Physical dominant phase / landform archetype of a procedural world. */
+export type PlanetMatterState =
+  | "gaseous"
+  | "liquid"
+  | "solid"
+  | "meadow"
+  | "sulfur_lava"
+  | "glacial";
 
 export interface CelestialBody {
   id: string;
@@ -57,6 +67,7 @@ export interface CelestialBody {
   procedural?: boolean;
   seed?: number;
   biome?: ProceduralBiome;
+  matterState?: PlanetMatterState;
   accentColor?: number;
   hasClouds?: boolean;
   equilibriumTempK?: number;
@@ -71,6 +82,7 @@ export const DEFAULT_PROCEDURAL_PLANET_COUNT = 18;
 
 interface BiomePreset {
   biome: ProceduralBiome;
+  matterState: PlanetMatterState;
   labelZh: string;
   subtitle: string;
   radiusRange: [number, number];
@@ -89,6 +101,7 @@ interface BiomePreset {
 const BIOME_PRESETS: readonly BiomePreset[] = [
   {
     biome: "oceanic",
+    matterState: "liquid",
     labelZh: "蔚蓝水世界",
     subtitle: "OCEANIC ARCHIPELAGO",
     radiusRange: [440, 650],
@@ -105,6 +118,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "arid_canyon",
+    matterState: "solid",
     labelZh: "赤漠裂谷星",
     subtitle: "ARID CANYON FRONTIER",
     radiusRange: [380, 560],
@@ -121,11 +135,12 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "cryo_ice",
-    labelZh: "极寒冰环星",
-    subtitle: "CRYO GLACIAL CRUST",
+    matterState: "glacial",
+    labelZh: "极光冰川星",
+    subtitle: "CRYO GLACIAL ALPINE",
     radiusRange: [360, 540],
     gravityRange: [3.4, 6.0],
-    color: 0x9ecae1,
+    color: 0x8fbcd8,
     accentColor: 0xe8f6ff,
     atmosphereColor: 0x7dd3fc,
     hasClouds: true,
@@ -137,6 +152,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "volcanic",
+    matterState: "sulfur_lava",
     labelZh: "熔岩炼狱星",
     subtitle: "TECTONIC MAGMA WORLD",
     radiusRange: [360, 520],
@@ -153,6 +169,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "emerald_biosphere",
+    matterState: "meadow",
     labelZh: "翡翠生命星",
     subtitle: "EMERALD BIOSPHERE",
     radiusRange: [460, 660],
@@ -169,6 +186,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "ringed_giant",
+    matterState: "gaseous",
     labelZh: "光环气巨星",
     subtitle: "RINGED GAS GIANT",
     radiusRange: [680, 920],
@@ -185,6 +203,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "bioluminescent_jungle",
+    matterState: "meadow",
     labelZh: "荧光丛林星",
     subtitle: "BIOLUMINESCENT CANOPY",
     radiusRange: [420, 620],
@@ -201,6 +220,7 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "crystalline_tundra",
+    matterState: "solid",
     labelZh: "晶簇苔原星",
     subtitle: "CRYSTALLINE TUNDRA",
     radiusRange: [370, 550],
@@ -217,8 +237,9 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
   },
   {
     biome: "sulfuric_geyser",
-    labelZh: "硫磺热泉星",
-    subtitle: "SULFURIC GEOTHERMAL",
+    matterState: "sulfur_lava",
+    labelZh: "硫磺熔岩星",
+    subtitle: "PYRO SULFUR CALDERA",
     radiusRange: [360, 530],
     gravityRange: [5.2, 8.8],
     color: 0x785a28,
@@ -231,6 +252,23 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
     albedo: 0.34,
     greenhouse: 165,
   },
+  {
+    biome: "verdant_meadow",
+    matterState: "meadow",
+    labelZh: "植物草甸星",
+    subtitle: "VERDANT MEADOW HIGHLANDS",
+    radiusRange: [430, 610],
+    gravityRange: [6.0, 8.9],
+    color: 0x3a7a42,
+    accentColor: 0xc6db68,
+    atmosphereColor: 0x7be0b4,
+    hasClouds: true,
+    ringChance: 0.2,
+    ringColor: 0xbce6c2,
+    landmarkKinds: ["plateau", "basin"],
+    albedo: 0.32,
+    greenhouse: 28,
+  },
 ];
 
 const MOON_BIOMES: readonly ProceduralBiome[] = [
@@ -239,6 +277,7 @@ const MOON_BIOMES: readonly ProceduralBiome[] = [
   "bioluminescent_jungle",
   "arid_canyon",
   "sulfuric_geyser",
+  "verdant_meadow",
   "oceanic",
 ];
 
@@ -325,6 +364,50 @@ function isClear(pos: Vec3, footprint: number, existing: readonly CelestialBody[
   return true;
 }
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+/** Pure deterministic HSL color harmonizer so each cosmos seed produces distinct world palettes. */
+function shiftColorHsl(hex: number, dH: number, dS: number, dL: number): number {
+  const r = ((hex >>> 16) & 255) / 255;
+  const g = ((hex >>> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) * 0.5;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  const nh = (((h + dH) % 1) + 1) % 1;
+  const ns = clamp01(s + dS);
+  const nl = clamp01(l + dL);
+  if (ns === 0) {
+    const c = Math.round(nl * 255);
+    return (c << 16) | (c << 8) | c;
+  }
+  const q = nl < 0.5 ? nl * (1 + ns) : nl + ns - nl * ns;
+  const p = 2 * nl - q;
+  const hue2rgb = (t: number) => {
+    const tt = ((t % 1) + 1) % 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const nr = Math.round(hue2rgb(nh + 1 / 3) * 255);
+  const ng = Math.round(hue2rgb(nh) * 255);
+  const nb = Math.round(hue2rgb(nh - 1 / 3) * 255);
+  return (nr << 16) | (ng << 8) | nb;
+}
+
 function makeBody(params: {
   id: string;
   name: string;
@@ -351,6 +434,14 @@ function makeBody(params: {
     params.preset.greenhouse,
   );
   const orbitalPeriodSec = Math.round(keplerOrbitalPeriod(orbitalDist, 2.4e11));
+  const paletteRng = createSeededRng(params.planetSeed ^ 0x2f6e2b1);
+  const dH = (paletteRng() - 0.5) * 0.12;
+  const dS = (paletteRng() - 0.5) * 0.14;
+  const dL = (paletteRng() - 0.5) * 0.1;
+  const color = shiftColorHsl(params.preset.color, dH, dS, dL);
+  const accentColor = shiftColorHsl(params.preset.accentColor, dH * 0.85, dS * 0.7, dL * 0.6);
+  const atmosphereColor = shiftColorHsl(params.preset.atmosphereColor, dH * 0.7, dS * 0.5, dL * 0.4);
+  const ringColor = shiftColorHsl(params.preset.ringColor, dH * 0.6, dS * 0.4, dL * 0.5);
   return {
     id: params.id,
     name: params.name,
@@ -359,9 +450,9 @@ function makeBody(params: {
     atmosphereRadius: params.atmosphereRadius,
     gravity: params.gravity,
     position: params.pos,
-    color: params.preset.color,
-    accentColor: params.preset.accentColor,
-    atmosphereColor: params.preset.atmosphereColor,
+    color,
+    accentColor,
+    atmosphereColor,
     unlocked: true,
     landable: true,
     landingSite: {
@@ -383,10 +474,13 @@ function makeBody(params: {
       z: params.pos.z,
     },
     rotationSpeed: params.rotationSpeed,
-    landmarks: params.landmarks,
+    landmarks: params.landmarks.map((lm) =>
+      lm.color === params.preset.accentColor ? { ...lm, color: accentColor } : lm,
+    ),
     procedural: true,
     seed: params.planetSeed,
     biome: params.preset.biome,
+    matterState: params.preset.matterState,
     hasClouds: params.preset.hasClouds,
     equilibriumTempK,
     orbitalPeriodSec,
@@ -398,7 +492,7 @@ function makeBody(params: {
           hasRings: true,
           ringInnerRadius: params.ringInnerRadius,
           ringOuterRadius: params.ringOuterRadius,
-          ringColor: params.preset.ringColor,
+          ringColor,
         }
       : {}),
   };
@@ -417,14 +511,14 @@ export function generateSeededPlanets(
   const rng = createSeededRng(cleanSeed);
   const clampedCount = Math.max(0, Math.min(24, Math.floor(count)));
 
-  // Reserve natural moons when generating a full star system while guaranteeing all 9 primary biomes for count >= 9
+  // Reserve natural moons when generating a full star system while guaranteeing all 10 primary biomes for count >= 10
   const moonCount =
-    clampedCount > 9
-      ? Math.min(6, Math.max(0, clampedCount - 9), Math.floor((clampedCount - 6) / 2))
+    clampedCount > 10
+      ? Math.min(6, Math.max(0, clampedCount - 10), Math.floor((clampedCount - 6) / 2))
       : 0;
   const primaryCount = clampedCount - moonCount;
 
-  // Shuffle biome order deterministically so the first 9 primary worlds cover all 9 archetypes
+  // Shuffle biome order deterministically so the first 10 primary worlds cover all 10 archetypes across all 6 matter states
   const biomeOrder = [...BIOME_PRESETS];
   for (let i = biomeOrder.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));

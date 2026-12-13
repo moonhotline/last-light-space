@@ -424,16 +424,16 @@ interface FlightTuning {
 
 const FLIGHT_TUNING: Record<SpaceshipKind, FlightTuning> = {
   light_fighter: {
-    turnRate: 1.8, turnResponse: 12, maxBank: 0.52, rollResponse: 12,
-    maxPitch: 0.82, pitchResponse: 8.5, lateralAssist: 1.65,
-    acceleration: 48, drag: 0.28, boostDrag: 0.16, surfaceSpeed: 98, surfaceBoost: SHIP_MAX_SPEED,
-    cruiseSpeed: 285, cruiseBoost: SHIP_MAX_SPEED, climbForce: 150,
+    turnRate: 1.8, turnResponse: 15, maxBank: 0.52, rollResponse: 14,
+    maxPitch: 0.84, pitchResponse: 10.5, lateralAssist: 2.35,
+    acceleration: 56, drag: 0.3, boostDrag: 0.14, surfaceSpeed: 112, surfaceBoost: SHIP_MAX_SPEED,
+    cruiseSpeed: 310, cruiseBoost: SHIP_MAX_SPEED, climbForce: 165,
   },
   intergalactic: {
-    turnRate: 0.8, turnResponse: 4, maxBank: 0.4, rollResponse: 5,
-    maxPitch: 0.62, pitchResponse: 4.5, lateralAssist: 0.85,
-    acceleration: 25, drag: 0.11, boostDrag: 0.11, surfaceSpeed: 66, surfaceBoost: SHIP_MAX_SPEED,
-    cruiseSpeed: 265, cruiseBoost: SHIP_MAX_SPEED, climbForce: 112.5,
+    turnRate: 0.88, turnResponse: 5.2, maxBank: 0.4, rollResponse: 6.2,
+    maxPitch: 0.64, pitchResponse: 5.8, lateralAssist: 1.25,
+    acceleration: 30, drag: 0.11, boostDrag: 0.11, surfaceSpeed: 74, surfaceBoost: SHIP_MAX_SPEED,
+    cruiseSpeed: 280, cruiseBoost: SHIP_MAX_SPEED, climbForce: 125,
   },
 };
 
@@ -496,18 +496,18 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     const turn = pilot
       ? Math.atan2(Math.sin(i.yaw - s.yaw), Math.cos(i.yaw - s.yaw))
       : 0;
-    const targetYawVelocity = clamp(turn * 4, -tuning.turnRate, tuning.turnRate);
+    const targetYawVelocity = clamp(turn * 4.6, -tuning.turnRate, tuning.turnRate);
     const yawVelocity = (s.yawVelocity ?? 0) +
       (targetYawVelocity - (s.yawVelocity ?? 0)) * (1 - Math.exp(-tuning.turnResponse * DT));
     const yawStep = clamp(yawVelocity * DT, -Math.abs(turn), Math.abs(turn));
     s.yaw += yawStep;
     s.yawVelocity = yawStep / DT;
     const targetBank = clamp(
-      -s.yawVelocity / tuning.turnRate * tuning.maxBank - i.side * 0.08,
+      -s.yawVelocity / tuning.turnRate * tuning.maxBank - i.side * 0.12,
       -tuning.maxBank, tuning.maxBank,
     );
     s.bank += (targetBank - s.bank) * (1 - Math.exp(-tuning.rollResponse * DT));
-    const damping = i.brake || !pilot ? 3.5 : (boosting ? tuning.boostDrag : tuning.drag);
+    const damping = i.brake ? 4.8 : (!pilot ? 3.5 : (boosting ? tuning.boostDrag : tuning.drag));
     const drag = Math.exp(-damping * DT);
     const frame = celestialFlightFrame(s, s.yaw);
     s.flightRotation = { x: frame.surfaceRotation.x, y: frame.surfaceRotation.y,
@@ -579,10 +579,12 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     let gravity = 3;
     let atmoDrag = 0;
     let atmoDensity = 0;
+    let surfaceAlt = 0;
     let radialHomeNormal: Vector3 | null = null;
     if (frame.capture) {
       const capBody = frame.capture.body;
-      const capR = capBody.radius + Math.max(0, frame.capture.altitude);
+      surfaceAlt = Math.max(0, frame.capture.altitude);
+      const capR = capBody.radius + surfaceAlt;
       gravity = inverseSquareGravity(capBody.gravity, capBody.radius, capR) * frame.capture.weight;
       const profile = bodyAtmosphereProfile(capBody);
       const rho = atmosphericDensity(
@@ -602,6 +604,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const hny = hdy / homeDist;
       const hnz = hdz / homeDist;
       const homeAlt = Math.max(0, homeDist - homeSphereRadiusAt(hnx, hny, hnz));
+      surfaceAlt = homeAlt;
       const homeG = inverseSquareGravity(HOME_SURFACE_GRAVITY, HOME_PLANET_SPHERE.radius, homeDist);
       // Scale smoothly so basin hover feel remains light while orbital gravity decays naturally
       gravity = Math.min(3.4, homeG * 0.45);
@@ -624,8 +627,8 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
       tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
     }
-    // Dynamic atmospheric wind drift scaled by local atmospheric density (both home & exoplanets, zero HP drain)
-    if (pilot && !s.grounded && atmoDensity > 0.01 && !i.brake) {
+    // Dynamic atmospheric wind drift scaled by local atmospheric density above landing-flare altitude (zero HP drain)
+    if (pilot && !s.grounded && surfaceAlt > 10 && atmoDensity > 0.01 && !i.brake) {
       const weather = evaluatePlanetWeather(frame.capture?.body ?? null, sim.s.time, sim.s.seed);
       const densityScale = Math.min(1, atmoDensity);
       const windPush = weather.windSpeed * weather.intensity * densityScale * 0.14 * DT;

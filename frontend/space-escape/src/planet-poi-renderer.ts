@@ -8,9 +8,16 @@
  */
 
 import * as THREE from "three";
-import { SOLAR_SYSTEM, normalizeCosmosSeed, syncCosmosSeed } from "../shared/celestial";
+import {
+  SOLAR_SYSTEM,
+  celestialSurfaceRadiusAt,
+  normalizeCosmosSeed,
+  syncCosmosSeed,
+  type CelestialBody,
+} from "../shared/celestial";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE } from "../shared/home-planet";
 import { getPlanetPois, type PlanetPoi, type PlanetPoiKind } from "../shared/planet-topology";
+import { createSeededRng } from "../shared/procedural-cosmos";
 import type { Vec } from "../shared/map";
 
 interface MountedPoi {
@@ -19,6 +26,43 @@ interface MountedPoi {
   visual: THREE.Object3D | null;
   baseOffsetY: number;
   hydrated: boolean;
+}
+
+interface MountedScatter {
+  planetId: string;
+  group: THREE.Group;
+  hydrated: boolean;
+}
+
+const SCATTER_PER_PLANET = 18;
+const ATMO_PARTICLE_COUNT = 120;
+
+const _scatterDir = new THREE.Vector3();
+const _poleUp = new THREE.Vector3();
+const _poleEast = new THREE.Vector3();
+const _poleNorth = new THREE.Vector3();
+
+function makeRadialGlowTexture(): THREE.DataTexture {
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const d = Math.hypot(dx, dy);
+      const a = Math.max(0, 1 - d);
+      const falloff = a * a;
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = Math.round(falloff * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 const POI_TARGET_HEIGHT: Record<PlanetPoiKind, number> = {
@@ -69,11 +113,172 @@ function orientOnNormal(
 export class PlanetPoiRenderer {
   readonly group = new THREE.Group();
   readonly mounted = new Map<string, MountedPoi>();
+  readonly scatter = new Map<string, MountedScatter>();
+  readonly atmoParticles: THREE.Points;
+  private readonly atmoGeo: THREE.BufferGeometry;
+  private readonly atmoMat: THREE.PointsMaterial;
+  private readonly atmoTex: THREE.DataTexture;
+  private readonly atmoSeeds: Float32Array;
   private mountedSeed = -1;
 
   constructor(scene: THREE.Scene) {
     this.group.name = "planet-ecological-pois";
     scene.add(this.group);
+
+    this.atmoGeo = new THREE.BufferGeometry();
+    this.atmoGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(new Float32Array(ATMO_PARTICLE_COUNT * 3), 3),
+    );
+    this.atmoSeeds = new Float32Array(ATMO_PARTICLE_COUNT * 3);
+    const rng = createSeededRng(4096);
+    for (let i = 0; i < ATMO_PARTICLE_COUNT; i++) {
+      this.atmoSeeds[i * 3] = rng() * Math.PI * 2;
+      this.atmoSeeds[i * 3 + 1] = 6 + rng() * 58;
+      this.atmoSeeds[i * 3 + 2] = rng();
+    }
+    this.atmoTex = makeRadialGlowTexture();
+    this.atmoMat = new THREE.PointsMaterial({
+      size: 1.35,
+      map: this.atmoTex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      color: 0x9de6ff,
+    });
+    this.atmoParticles = new THREE.Points(this.atmoGeo, this.atmoMat);
+    this.atmoParticles.name = "biome-atmosphere-particles";
+    this.atmoParticles.visible = false;
+    this.atmoParticles.frustumCulled = false;
+    this.group.add(this.atmoParticles);
+  }
+
+  private tryHydrateScatter(
+    entry: MountedScatter,
+    body: CelestialBody,
+    cleanSeed: number,
+    mineralTemplate: THREE.Object3D | undefined,
+  ) {
+    if (entry.hydrated || !mineralTemplate) return;
+
+    const rng = createSeededRng((body.seed ?? cleanSeed) ^ 0x5c477e1);
+    const poleX = body.landingSite.x - body.position.x;
+    const poleY = body.landingSite.y - body.position.y;
+    const poleZ = body.landingSite.z - body.position.z;
+    const pLen = Math.hypot(poleX, poleY, poleZ) || 1;
+    // Use dedicated pole-frame scratch vectors so orientOnNormal() never overwrites the anchor basis
+    _poleUp.set(poleX / pLen, poleY / pLen, poleZ / pLen);
+    if (Math.abs(_poleUp.y) < 0.92) {
+      _poleEast.set(0, 1, 0).cross(_poleUp).normalize();
+    } else {
+      _poleEast.set(1, 0, 0).cross(_poleUp).normalize();
+    }
+    _poleNorth.crossVectors(_poleUp, _poleEast).normalize();
+
+    const baseR = Math.max(1, body.radius);
+    for (let i = 0; i < SCATTER_PER_PLANET; i++) {
+      const bearing = (i / SCATTER_PER_PLANET) * Math.PI * 2 + (rng() - 0.5) * 0.42;
+      const arcMeters = 18 + Math.pow(rng(), 0.75) * 115;
+      const theta = Math.min(0.45, arcMeters / baseR);
+      const tx = Math.sin(bearing) * _poleEast.x + Math.cos(bearing) * _poleNorth.x;
+      const ty = Math.sin(bearing) * _poleEast.y + Math.cos(bearing) * _poleNorth.y;
+      const tz = Math.sin(bearing) * _poleEast.z + Math.cos(bearing) * _poleNorth.z;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      _scatterDir
+        .set(_poleUp.x * cosT + tx * sinT, _poleUp.y * cosT + ty * sinT, _poleUp.z * cosT + tz * sinT)
+        .normalize();
+
+      const surfR = celestialSurfaceRadiusAt(body, _scatterDir.x, _scatterDir.y, _scatterDir.z);
+      const pivot = new THREE.Group();
+      pivot.position.set(
+        body.position.x + _scatterDir.x * surfR,
+        body.position.y + _scatterDir.y * surfR,
+        body.position.z + _scatterDir.z * surfR,
+      );
+      orientOnNormal(_scatterDir.x, _scatterDir.y, _scatterDir.z, rng() * Math.PI * 2, pivot.quaternion);
+
+      const clone = mineralTemplate.clone(true);
+      clone.position.set(0, 0, 0);
+      clone.rotation.set(0, 0, 0);
+      clone.scale.set(1, 1, 1);
+      clone.updateMatrixWorld(true);
+      _bounds.makeEmpty();
+      try {
+        _bounds.setFromObject(clone);
+      } catch {
+        _bounds.makeEmpty();
+      }
+      if (!_bounds.isEmpty()) {
+        _bounds.getSize(_size);
+        const maxDim = Math.max(_size.x, _size.y, _size.z);
+        const targetH = 1.6 + rng() * 3.6;
+        if (maxDim > 0.01) {
+          clone.scale.setScalar(targetH / maxDim);
+          clone.updateMatrixWorld(true);
+          _bounds.setFromObject(clone);
+        }
+        _bounds.getCenter(_center);
+        // Embed base 35cm into spherical relief so rock outcrops never hover on steep slopes
+        clone.position.set(-_center.x, -_bounds.min.y - 0.35, -_center.z);
+      }
+      clone.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = false;
+          node.receiveShadow = true;
+          node.frustumCulled = true;
+        }
+      });
+      pivot.add(clone);
+      entry.group.add(pivot);
+    }
+
+    entry.hydrated = true;
+  }
+
+  private updateAtmoParticles(viewerPos: Vec, body: CelestialBody | null, worldTime: number) {
+    if (!body || !body.procedural) {
+      this.atmoParticles.visible = false;
+      return;
+    }
+    const dx = viewerPos.x - body.position.x;
+    const dy = viewerPos.y - body.position.y;
+    const dz = viewerPos.z - body.position.z;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    if (dist - body.radius > 280) {
+      this.atmoParticles.visible = false;
+      return;
+    }
+
+    _up.set(dx / dist, dy / dist, dz / dist);
+    if (Math.abs(_up.y) < 0.92) {
+      _east.set(0, 1, 0).cross(_up).normalize();
+    } else {
+      _east.set(1, 0, 0).cross(_up).normalize();
+    }
+    _north.crossVectors(_up, _east).normalize();
+
+    const falling = body.matterState === "glacial" || body.biome === "cryo_ice";
+    const driftSpeed = falling ? -0.14 : 0.09;
+    this.atmoMat.color.setHex(body.accentColor ?? body.atmosphereColor);
+    this.atmoMat.size = falling ? 1.15 : 1.45;
+
+    const posAttr = this.atmoGeo.getAttribute("position") as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    for (let i = 0; i < ATMO_PARTICLE_COUNT; i++) {
+      const ang = this.atmoSeeds[i * 3] + worldTime * (falling ? 0.08 : 0.05);
+      const rad = this.atmoSeeds[i * 3 + 1];
+      const phase = ((this.atmoSeeds[i * 3 + 2] + worldTime * driftSpeed) % 1 + 1) % 1;
+      const heightOff = -4 + phase * 26;
+      const ox = Math.cos(ang) * rad;
+      const oz = Math.sin(ang) * rad;
+      arr[i * 3] = viewerPos.x + _east.x * ox + _north.x * oz + _up.x * heightOff;
+      arr[i * 3 + 1] = viewerPos.y + _east.y * ox + _north.y * oz + _up.y * heightOff;
+      arr[i * 3 + 2] = viewerPos.z + _east.z * ox + _north.z * oz + _up.z * heightOff;
+    }
+    posAttr.needsUpdate = true;
+    this.atmoParticles.visible = true;
   }
 
   private tryHydrate(
@@ -170,7 +375,36 @@ export class PlanetPoiRenderer {
     }
 
     const activeIds = new Set<string>();
+    const activeScatterPlanets = new Set<string>();
+    let closestProcedural: CelestialBody | null = null;
+    let closestProceduralDist = Infinity;
     for (const planetId of desiredPlanets) {
+      const body = SOLAR_SYSTEM[planetId];
+      if (body?.procedural) {
+        const d = Math.hypot(
+          viewerPos.x - body.position.x,
+          viewerPos.y - body.position.y,
+          viewerPos.z - body.position.z,
+        );
+        if (d < closestProceduralDist) {
+          closestProceduralDist = d;
+          closestProcedural = body;
+        }
+        if (d < body.radius + 680) {
+          activeScatterPlanets.add(planetId);
+          let sc = this.scatter.get(planetId);
+          if (!sc) {
+            const grp = new THREE.Group();
+            grp.name = `biome-scatter-${planetId}`;
+            this.group.add(grp);
+            sc = { planetId, group: grp, hydrated: false };
+            this.scatter.set(planetId, sc);
+          }
+          if (!sc.hydrated) {
+            this.tryHydrateScatter(sc, body, cleanSeed, templates.get("mineral_grove"));
+          }
+        }
+      }
       const pois = getPlanetPois(planetId, cleanSeed);
       for (const poi of pois) {
         activeIds.add(poi.id);
@@ -206,6 +440,13 @@ export class PlanetPoiRenderer {
         this.mounted.delete(id);
       }
     }
+    for (const [planetId, sc] of this.scatter) {
+      if (!activeScatterPlanets.has(planetId)) {
+        sc.group.removeFromParent();
+        this.scatter.delete(planetId);
+      }
+    }
+    this.updateAtmoParticles(viewerPos, closestProcedural, worldTime);
   }
 
   clear() {
@@ -213,10 +454,18 @@ export class PlanetPoiRenderer {
       entry.root.removeFromParent();
     }
     this.mounted.clear();
+    for (const sc of this.scatter.values()) {
+      sc.group.removeFromParent();
+    }
+    this.scatter.clear();
+    this.atmoParticles.visible = false;
   }
 
   dispose() {
     this.clear();
+    this.atmoGeo.dispose();
+    this.atmoMat.dispose();
+    this.atmoTex.dispose();
     this.group.removeFromParent();
   }
 }

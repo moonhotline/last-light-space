@@ -151,6 +151,7 @@ export class GameView {
   ecologyRenderer: EcologyRenderer;
   weatherSystem: PlanetaryWeatherSystem;
   private poiTemplates = new Map<PlanetPoiKind, THREE.Object3D>();
+  private lastDiscoveryCount = 0;
 
   beacons: THREE.Group[] = [];
   beaconBeams: THREE.Mesh[] = [];
@@ -199,10 +200,10 @@ export class GameView {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.shadowMap.enabled = true;
     this.scene.fog = new THREE.FogExp2(0x0c141d, 0.00004);
-    this.scene.add(new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.8));
+    this.scene.add(new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.25));
     this.sun.position.set(-240, 190, -140);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -315,7 +316,7 @@ export class GameView {
     this.toolPass.clear = false;
     this.toolPass.clearDepth = true;
     this.composer.addPass(this.toolPass);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.34, 0.55, 1.2);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.26, 0.52, 1.18);
     this.composer.addPass(this.bloom);
     this.cinematic = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
@@ -921,10 +922,12 @@ export class GameView {
         const shipSpeed = Math.hypot(ship.vx, ship.vy, ship.vz);
         const speedRatio = clamp(shipSpeed / SHIP_MAX_SPEED, 0, 1.0);
         const isBoostNow = pilotFlight ? pilotFlight.boosting : Boolean(ship.boosting);
+        const isBrakeNow = pilotFlight ? pilotFlight.braking : Boolean(ship.braking);
         const pulseKick = (ship.boostPulse ?? 0) * 5.2 * this.effects;
-        let fov = 60 + speedRatio * 18 + (isBoostNow ? 3.5 : 0) + pulseKick;
+        const brakeDip = isBrakeNow ? 2.2 * this.effects : 0;
+        let fov = 62 + speedRatio * 15 + (isBoostNow ? 3.5 : 0) + pulseKick - brakeDip;
         if (this.activeWeapon === "camera") fov = fov / Math.max(1, this.cameraZoom);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 6.5, dt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 7.5, dt);
         this.camera.updateProjectionMatrix();
       } else {
         let fov = 66 + clamp(speed / 43) * 8 * this.effects;
@@ -997,18 +1000,18 @@ export class GameView {
           this.flightSpringArm.pitch = targetPitch;
           this.flightSpringArm.initialized = true;
         } else {
-          this.flightSpringArm.focus.lerp(idealFocus, 1 - Math.exp(-dt * 11));
-          this.flightSpringArm.position.lerp(idealCamPos, 1 - Math.exp(-dt * 8.5));
+          this.flightSpringArm.focus.lerp(idealFocus, 1 - Math.exp(-dt * 13.5));
+          this.flightSpringArm.position.lerp(idealCamPos, 1 - Math.exp(-dt * 10.5));
           this.flightSpringArm.roll = THREE.MathUtils.damp(
             this.flightSpringArm.roll,
             targetRoll,
-            7,
+            8.5,
             dt,
           );
           this.flightSpringArm.pitch = THREE.MathUtils.damp(
             this.flightSpringArm.pitch,
             targetPitch,
-            6,
+            7.5,
             dt,
           );
         }
@@ -1337,6 +1340,11 @@ export class GameView {
       worldTime,
     );
     this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed);
+    const discoveryCount = s?.discoveries.length ?? 0;
+    if (discoveryCount > this.lastDiscoveryCount) {
+      this.interplanetary.triggerScanPulse(viewerPos, capturedBody?.id ?? me?.planet ?? null);
+    }
+    this.lastDiscoveryCount = discoveryCount;
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {

@@ -10,6 +10,7 @@ import {
   normalizeCosmosSeed,
   type CelestialBody,
   type CelestialLandmark,
+  type PlanetMatterState,
   type ProceduralBiome,
   type Vec3,
 } from "./procedural-cosmos";
@@ -22,6 +23,7 @@ export {
   normalizeCosmosSeed,
   type CelestialBody,
   type CelestialLandmark,
+  type PlanetMatterState,
   type ProceduralBiome,
   type Vec3,
 };

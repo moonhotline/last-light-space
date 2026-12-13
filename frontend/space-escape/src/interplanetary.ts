@@ -24,6 +24,7 @@ import {
   planetBumpTexture,
   planetTexture,
 } from "./celestial-visuals";
+import { LocalTerrainPatch } from "./local-terrain-patch";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { exoplanetRelief } from "../shared/cosmos-genesis";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, homeSphereRadiusAt } from "../shared/home-planet";
@@ -395,6 +396,8 @@ export class InterplanetarySystem {
   mercuryOrbitEntered = false; // Legacy status for Mercury-specific consumers
   private capturedPlanet: string | null = null;
   private renderedCosmosSeed = getActiveCosmosSeed();
+  private elapsedTime = 0;
+  readonly localTerrainPatch: LocalTerrainPatch;
 
   onModelLoaded?: () => void;
 
@@ -402,6 +405,7 @@ export class InterplanetarySystem {
     this.scene = scene;
     this.camera = camera;
     this.scene.add(this.systemGroup);
+    this.localTerrainPatch = new LocalTerrainPatch(this.systemGroup);
     this.scene.add(this.mineralNodes);
     this.assetLibrary.visible = false;
     this.scene.add(this.assetLibrary);
@@ -441,6 +445,9 @@ export class InterplanetarySystem {
     const changed = syncCosmosSeed(seed);
     const activeSeed = getActiveCosmosSeed();
     if (!changed && this.renderedCosmosSeed === activeSeed) return;
+
+    // Detach local high-density patch before disposing outgoing procedural planet materials
+    this.localTerrainPatch.reset();
 
     for (const [id, entry] of [...this.planets.entries()]) {
       if (!entry.body.procedural) continue;
@@ -722,8 +729,38 @@ export class InterplanetarySystem {
     }
   }
 
+  /** Trigger a Star Citizen-style holographic radar scan wave across the active procedural planet. */
+  triggerScanPulse(origin: { x: number; y: number; z: number }, planetId?: string | null): string | null {
+    let targetEntry = planetId ? this.planets.get(planetId) : undefined;
+    if (!targetEntry || !targetEntry.body.procedural) {
+      let bestDist = Infinity;
+      for (const entry of this.planets.values()) {
+        if (!entry.body.procedural) continue;
+        const d = Math.hypot(
+          origin.x - entry.body.position.x,
+          origin.y - entry.body.position.y,
+          origin.z - entry.body.position.z,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          targetEntry = entry;
+        }
+      }
+    }
+    if (!targetEntry || !(targetEntry.surfaceMesh.material instanceof THREE.ShaderMaterial)) {
+      return null;
+    }
+    const uniforms = targetEntry.surfaceMesh.material.uniforms;
+    if (uniforms.uScanTime && uniforms.uScanOrigin) {
+      uniforms.uScanTime.value = this.elapsedTime;
+      (uniforms.uScanOrigin.value as THREE.Vector3).set(origin.x, origin.y, origin.z);
+    }
+    return targetEntry.body.id;
+  }
+
   /** Step solar system rotation & flight physics */
   step(dt: number, shipPos: { x: number; y: number; z: number; planet?: string | null }) {
+    this.elapsedTime += Number.isFinite(dt) && dt > 0 ? dt : 0;
     const capture = celestialCapture(shipPos);
     const requested =
       shipPos.planet && shipPos.planet !== HOME_GLOBE_ID ? SOLAR_SYSTEM[shipPos.planet] : null;
@@ -777,6 +814,8 @@ export class InterplanetarySystem {
           // Landmarks rotate about the same center as the textured crust.
           if (child.name.startsWith("landmark-")) child.rotation.y += rotationStep;
         }
+      } else if (entry.surfaceMesh.material instanceof THREE.ShaderMaterial && entry.surfaceMesh.material.uniforms?.uTime) {
+        entry.surfaceMesh.material.uniforms.uTime.value = this.elapsedTime;
       }
       if (entry.portal) entry.portal.material.uniforms.time.value += dt;
       if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;
@@ -815,6 +854,16 @@ export class InterplanetarySystem {
         }
       }
     }
+    // Update local high-density 2.5 m terrain patch beneath explorer on nearby procedural worlds
+    const patchEntry =
+      current?.procedural ? this.planets.get(current.id) : null;
+    this.localTerrainPatch.update(
+      shipPos,
+      patchEntry?.body ?? null,
+      (patchEntry?.surfaceMesh.material as THREE.Material | undefined) ?? null,
+      this.renderedCosmosSeed,
+    );
+
     // Mineral clusters crystal oscillation
     this.mineralNodes.children.forEach((c, idx) => {
       c.rotation.y += 0.4 * dt * (idx % 2 === 0 ? 1 : -1);
