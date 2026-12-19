@@ -30,12 +30,12 @@ export const PBR_TEXTURE_PATHS = {
 } as const;
 
 const SOLAR_TEXTURE_PATHS: Record<string, string> = {
-  venus: "/assets/models/solar_system/textures/Venus_baseColor.png",
-  mars: "/assets/models/solar_system/textures/Mars_baseColor.png",
-  jupiter: "/assets/models/solar_system/textures/Jupiter_baseColor.png",
-  saturn: "/assets/models/solar_system/textures/Saturn_baseColor.png",
-  mercury: "/assets/models/solar_system/textures/Mercury_baseColor.png",
-  earth: "/assets/models/solar_system/textures/Earth_baseColor.png",
+  venus: "/assets/models/solar_system/textures/Venus_baseColor.webp",
+  mars: "/assets/models/solar_system/textures/Mars_baseColor.webp",
+  jupiter: "/assets/models/solar_system/textures/Jupiter_baseColor.webp",
+  saturn: "/assets/models/solar_system/textures/Saturn_baseColor.webp",
+  mercury: "/assets/models/solar_system/textures/Mercury_baseColor.webp",
+  earth: "/assets/models/solar_system/textures/Earth_baseColor.webp",
 };
 
 /** Fast seamless 3-octave spherical turbulence (zero polar pinching, ~6x faster CPU boot). */
@@ -968,9 +968,9 @@ export function buildPlanetaryRings(body: CelestialBody) {
     depthWrite: false,
   });
 
-  // In browser runtime, enrich Saturn's ring with shipped Ring_baseColor.png if available
+  // In browser runtime, enrich Saturn's ring with shipped Ring_baseColor.webp if available
   if (typeof document !== "undefined" && body.id === "saturn") {
-    new THREE.TextureLoader().load("/assets/models/solar_system/textures/Ring_baseColor.png", (ringTex) => {
+    new THREE.TextureLoader().load("/assets/models/solar_system/textures/Ring_baseColor.webp", (ringTex) => {
       ringTex.colorSpace = THREE.SRGBColorSpace;
       ringTex.anisotropy = 16;
       ringTex.needsUpdate = true;

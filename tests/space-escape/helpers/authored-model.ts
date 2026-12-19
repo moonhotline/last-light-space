@@ -10,6 +10,7 @@ export async function authoredModel(asset: string) {
   await MeshoptDecoder.ready;
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.register(() => ({ name: "node-test-textures", loadTexture: async () => new THREE.Texture() }));
+  loader.register(() => ({ name: "EXT_texture_webp", loadTexture: async () => new THREE.Texture() }));
   // A data URI avoids network I/O; its loader still emits browser progress events.
   globalThis.ProgressEvent ??= class extends Event {
     constructor(type: string) { super(type); }

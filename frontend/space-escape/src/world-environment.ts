@@ -650,7 +650,7 @@ export function buildCosmicSky(
     sunDir: { value: new THREE.Vector3(-0.68, 0.35, -0.64).normalize() },
   };
   if (texLoader) {
-    texLoader.load("/assets/models/solar_system/textures/Moon_baseColor.png", (hdMoon) => {
+    texLoader.load("/assets/models/solar_system/textures/Moon_baseColor.webp", (hdMoon) => {
       hdMoon.colorSpace = THREE.SRGBColorSpace;
       hdMoon.anisotropy = 16;
       moonShaderUniforms.map.value = hdMoon;

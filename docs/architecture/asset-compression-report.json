@@ -1,695 +1,916 @@
 {
-  "generatedAt": "2026-12-19T14:11:45.535Z",
-  "tools": {
-    "ffmpeg": "/opt/homebrew/bin/ffmpeg",
-    "cwebp": "/opt/homebrew/bin/cwebp"
-  },
-  "audio": {
-    "codec": "libopus",
-    "musicBitrateKbps": 96,
-    "sfxBitrateKbps": 64,
-    "mode": "written-alongside-wav",
-    "totals": {
-      "fileCount": 16,
-      "originalBytes": 11166822,
-      "compressedBytes": 1203351,
-      "savedBytes": 9963471,
-      "originalMB": 10.6495,
-      "compressedMB": 1.1476,
-      "savedMB": 9.5019,
-      "ratio": 9.28,
-      "reductionPercent": 89.22
+  "generatedAt": "2026-12-19T15:32:22.424Z",
+  "budgetBytes": 10485760,
+  "beforeTotalBytes": 99736918,
+  "beforeTotalMB": 95.1165,
+  "modelTextures": [
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_baseColor.webp",
+      "beforeBytes": 252138,
+      "afterBytes": 2922,
+      "ratio": 86.29
     },
-    "files": [
-      {
-        "source": "frontend/space-escape/public/assets/audio/afterburner-ignite.wav",
-        "output": "frontend/space-escape/public/assets/audio/afterburner-ignite.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 238184,
-        "compressedBytes": 11285,
-        "savedBytes": 226899,
-        "ratio": 21.11,
-        "reductionPercent": 95.26
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/engine-afterburner-loop.wav",
-        "output": "frontend/space-escape/public/assets/audio/engine-afterburner-loop.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 705644,
-        "compressedBytes": 32889,
-        "savedBytes": 672755,
-        "ratio": 21.46,
-        "reductionPercent": 95.34
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/engine-cruise-loop.wav",
-        "output": "frontend/space-escape/public/assets/audio/engine-cruise-loop.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 705644,
-        "compressedBytes": 32913,
-        "savedBytes": 672731,
-        "ratio": 21.44,
-        "reductionPercent": 95.34
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/engine-idle-loop.wav",
-        "output": "frontend/space-escape/public/assets/audio/engine-idle-loop.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 705644,
-        "compressedBytes": 32995,
-        "savedBytes": 672649,
-        "ratio": 21.39,
-        "reductionPercent": 95.32
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/retro-brake-ignite.wav",
-        "output": "frontend/space-escape/public/assets/audio/retro-brake-ignite.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 132344,
-        "compressedBytes": 6359,
-        "savedBytes": 125985,
-        "ratio": 20.81,
-        "reductionPercent": 95.2
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/retro-brake-loop.wav",
-        "output": "frontend/space-escape/public/assets/audio/retro-brake-loop.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 529244,
-        "compressedBytes": 24760,
-        "savedBytes": 504484,
-        "ratio": 21.37,
-        "reductionPercent": 95.32
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/retro-brake-release.wav",
-        "output": "frontend/space-escape/public/assets/audio/retro-brake-release.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 79424,
-        "compressedBytes": 3945,
-        "savedBytes": 75479,
-        "ratio": 20.13,
-        "reductionPercent": 95.03
-      },
-      {
-        "source": "frontend/space-escape/public/assets/audio/ship-impact.wav",
-        "output": "frontend/space-escape/public/assets/audio/ship-impact.opus",
-        "kind": "sfx",
-        "channels": 2,
-        "bitrateKbps": 64,
-        "originalBytes": 114704,
-        "compressedBytes": 5564,
-        "savedBytes": 109140,
-        "ratio": 20.62,
-        "reductionPercent": 95.15
-      },
-      {
-        "source": "frontend/space-escape/public/assets/chime.wav",
-        "output": "frontend/space-escape/public/assets/chime.opus",
-        "kind": "sfx",
-        "channels": 1,
-        "bitrateKbps": 32,
-        "originalBytes": 30912,
-        "compressedBytes": 2832,
-        "savedBytes": 28080,
-        "ratio": 10.92,
-        "reductionPercent": 90.84
-      },
-      {
-        "source": "frontend/space-escape/public/assets/drone.wav",
-        "output": "frontend/space-escape/public/assets/drone.opus",
-        "kind": "sfx",
-        "channels": 1,
-        "bitrateKbps": 32,
-        "originalBytes": 88244,
-        "compressedBytes": 8232,
-        "savedBytes": 80012,
-        "ratio": 10.72,
-        "reductionPercent": 90.67
-      },
-      {
-        "source": "frontend/space-escape/public/assets/orbit.wav",
-        "output": "frontend/space-escape/public/assets/orbit.opus",
-        "kind": "music",
-        "channels": 1,
-        "bitrateKbps": 48,
-        "originalBytes": 1411244,
-        "compressedBytes": 195587,
-        "savedBytes": 1215657,
-        "ratio": 7.22,
-        "reductionPercent": 86.14
-      },
-      {
-        "source": "frontend/space-escape/public/assets/planet-ambient.wav",
-        "output": "frontend/space-escape/public/assets/planet-ambient.opus",
-        "kind": "music",
-        "channels": 1,
-        "bitrateKbps": 48,
-        "originalBytes": 2116844,
-        "compressedBytes": 252933,
-        "savedBytes": 1863911,
-        "ratio": 8.37,
-        "reductionPercent": 88.05
-      },
-      {
-        "source": "frontend/space-escape/public/assets/planet-awake.wav",
-        "output": "frontend/space-escape/public/assets/planet-awake.opus",
-        "kind": "music",
-        "channels": 1,
-        "bitrateKbps": 48,
-        "originalBytes": 2116844,
-        "compressedBytes": 292485,
-        "savedBytes": 1824359,
-        "ratio": 7.24,
-        "reductionPercent": 86.18
-      },
-      {
-        "source": "frontend/space-escape/public/assets/planet-finale.wav",
-        "output": "frontend/space-escape/public/assets/planet-finale.opus",
-        "kind": "music",
-        "channels": 1,
-        "bitrateKbps": 48,
-        "originalBytes": 2116844,
-        "compressedBytes": 293414,
-        "savedBytes": 1823430,
-        "ratio": 7.21,
-        "reductionPercent": 86.14
-      },
-      {
-        "source": "frontend/space-escape/public/assets/pulse.wav",
-        "output": "frontend/space-escape/public/assets/pulse.opus",
-        "kind": "sfx",
-        "channels": 1,
-        "bitrateKbps": 32,
-        "originalBytes": 22094,
-        "compressedBytes": 2343,
-        "savedBytes": 19751,
-        "ratio": 9.43,
-        "reductionPercent": 89.4
-      },
-      {
-        "source": "frontend/space-escape/public/assets/scan.wav",
-        "output": "frontend/space-escape/public/assets/scan.opus",
-        "kind": "sfx",
-        "channels": 1,
-        "bitrateKbps": 32,
-        "originalBytes": 52964,
-        "compressedBytes": 4815,
-        "savedBytes": 48149,
-        "ratio": 11,
-        "reductionPercent": 90.91
-      }
-    ]
-  },
-  "textures": {
-    "codec": "webp",
-    "quality": 82,
-    "thresholdBytes": 524288,
-    "mode": "dry-run-measured-in-tmp",
-    "totals": {
-      "fileCount": 56,
-      "originalBytes": 69641062,
-      "compressedBytes": 6567022,
-      "savedBytes": 63074040,
-      "originalMB": 66.4149,
-      "compressedMB": 6.2628,
-      "savedMB": 60.1521,
-      "ratio": 10.6,
-      "reductionPercent": 90.57
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_metallicRoughness.webp",
+      "beforeBytes": 1135463,
+      "afterBytes": 8820,
+      "ratio": 128.74
     },
-    "files": [
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_metallicRoughness.png",
-        "originalBytes": 1135463,
-        "compressedBytes": 112522,
-        "savedBytes": 1022941,
-        "ratio": 10.09,
-        "reductionPercent": 90.09
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_normal.png",
-        "originalBytes": 2384426,
-        "compressedBytes": 21558,
-        "savedBytes": 2362868,
-        "ratio": 110.61,
-        "reductionPercent": 99.1
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_normal.png",
-        "originalBytes": 1051036,
-        "compressedBytes": 7536,
-        "savedBytes": 1043500,
-        "ratio": 139.47,
-        "reductionPercent": 99.28
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_metallicRoughness.png",
-        "originalBytes": 3299032,
-        "compressedBytes": 365580,
-        "savedBytes": 2933452,
-        "ratio": 9.02,
-        "reductionPercent": 88.92
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_normal.png",
-        "originalBytes": 2714861,
-        "compressedBytes": 65732,
-        "savedBytes": 2649129,
-        "ratio": 41.3,
-        "reductionPercent": 97.58
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_metallicRoughness.png",
-        "originalBytes": 685065,
-        "compressedBytes": 55110,
-        "savedBytes": 629955,
-        "ratio": 12.43,
-        "reductionPercent": 91.96
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_normal.png",
-        "originalBytes": 2644287,
-        "compressedBytes": 107992,
-        "savedBytes": 2536295,
-        "ratio": 24.49,
-        "reductionPercent": 95.92
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_normal.png",
-        "originalBytes": 2007367,
-        "compressedBytes": 9262,
-        "savedBytes": 1998105,
-        "ratio": 216.73,
-        "reductionPercent": 99.54
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/earth/textures/lambert6_baseColor.png",
-        "originalBytes": 765569,
-        "compressedBytes": 510340,
-        "savedBytes": 255229,
-        "ratio": 1.5,
-        "reductionPercent": 33.34
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_baseColor.png",
-        "originalBytes": 1365749,
-        "compressedBytes": 60202,
-        "savedBytes": 1305547,
-        "ratio": 22.69,
-        "reductionPercent": 95.59
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_metallicRoughness.png",
-        "originalBytes": 1128071,
-        "compressedBytes": 79798,
-        "savedBytes": 1048273,
-        "ratio": 14.14,
-        "reductionPercent": 92.93
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_baseColor.png",
-        "originalBytes": 1287119,
-        "compressedBytes": 68516,
-        "savedBytes": 1218603,
-        "ratio": 18.79,
-        "reductionPercent": 94.68
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_metallicRoughness.png",
-        "originalBytes": 881774,
-        "compressedBytes": 71816,
-        "savedBytes": 809958,
-        "ratio": 12.28,
-        "reductionPercent": 91.86
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_baseColor.png",
-        "originalBytes": 895813,
-        "compressedBytes": 31714,
-        "savedBytes": 864099,
-        "ratio": 28.25,
-        "reductionPercent": 96.46
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_metallicRoughness.png",
-        "originalBytes": 1357592,
-        "compressedBytes": 63034,
-        "savedBytes": 1294558,
-        "ratio": 21.54,
-        "reductionPercent": 95.36
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_normal.png",
-        "originalBytes": 777974,
-        "compressedBytes": 72948,
-        "savedBytes": 705026,
-        "ratio": 10.66,
-        "reductionPercent": 90.62
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_baseColor.png",
-        "originalBytes": 531965,
-        "compressedBytes": 67800,
-        "savedBytes": 464165,
-        "ratio": 7.85,
-        "reductionPercent": 87.25
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_normal.png",
-        "originalBytes": 1163427,
-        "compressedBytes": 62916,
-        "savedBytes": 1100511,
-        "ratio": 18.49,
-        "reductionPercent": 94.59
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_baseColor.png",
-        "originalBytes": 851820,
-        "compressedBytes": 25656,
-        "savedBytes": 826164,
-        "ratio": 33.2,
-        "reductionPercent": 96.99
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_metallicRoughness.png",
-        "originalBytes": 1303150,
-        "compressedBytes": 72990,
-        "savedBytes": 1230160,
-        "ratio": 17.85,
-        "reductionPercent": 94.4
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_normal.png",
-        "originalBytes": 842425,
-        "compressedBytes": 95708,
-        "savedBytes": 746717,
-        "ratio": 8.8,
-        "reductionPercent": 88.64
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_baseColor.png",
-        "originalBytes": 856342,
-        "compressedBytes": 17328,
-        "savedBytes": 839014,
-        "ratio": 49.42,
-        "reductionPercent": 97.98
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_metallicRoughness.png",
-        "originalBytes": 1373549,
-        "compressedBytes": 57414,
-        "savedBytes": 1316135,
-        "ratio": 23.92,
-        "reductionPercent": 95.82
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_normal.png",
-        "originalBytes": 599730,
-        "compressedBytes": 68490,
-        "savedBytes": 531240,
-        "ratio": 8.76,
-        "reductionPercent": 88.58
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_baseColor.png",
-        "originalBytes": 701079,
-        "compressedBytes": 104220,
-        "savedBytes": 596859,
-        "ratio": 6.73,
-        "reductionPercent": 85.13
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_metallicRoughness.png",
-        "originalBytes": 1438527,
-        "compressedBytes": 148850,
-        "savedBytes": 1289677,
-        "ratio": 9.66,
-        "reductionPercent": 89.65
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_normal.png",
-        "originalBytes": 1619543,
-        "compressedBytes": 87658,
-        "savedBytes": 1531885,
-        "ratio": 18.48,
-        "reductionPercent": 94.59
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_baseColor.png",
-        "originalBytes": 2251013,
-        "compressedBytes": 275482,
-        "savedBytes": 1975531,
-        "ratio": 8.17,
-        "reductionPercent": 87.76
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_metallicRoughness.png",
-        "originalBytes": 2143001,
-        "compressedBytes": 537210,
-        "savedBytes": 1605791,
-        "ratio": 3.99,
-        "reductionPercent": 74.93
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_normal.png",
-        "originalBytes": 1566242,
-        "compressedBytes": 58524,
-        "savedBytes": 1507718,
-        "ratio": 26.76,
-        "reductionPercent": 96.26
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_metallicRoughness.png",
-        "originalBytes": 678530,
-        "compressedBytes": 97334,
-        "savedBytes": 581196,
-        "ratio": 6.97,
-        "reductionPercent": 85.66
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_normal.png",
-        "originalBytes": 714118,
-        "compressedBytes": 79016,
-        "savedBytes": 635102,
-        "ratio": 9.04,
-        "reductionPercent": 88.94
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_baseColor.png",
-        "originalBytes": 1634889,
-        "compressedBytes": 158174,
-        "savedBytes": 1476715,
-        "ratio": 10.34,
-        "reductionPercent": 90.33
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_normal.png",
-        "originalBytes": 1348546,
-        "compressedBytes": 150348,
-        "savedBytes": 1198198,
-        "ratio": 8.97,
-        "reductionPercent": 88.85
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_metallicRoughness.png",
-        "originalBytes": 1447754,
-        "compressedBytes": 186984,
-        "savedBytes": 1260770,
-        "ratio": 7.74,
-        "reductionPercent": 87.08
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_normal.png",
-        "originalBytes": 1145853,
-        "compressedBytes": 121012,
-        "savedBytes": 1024841,
-        "ratio": 9.47,
-        "reductionPercent": 89.44
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_metallicRoughness.png",
-        "originalBytes": 1232707,
-        "compressedBytes": 235576,
-        "savedBytes": 997131,
-        "ratio": 5.23,
-        "reductionPercent": 80.89
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_normal.png",
-        "originalBytes": 2406859,
-        "compressedBytes": 336450,
-        "savedBytes": 2070409,
-        "ratio": 7.15,
-        "reductionPercent": 86.02
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_metallicRoughness.png",
-        "originalBytes": 847736,
-        "compressedBytes": 103078,
-        "savedBytes": 744658,
-        "ratio": 8.22,
-        "reductionPercent": 87.84
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_normal.png",
-        "originalBytes": 2022812,
-        "compressedBytes": 208886,
-        "savedBytes": 1813926,
-        "ratio": 9.68,
-        "reductionPercent": 89.67
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_metallicRoughness.png",
-        "originalBytes": 824399,
-        "compressedBytes": 70482,
-        "savedBytes": 753917,
-        "ratio": 11.7,
-        "reductionPercent": 91.45
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_normal.png",
-        "originalBytes": 1852621,
-        "compressedBytes": 167954,
-        "savedBytes": 1684667,
-        "ratio": 11.03,
-        "reductionPercent": 90.93
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Earth_baseColor.png",
-        "originalBytes": 844466,
-        "compressedBytes": 85160,
-        "savedBytes": 759306,
-        "ratio": 9.92,
-        "reductionPercent": 89.92
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Jupiter_baseColor.png",
-        "originalBytes": 800456,
-        "compressedBytes": 68740,
-        "savedBytes": 731716,
-        "ratio": 11.64,
-        "reductionPercent": 91.41
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Mars_baseColor.png",
-        "originalBytes": 846556,
-        "compressedBytes": 79062,
-        "savedBytes": 767494,
-        "ratio": 10.71,
-        "reductionPercent": 90.66
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Mercury_baseColor.png",
-        "originalBytes": 929117,
-        "compressedBytes": 107618,
-        "savedBytes": 821499,
-        "ratio": 8.63,
-        "reductionPercent": 88.42
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Moon_baseColor.png",
-        "originalBytes": 920728,
-        "compressedBytes": 104998,
-        "savedBytes": 815730,
-        "ratio": 8.77,
-        "reductionPercent": 88.6
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Neptune_baseColor.png",
-        "originalBytes": 685496,
-        "compressedBytes": 40354,
-        "savedBytes": 645142,
-        "ratio": 16.99,
-        "reductionPercent": 94.11
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Pluto_baseColor.png",
-        "originalBytes": 1018499,
-        "compressedBytes": 128920,
-        "savedBytes": 889579,
-        "ratio": 7.9,
-        "reductionPercent": 87.34
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Ring_baseColor.png",
-        "originalBytes": 1354553,
-        "compressedBytes": 118844,
-        "savedBytes": 1235709,
-        "ratio": 11.4,
-        "reductionPercent": 91.23
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Saturn_baseColor.png",
-        "originalBytes": 577499,
-        "compressedBytes": 24522,
-        "savedBytes": 552977,
-        "ratio": 23.55,
-        "reductionPercent": 95.75
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Uranus_baseColor.png",
-        "originalBytes": 585242,
-        "compressedBytes": 22108,
-        "savedBytes": 563134,
-        "ratio": 26.47,
-        "reductionPercent": 96.22
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/Venus_baseColor.png",
-        "originalBytes": 926984,
-        "compressedBytes": 125862,
-        "savedBytes": 801122,
-        "ratio": 7.37,
-        "reductionPercent": 86.42
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/solar_system/textures/material_baseColor.png",
-        "originalBytes": 1014392,
-        "compressedBytes": 173984,
-        "savedBytes": 840408,
-        "ratio": 5.83,
-        "reductionPercent": 82.85
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/stylized_planet/textures/Clouds_baseColor.png",
-        "originalBytes": 730186,
-        "compressedBytes": 89902,
-        "savedBytes": 640284,
-        "ratio": 8.12,
-        "reductionPercent": 87.69
-      },
-      {
-        "source": "frontend/space-escape/public/assets/models/stylized_planet/textures/Planet_baseColor.png",
-        "originalBytes": 627053,
-        "compressedBytes": 97748,
-        "savedBytes": 529305,
-        "ratio": 6.41,
-        "reductionPercent": 84.41
-      }
-    ]
-  },
-  "combinedTotals": {
-    "originalBytes": 80807884,
-    "compressedBytes": 7770373,
-    "savedBytes": 73037511,
-    "originalMB": 77.0644,
-    "compressedMB": 7.4104,
-    "savedMB": 69.654,
-    "ratio": 10.4,
-    "reductionPercent": 90.38
-  }
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_normal.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_normal.webp",
+      "beforeBytes": 2384426,
+      "afterBytes": 788,
+      "ratio": 3025.92
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_baseColor.webp",
+      "beforeBytes": 115486,
+      "afterBytes": 1460,
+      "ratio": 79.1
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_metallicRoughness.webp",
+      "beforeBytes": 361316,
+      "afterBytes": 4880,
+      "ratio": 74.04
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_normal.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_normal.webp",
+      "beforeBytes": 1051036,
+      "afterBytes": 546,
+      "ratio": 1924.97
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_baseColor.webp",
+      "beforeBytes": 420266,
+      "afterBytes": 5314,
+      "ratio": 79.09
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_metallicRoughness.webp",
+      "beforeBytes": 3299032,
+      "afterBytes": 12298,
+      "ratio": 268.26
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_normal.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_normal.webp",
+      "beforeBytes": 2714861,
+      "afterBytes": 2598,
+      "ratio": 1044.98
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_baseColor.webp",
+      "beforeBytes": 332191,
+      "afterBytes": 4400,
+      "ratio": 75.5
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_metallicRoughness.webp",
+      "beforeBytes": 685065,
+      "afterBytes": 5216,
+      "ratio": 131.34
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_normal.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_normal.webp",
+      "beforeBytes": 2644287,
+      "afterBytes": 3610,
+      "ratio": 732.49
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_baseColor.webp",
+      "beforeBytes": 94540,
+      "afterBytes": 1202,
+      "ratio": 78.65
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_metallicRoughness.webp",
+      "beforeBytes": 104595,
+      "afterBytes": 1548,
+      "ratio": 67.57
+    },
+    {
+      "model": "dx5-mobility-rifle",
+      "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_normal.png",
+      "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_normal.webp",
+      "beforeBytes": 2007367,
+      "afterBytes": 708,
+      "ratio": 2835.26
+    },
+    {
+      "model": "earth",
+      "source": "frontend/space-escape/public/assets/models/earth/textures/lambert6_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/earth/textures/lambert6_baseColor.webp",
+      "beforeBytes": 765569,
+      "afterBytes": 246552,
+      "ratio": 3.11
+    },
+    {
+      "model": "earth",
+      "source": "frontend/space-escape/public/assets/models/earth/textures/phong1_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/earth/textures/phong1_baseColor.webp",
+      "beforeBytes": 99831,
+      "afterBytes": 14040,
+      "ratio": 7.11
+    },
+    {
+      "model": "earth",
+      "source": "frontend/space-escape/public/assets/models/earth/textures/phong1_emissive.jpeg",
+      "output": "frontend/space-escape/public/assets/models/earth/textures/phong1_emissive.webp",
+      "beforeBytes": 48571,
+      "afterBytes": 4468,
+      "ratio": 10.87
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/BASE_baseColor.webp",
+      "beforeBytes": 1365749,
+      "afterBytes": 10784,
+      "ratio": 126.65
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/BASE_emissive.webp",
+      "beforeBytes": 27494,
+      "afterBytes": 1058,
+      "ratio": 25.99
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/BASE_metallicRoughness.webp",
+      "beforeBytes": 1128071,
+      "afterBytes": 18698,
+      "ratio": 60.33
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_normal.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/BASE_normal.webp",
+      "beforeBytes": 332614,
+      "afterBytes": 2354,
+      "ratio": 141.3
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_baseColor.webp",
+      "beforeBytes": 1287119,
+      "afterBytes": 13664,
+      "ratio": 94.2
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_emissive.webp",
+      "beforeBytes": 16380,
+      "afterBytes": 710,
+      "ratio": 23.07
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_metallicRoughness.webp",
+      "beforeBytes": 881774,
+      "afterBytes": 16904,
+      "ratio": 52.16
+    },
+    {
+      "model": "fighter",
+      "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_normal.png",
+      "output": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_normal.webp",
+      "beforeBytes": 341515,
+      "afterBytes": 4026,
+      "ratio": 84.83
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_baseColor.webp",
+      "beforeBytes": 895813,
+      "afterBytes": 5876,
+      "ratio": 152.45
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_emissive.webp",
+      "beforeBytes": 19491,
+      "afterBytes": 1096,
+      "ratio": 17.78
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_metallicRoughness.webp",
+      "beforeBytes": 1357592,
+      "afterBytes": 13662,
+      "ratio": 99.37
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_normal.webp",
+      "beforeBytes": 777974,
+      "afterBytes": 20998,
+      "ratio": 37.05
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_baseColor.webp",
+      "beforeBytes": 531965,
+      "afterBytes": 10758,
+      "ratio": 49.45
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_emissive.webp",
+      "beforeBytes": 27906,
+      "afterBytes": 1196,
+      "ratio": 23.33
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_metallicRoughness.webp",
+      "beforeBytes": 517518,
+      "afterBytes": 11568,
+      "ratio": 44.74
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_normal.webp",
+      "beforeBytes": 1163427,
+      "afterBytes": 20216,
+      "ratio": 57.55
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_baseColor.webp",
+      "beforeBytes": 851820,
+      "afterBytes": 5210,
+      "ratio": 163.5
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_metallicRoughness.webp",
+      "beforeBytes": 1303150,
+      "afterBytes": 16982,
+      "ratio": 76.74
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_normal.webp",
+      "beforeBytes": 842425,
+      "afterBytes": 27548,
+      "ratio": 30.58
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_baseColor.webp",
+      "beforeBytes": 856342,
+      "afterBytes": 2482,
+      "ratio": 345.02
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_emissive.webp",
+      "beforeBytes": 56789,
+      "afterBytes": 2542,
+      "ratio": 22.34
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_metallicRoughness.webp",
+      "beforeBytes": 1373549,
+      "afterBytes": 12076,
+      "ratio": 113.74
+    },
+    {
+      "model": "hmg-379",
+      "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_normal.webp",
+      "beforeBytes": 599730,
+      "afterBytes": 21190,
+      "ratio": 28.3
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_baseColor.webp",
+      "beforeBytes": 701079,
+      "afterBytes": 11328,
+      "ratio": 61.89
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_metallicRoughness.webp",
+      "beforeBytes": 1438527,
+      "afterBytes": 12298,
+      "ratio": 116.97
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_normal.webp",
+      "beforeBytes": 1619543,
+      "afterBytes": 5148,
+      "ratio": 314.6
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_baseColor.webp",
+      "beforeBytes": 605,
+      "afterBytes": 614,
+      "ratio": 0.99
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_emissive.webp",
+      "beforeBytes": 605,
+      "afterBytes": 702,
+      "ratio": 0.86
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_metallicRoughness.webp",
+      "beforeBytes": 202180,
+      "afterBytes": 4410,
+      "ratio": 45.85
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Lights_normal.webp",
+      "beforeBytes": 605,
+      "afterBytes": 546,
+      "ratio": 1.11
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_baseColor.webp",
+      "beforeBytes": 2251013,
+      "afterBytes": 5824,
+      "ratio": 386.51
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_metallicRoughness.webp",
+      "beforeBytes": 2143001,
+      "afterBytes": 13918,
+      "ratio": 153.97
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_normal.webp",
+      "beforeBytes": 1566242,
+      "afterBytes": 1874,
+      "ratio": 835.77
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_baseColor.webp",
+      "beforeBytes": 389579,
+      "afterBytes": 1506,
+      "ratio": 258.68
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_metallicRoughness.webp",
+      "beforeBytes": 678530,
+      "afterBytes": 10982,
+      "ratio": 61.79
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_normal.webp",
+      "beforeBytes": 714118,
+      "afterBytes": 4654,
+      "ratio": 153.44
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_baseColor.webp",
+      "beforeBytes": 1634889,
+      "afterBytes": 26764,
+      "ratio": 61.09
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_emissive.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_emissive.webp",
+      "beforeBytes": 52704,
+      "afterBytes": 2674,
+      "ratio": 19.71
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_normal.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_normal.webp",
+      "beforeBytes": 1348546,
+      "afterBytes": 29204,
+      "ratio": 46.18
+    },
+    {
+      "model": "hoverboard",
+      "source": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_specularf0.png",
+      "output": "frontend/space-escape/public/assets/models/hoverboard/textures/ely_vanguardsoldier_kerwinatienza_M2_specularf0.webp",
+      "beforeBytes": 596,
+      "afterBytes": 528,
+      "ratio": 1.13
+    },
+    {
+      "model": "intergalactic",
+      "source": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_baseColor.webp",
+      "beforeBytes": 245988,
+      "afterBytes": 25988,
+      "ratio": 9.47
+    },
+    {
+      "model": "intergalactic",
+      "source": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_metallicRoughness.webp",
+      "beforeBytes": 1447754,
+      "afterBytes": 35924,
+      "ratio": 40.3
+    },
+    {
+      "model": "intergalactic",
+      "source": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_normal.png",
+      "output": "frontend/space-escape/public/assets/models/intergalactic/textures/Default_normal.webp",
+      "beforeBytes": 1145853,
+      "afterBytes": 32574,
+      "ratio": 35.18
+    },
+    {
+      "model": "mercury",
+      "source": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_baseColor.webp",
+      "beforeBytes": 226114,
+      "afterBytes": 35976,
+      "ratio": 6.29
+    },
+    {
+      "model": "mercury",
+      "source": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_metallicRoughness.webp",
+      "beforeBytes": 1232707,
+      "afterBytes": 36616,
+      "ratio": 33.67
+    },
+    {
+      "model": "mercury",
+      "source": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_normal.png",
+      "output": "frontend/space-escape/public/assets/models/mercury/textures/Material_50_normal.webp",
+      "beforeBytes": 2406859,
+      "afterBytes": 89192,
+      "ratio": 26.99
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_baseColor.webp",
+      "beforeBytes": 348296,
+      "afterBytes": 34818,
+      "ratio": 10
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_metallicRoughness.webp",
+      "beforeBytes": 847736,
+      "afterBytes": 24498,
+      "ratio": 34.6
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_normal.png",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.002_normal.webp",
+      "beforeBytes": 2022812,
+      "afterBytes": 45444,
+      "ratio": 44.51
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_baseColor.webp",
+      "beforeBytes": 382777,
+      "afterBytes": 39054,
+      "ratio": 9.8
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_metallicRoughness.png",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_metallicRoughness.webp",
+      "beforeBytes": 824399,
+      "afterBytes": 15720,
+      "ratio": 52.44
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_normal.png",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0.003_normal.webp",
+      "beforeBytes": 1852621,
+      "afterBytes": 38654,
+      "ratio": 47.93
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0_baseColor.jpeg",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0_baseColor.webp",
+      "beforeBytes": 407980,
+      "afterBytes": 39742,
+      "ratio": 10.27
+    },
+    {
+      "model": "minerals",
+      "source": "frontend/space-escape/public/assets/models/minerals/textures/Material_0_emissive.jpeg",
+      "output": "frontend/space-escape/public/assets/models/minerals/textures/Material_0_emissive.webp",
+      "beforeBytes": 390638,
+      "afterBytes": 35028,
+      "ratio": 11.15
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Earth_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Earth_baseColor.webp",
+      "beforeBytes": 844466,
+      "afterBytes": 25394,
+      "ratio": 33.25
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Jupiter_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Jupiter_baseColor.webp",
+      "beforeBytes": 800456,
+      "afterBytes": 19090,
+      "ratio": 41.93
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Mars_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Mars_baseColor.webp",
+      "beforeBytes": 846556,
+      "afterBytes": 16070,
+      "ratio": 52.68
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Mercury_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Mercury_baseColor.webp",
+      "beforeBytes": 929117,
+      "afterBytes": 24974,
+      "ratio": 37.2
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Moon_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Moon_baseColor.webp",
+      "beforeBytes": 920728,
+      "afterBytes": 23538,
+      "ratio": 39.12
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Neptune_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Neptune_baseColor.webp",
+      "beforeBytes": 685496,
+      "afterBytes": 8638,
+      "ratio": 79.36
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Pluto_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Pluto_baseColor.webp",
+      "beforeBytes": 1018499,
+      "afterBytes": 33908,
+      "ratio": 30.04
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Ring_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Ring_baseColor.webp",
+      "beforeBytes": 1354553,
+      "afterBytes": 36216,
+      "ratio": 37.4
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Saturn_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Saturn_baseColor.webp",
+      "beforeBytes": 577499,
+      "afterBytes": 6340,
+      "ratio": 91.09
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Uranus_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Uranus_baseColor.webp",
+      "beforeBytes": 585242,
+      "afterBytes": 5156,
+      "ratio": 113.51
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/Venus_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/Venus_baseColor.webp",
+      "beforeBytes": 926984,
+      "afterBytes": 33796,
+      "ratio": 27.43
+    },
+    {
+      "model": "solar_system",
+      "source": "frontend/space-escape/public/assets/models/solar_system/textures/material_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/solar_system/textures/material_baseColor.webp",
+      "beforeBytes": 1014392,
+      "afterBytes": 53398,
+      "ratio": 19
+    },
+    {
+      "model": "stylized_planet",
+      "source": "frontend/space-escape/public/assets/models/stylized_planet/textures/Clouds_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/stylized_planet/textures/Clouds_baseColor.webp",
+      "beforeBytes": 730186,
+      "afterBytes": 23276,
+      "ratio": 31.37
+    },
+    {
+      "model": "stylized_planet",
+      "source": "frontend/space-escape/public/assets/models/stylized_planet/textures/Planet_baseColor.png",
+      "output": "frontend/space-escape/public/assets/models/stylized_planet/textures/Planet_baseColor.webp",
+      "beforeBytes": 627053,
+      "afterBytes": 24286,
+      "ratio": 25.82
+    }
+  ],
+  "standaloneJpgs": [
+    {
+      "file": "frontend/space-escape/public/assets/textures/home-planet-albedo.jpg",
+      "beforeBytes": 393622,
+      "afterBytes": 22183,
+      "ratio": 17.74
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/home-planet-clouds.jpg",
+      "beforeBytes": 594795,
+      "afterBytes": 38185,
+      "ratio": 15.58
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/home-planet-normal.jpg",
+      "beforeBytes": 611089,
+      "afterBytes": 27592,
+      "ratio": 22.15
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/home-planet-roughness.jpg",
+      "beforeBytes": 291766,
+      "afterBytes": 29449,
+      "ratio": 9.91
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/terrain-albedo.jpg",
+      "beforeBytes": 95593,
+      "afterBytes": 14730,
+      "ratio": 6.49
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/terrain-normal.jpg",
+      "beforeBytes": 156812,
+      "afterBytes": 20698,
+      "ratio": 7.58
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/terrain-roughness.jpg",
+      "beforeBytes": 91633,
+      "afterBytes": 13077,
+      "ratio": 7.01
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/warpgate-albedo.jpg",
+      "beforeBytes": 113126,
+      "afterBytes": 24208,
+      "ratio": 4.67
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/warpgate-emissive.jpg",
+      "beforeBytes": 75747,
+      "afterBytes": 29697,
+      "ratio": 2.55
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/warpgate-normal.jpg",
+      "beforeBytes": 235907,
+      "afterBytes": 57590,
+      "ratio": 4.1
+    },
+    {
+      "file": "frontend/space-escape/public/assets/textures/warpgate-roughness.jpg",
+      "beforeBytes": 76952,
+      "afterBytes": 25375,
+      "ratio": 3.03
+    },
+    {
+      "file": "frontend/space-escape/public/assets/earth.jpg",
+      "beforeBytes": 512606,
+      "afterBytes": 23562,
+      "ratio": 21.76
+    },
+    {
+      "file": "frontend/space-escape/public/assets/moon.jpg",
+      "beforeBytes": 238093,
+      "afterBytes": 52921,
+      "ratio": 4.5
+    }
+  ],
+  "glbRecompaction": [
+    {
+      "path": "frontend/space-escape/public/assets/survey-camera.glb",
+      "beforeBytes": 1732824,
+      "afterBytes": 240224,
+      "imagesConverted": 9
+    },
+    {
+      "path": "frontend/space-escape/public/assets/explorer-v4.glb",
+      "beforeBytes": 1475612,
+      "afterBytes": 543656,
+      "imagesConverted": 8
+    },
+    {
+      "path": "frontend/space-escape/public/assets/obelisk.glb",
+      "beforeBytes": 548008,
+      "afterBytes": 299372,
+      "imagesConverted": 3
+    }
+  ],
+  "audio": [
+    {
+      "source": "frontend/space-escape/public/assets/audio/afterburner-ignite.wav",
+      "output": "frontend/space-escape/public/assets/audio/afterburner-ignite.opus",
+      "beforeBytes": 238184,
+      "afterBytes": 3983,
+      "ratio": 59.8
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/engine-afterburner-loop.wav",
+      "output": "frontend/space-escape/public/assets/audio/engine-afterburner-loop.opus",
+      "beforeBytes": 705644,
+      "afterBytes": 10514,
+      "ratio": 67.11
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/engine-cruise-loop.wav",
+      "output": "frontend/space-escape/public/assets/audio/engine-cruise-loop.opus",
+      "beforeBytes": 705644,
+      "afterBytes": 10327,
+      "ratio": 68.33
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/engine-idle-loop.wav",
+      "output": "frontend/space-escape/public/assets/audio/engine-idle-loop.opus",
+      "beforeBytes": 705644,
+      "afterBytes": 12840,
+      "ratio": 54.96
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/retro-brake-ignite.wav",
+      "output": "frontend/space-escape/public/assets/audio/retro-brake-ignite.opus",
+      "beforeBytes": 132344,
+      "afterBytes": 2264,
+      "ratio": 58.46
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/retro-brake-loop.wav",
+      "output": "frontend/space-escape/public/assets/audio/retro-brake-loop.opus",
+      "beforeBytes": 529244,
+      "afterBytes": 8044,
+      "ratio": 65.79
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/retro-brake-release.wav",
+      "output": "frontend/space-escape/public/assets/audio/retro-brake-release.opus",
+      "beforeBytes": 79424,
+      "afterBytes": 1337,
+      "ratio": 59.4
+    },
+    {
+      "source": "frontend/space-escape/public/assets/audio/ship-impact.wav",
+      "output": "frontend/space-escape/public/assets/audio/ship-impact.opus",
+      "beforeBytes": 114704,
+      "afterBytes": 1937,
+      "ratio": 59.22
+    },
+    {
+      "source": "frontend/space-escape/public/assets/chime.wav",
+      "output": "frontend/space-escape/public/assets/chime.opus",
+      "beforeBytes": 30912,
+      "afterBytes": 2210,
+      "ratio": 13.99
+    },
+    {
+      "source": "frontend/space-escape/public/assets/drone.wav",
+      "output": "frontend/space-escape/public/assets/drone.opus",
+      "beforeBytes": 88244,
+      "afterBytes": 5635,
+      "ratio": 15.66
+    },
+    {
+      "source": "frontend/space-escape/public/assets/orbit.wav",
+      "output": "frontend/space-escape/public/assets/orbit.opus",
+      "beforeBytes": 1411244,
+      "afterBytes": 194986,
+      "ratio": 7.24
+    },
+    {
+      "source": "frontend/space-escape/public/assets/planet-ambient.wav",
+      "output": "frontend/space-escape/public/assets/planet-ambient.opus",
+      "beforeBytes": 2116844,
+      "afterBytes": 204833,
+      "ratio": 10.33
+    },
+    {
+      "source": "frontend/space-escape/public/assets/planet-awake.wav",
+      "output": "frontend/space-escape/public/assets/planet-awake.opus",
+      "beforeBytes": 2116844,
+      "afterBytes": 327869,
+      "ratio": 6.46
+    },
+    {
+      "source": "frontend/space-escape/public/assets/planet-finale.wav",
+      "output": "frontend/space-escape/public/assets/planet-finale.opus",
+      "beforeBytes": 2116844,
+      "afterBytes": 294380,
+      "ratio": 7.19
+    },
+    {
+      "source": "frontend/space-escape/public/assets/pulse.wav",
+      "output": "frontend/space-escape/public/assets/pulse.opus",
+      "beforeBytes": 22094,
+      "afterBytes": 2026,
+      "ratio": 10.91
+    },
+    {
+      "source": "frontend/space-escape/public/assets/scan.wav",
+      "output": "frontend/space-escape/public/assets/scan.opus",
+      "beforeBytes": 52964,
+      "afterBytes": 3448,
+      "ratio": 15.36
+    }
+  ],
+  "afterTotalBytes": 8779167,
+  "afterTotalMB": 8.3725,
+  "totalSavedBytes": 90957751,
+  "totalSavedMB": 86.7441,
+  "compressionRatio": 11.36,
+  "withinBudget": true
 }

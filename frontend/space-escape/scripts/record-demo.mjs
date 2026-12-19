@@ -146,7 +146,7 @@ const ffmpeg = spawnSync(
     "-stream_loop",
     "-1",
     "-i",
-    root + "frontend/space-escape/public/assets/planet-awake.wav",
+    root + "frontend/space-escape/public/assets/planet-awake.opus",
     "-vf",
     "setpts=0.62*PTS,fps=30",
     "-af",

@@ -7,20 +7,18 @@
  * 4. Physical collision impact & warp-gate spatial harmonic resonance
  */
 
-import { resolvePreferredAudioUrl } from "./soundscape-engine";
-
 type LoopLayerKey = "idle" | "cruise" | "afterburner" | "brake";
 type OneShotKey = "afterburnerIgnite" | "retroIgnite" | "retroRelease" | "shipImpact";
 
 const AUDIO_URLS: Record<LoopLayerKey | OneShotKey, string> = {
-  idle: "/assets/audio/engine-idle-loop.wav",
-  cruise: "/assets/audio/engine-cruise-loop.wav",
-  afterburner: "/assets/audio/engine-afterburner-loop.wav",
-  brake: "/assets/audio/retro-brake-loop.wav",
-  afterburnerIgnite: "/assets/audio/afterburner-ignite.wav",
-  retroIgnite: "/assets/audio/retro-brake-ignite.wav",
-  retroRelease: "/assets/audio/retro-brake-release.wav",
-  shipImpact: "/assets/audio/ship-impact.wav",
+  idle: "/assets/audio/engine-idle-loop.opus",
+  cruise: "/assets/audio/engine-cruise-loop.opus",
+  afterburner: "/assets/audio/engine-afterburner-loop.opus",
+  brake: "/assets/audio/retro-brake-loop.opus",
+  afterburnerIgnite: "/assets/audio/afterburner-ignite.opus",
+  retroIgnite: "/assets/audio/retro-brake-ignite.opus",
+  retroRelease: "/assets/audio/retro-brake-release.opus",
+  shipImpact: "/assets/audio/ship-impact.opus",
 };
 
 interface LoopNode {
@@ -151,23 +149,13 @@ export class CosmicAudioEngine {
       };
       await Promise.all(
         entries.map(async ([key, url]) => {
-          const preferredUrl = resolvePreferredAudioUrl(url);
           try {
-            const decoded = await fetchAndDecode(preferredUrl);
+            const decoded = await fetchAndDecode(url);
             if (decoded && !this.disposed) {
               this.buffers.set(key, decoded);
-              return;
             }
           } catch {
-            // Fall through to WAV fallback when Opus fetch or decode fails (e.g. WebKit quirks)
-          }
-          if (preferredUrl !== url) {
-            try {
-              const fallbackDecoded = await fetchAndDecode(url);
-              if (fallbackDecoded && !this.disposed) this.buffers.set(key, fallbackDecoded);
-            } catch {
-              // Skip unavailable sample in headless/offline environments
-            }
+            // Skip unavailable sample in headless/offline environments
           }
         }),
       );

@@ -40,7 +40,7 @@ const render = spawnSync(
     "-stream_loop",
     "-1",
     "-i",
-    root + "frontend/space-escape/public/assets/planet-awake.wav",
+    root + "frontend/space-escape/public/assets/planet-awake.opus",
     "-c:v",
     "libx264",
     "-preset",
