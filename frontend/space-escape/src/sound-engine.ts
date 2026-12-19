@@ -7,6 +7,8 @@
  * 4. Physical collision impact & warp-gate spatial harmonic resonance
  */
 
+import { resolvePreferredAudioUrl } from "./soundscape-engine";
+
 type LoopLayerKey = "idle" | "cruise" | "afterburner" | "brake";
 type OneShotKey = "afterburnerIgnite" | "retroIgnite" | "retroRelease" | "shipImpact";
 
@@ -139,17 +141,33 @@ export class CosmicAudioEngine {
     this.loadingSamples = true;
     try {
       const entries = Object.entries(AUDIO_URLS) as [LoopLayerKey | OneShotKey, string][];
+      const fetchAndDecode = async (targetUrl: string): Promise<AudioBuffer | null> => {
+        if (this.disposed || !this.ctx) return null;
+        const resp = await fetch(targetUrl);
+        if (!resp.ok || this.disposed || !this.ctx) return null;
+        const arrayBuf = await resp.arrayBuffer();
+        if (this.disposed || !this.ctx) return null;
+        return await this.ctx.decodeAudioData(arrayBuf);
+      };
       await Promise.all(
         entries.map(async ([key, url]) => {
+          const preferredUrl = resolvePreferredAudioUrl(url);
           try {
-            const resp = await fetch(url);
-            if (!resp.ok || this.disposed || !this.ctx) return;
-            const arrayBuf = await resp.arrayBuffer();
-            if (this.disposed || !this.ctx) return;
-            const decoded = await this.ctx.decodeAudioData(arrayBuf);
-            if (!this.disposed) this.buffers.set(key, decoded);
+            const decoded = await fetchAndDecode(preferredUrl);
+            if (decoded && !this.disposed) {
+              this.buffers.set(key, decoded);
+              return;
+            }
           } catch {
-            // Skip unavailable sample in headless/offline environments
+            // Fall through to WAV fallback when Opus fetch or decode fails (e.g. WebKit quirks)
+          }
+          if (preferredUrl !== url) {
+            try {
+              const fallbackDecoded = await fetchAndDecode(url);
+              if (fallbackDecoded && !this.disposed) this.buffers.set(key, fallbackDecoded);
+            } catch {
+              // Skip unavailable sample in headless/offline environments
+            }
           }
         }),
       );

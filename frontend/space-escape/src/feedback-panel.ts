@@ -22,6 +22,7 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
 
 export interface FeedbackPanelDeps {
   canvas: HTMLCanvasElement;
+  captureScreenshot?: () => string | null;
   getAuthor: () => string;
   isFeedbackOpen: () => boolean;
   openFeedback: () => void;
@@ -110,7 +111,9 @@ export function setupFeedbackPanel(deps: FeedbackPanelDeps): { renderEchoes: () 
   if (snapBtn) {
     snapBtn.onclick = () => {
       try {
-        const captured = deps.canvas.toDataURL("image/jpeg", 0.85);
+        const captured = deps.captureScreenshot
+          ? deps.captureScreenshot()
+          : deps.canvas.toDataURL("image/jpeg", 0.85);
         if (!isSafeImageDataUrl(captured)) {
           deps.notice("截取画面失败");
           return;

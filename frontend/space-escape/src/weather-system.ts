@@ -21,6 +21,14 @@ function hash01(a: number, b: number): number {
   return n - Math.floor(n);
 }
 
+export interface WeatherDirectorOverride {
+  precipIntensity: number;
+  windDirX: number;
+  windDirZ: number;
+  auroraIntensity: number;
+  tintHex: number;
+}
+
 export class PlanetaryWeatherSystem {
   readonly group = new THREE.Group();
   private precipPoints: THREE.Points;
@@ -157,6 +165,7 @@ export class PlanetaryWeatherSystem {
     atmoFactor: number,
     worldTime: number,
     seed: number,
+    override?: WeatherDirectorOverride | null,
   ): PlanetWeatherState {
     const weather = evaluatePlanetWeather(activeBody, worldTime, seed);
     this.lastWeather = weather;
@@ -184,13 +193,19 @@ export class PlanetaryWeatherSystem {
     }
     this.group.visible = clampedAtmo > 0.01;
 
-    this.precipMat.uniforms.uTime.value = worldTime;
-    this.precipMat.uniforms.uIntensity.value = weather.intensity;
-    this.precipMat.uniforms.uAtmoFactor.value = clampedAtmo;
-    this.precipMat.uniforms.uWind.value.set(weather.windDirX, -0.24, weather.windDirZ).normalize();
-    this.precipMat.uniforms.uColor.value.setHex(weather.fogTintHex).lerp(PRECIP_TINT_TARGET, 0.42);
+    const precipIntensity = override ? override.precipIntensity : weather.intensity;
+    const windX = override ? override.windDirX : weather.windDirX;
+    const windZ = override ? override.windDirZ : weather.windDirZ;
+    const auroraIntensity = override ? override.auroraIntensity : weather.auroraIntensity;
+    const tintHex = override ? override.tintHex : weather.fogTintHex;
 
-    const auroraVis = weather.auroraIntensity * clampedAtmo;
+    this.precipMat.uniforms.uTime.value = worldTime;
+    this.precipMat.uniforms.uIntensity.value = precipIntensity;
+    this.precipMat.uniforms.uAtmoFactor.value = clampedAtmo;
+    this.precipMat.uniforms.uWind.value.set(windX, -0.32, windZ).normalize();
+    this.precipMat.uniforms.uColor.value.setHex(tintHex).lerp(PRECIP_TINT_TARGET, 0.42);
+
+    const auroraVis = auroraIntensity * clampedAtmo;
     this.auroraGroup.visible = auroraVis > 0.02;
     for (const mat of this.auroraMats) {
       mat.uniforms.uTime.value = worldTime;

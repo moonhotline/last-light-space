@@ -12,8 +12,12 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     // Chromium's default headless software renderer stalls concurrent WebGL pages
     // on macOS. Use the native Metal backend for the real rendering checks.
-    launchOptions:
-      process.platform === "darwin" ? { args: ["--use-angle=metal"] } : {},
+    launchOptions: {
+      ...(process.platform === "darwin" ? { args: ["--use-angle=metal"] } : {}),
+      ...(process.env.PLAYWRIGHT_CHROME_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_CHROME_PATH }
+        : {}),
+    },
     trace: "retain-on-failure",
     video: "retain-on-failure",
   },
