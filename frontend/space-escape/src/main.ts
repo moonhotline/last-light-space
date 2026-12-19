@@ -1,6 +1,13 @@
 import "./style.css";
 import * as THREE from "three";
 import { cosmicAudio } from "./sound-engine";
+import { planetarySoundscape } from "./soundscape-engine";
+import { setupAtmospherePanel } from "./atmosphere-panel";
+import {
+  ATMOSPHERE_PRESETS,
+  type AtmosphereBookmarkId,
+  type AtmosphereDirectorState,
+} from "../shared/atmosphere-director";
 import { LORE } from "../shared/adventure-data";
 import {
   DEFAULT_COSMOS_SEED,
@@ -192,12 +199,16 @@ function show(next: typeof panel) {
 function unlockAudio() {
   const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
   cosmicAudio.setVolume(vol);
+  planetarySoundscape.setVolume(vol);
+  planetarySoundscape.setMuted(muted);
   void view
     .audio(vol)
     .then(() => {
       const currentVol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
       view.listener?.setMasterVolume(currentVol);
       cosmicAudio.setVolume(currentVol);
+      planetarySoundscape.setVolume(currentVol);
+      planetarySoundscape.setMuted(muted);
     })
     .catch(() => notice("音频暂时不可用"));
 }
@@ -455,6 +466,7 @@ const chatConsole = setupChatConsole({
 
 setupFeedbackPanel({
   canvas,
+  captureScreenshot: () => view.captureJpegDataUrl(0.85),
   getAuthor: () => me?.name || "探索员",
   isFeedbackOpen: () => panel === "feedback",
   openFeedback: () => show("feedback"),
@@ -803,6 +815,7 @@ $("volume").oninput = () => {
   const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
   view.listener?.setMasterVolume(vol);
   cosmicAudio.setVolume(vol);
+  planetarySoundscape.setVolume(vol);
 };
 $<HTMLInputElement>("effects").value = String(view.effects);
 $("effects").oninput = () => {
@@ -813,6 +826,8 @@ $("sound").onclick = () => {
   unlockAudio();
   const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
   cosmicAudio.setVolume(vol);
+  planetarySoundscape.setVolume(vol);
+  planetarySoundscape.setMuted(muted);
   const icon = document.createElement("i");
   icon.dataset.lucide = muted ? "volume-x" : "volume-2";
   $("sound").replaceChildren(icon);
@@ -1118,6 +1133,30 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointerup = canvas.onpointercancel = () => (touch = null);
 
+const atmospherePanel = setupAtmospherePanel({
+  initialState: view.getAtmosphereState(),
+  initialCollapsed: true,
+  onChange: (next) => {
+    view.setAtmosphereState(next);
+  },
+  onPlaceTree: () => {
+    const sol = view.placeTreeAndRerouteRoad();
+    notice(`道路已自动绕树重铺 · 桥梁 ${sol.bridgeSpans} 段 · 栈道 ${sol.boardwalkSpans} 段`);
+  },
+  onPlantColony: () => {
+    const total = view.plantFloraColony(me?.x, me?.z);
+    notice(`植物群落已自然蔓延 · 当前株数 ${total}`);
+  },
+  onRunErosion: () => {
+    void view
+      .runWasmTerrainBenchmark()
+      .then((res) => {
+        notice(`WASM 算力核 [${res.backend}] 侵蚀与 CDLOD 完成 · ${res.elapsedMs} ms`);
+      })
+      .catch(() => notice("WASM 算力核推演失败，请重试"));
+  },
+});
+
 paintIcons();
 show("landing");
 requestAnimationFrame(frame);
@@ -1189,6 +1228,27 @@ Object.assign(window, {
     solarSystem: SOLAR_SYSTEM,
     seed: () => state?.seed ?? getActiveCosmosSeed(),
     setSeed: (nextSeed: number) => applySoloCosmosSeed(nextSeed),
+    atmosphere: {
+      panel: atmospherePanel,
+      getState: () => view.getAtmosphereState(),
+      setState: (partial: Partial<AtmosphereDirectorState>) => {
+        atmospherePanel.setState(partial, false);
+        return view.setAtmosphereState(partial);
+      },
+      applyPreset: (presetId: AtmosphereBookmarkId) => {
+        const bookmark = ATMOSPHERE_PRESETS[presetId];
+        if (!bookmark) return view.getAtmosphereState();
+        atmospherePanel.setState(bookmark.state, false);
+        return view.setAtmosphereState(bookmark.state);
+      },
+      evaluated: () => view.lastAtmosphere,
+    },
+    livingWorld: {
+      stats: () => view.livingWorld.getStats(),
+      placeTreeAndReroute: (x?: number, z?: number) => view.placeTreeAndRerouteRoad(x, z),
+      plantColony: (x?: number, z?: number) => view.plantFloraColony(x, z),
+    },
+    wasmBenchmark: () => view.runWasmTerrainBenchmark(),
     rendering: () => ({
       frames: view.frames,
       fps: Math.round(fps),

@@ -11,5 +11,6 @@ export default defineConfig({
       ignored: ['**/dist/**', '**/docs/**', '**/.git/**'],
     },
   },
+  css: { postcss: { plugins: [] } },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true },
 });

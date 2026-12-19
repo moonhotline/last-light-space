@@ -18,6 +18,11 @@ import {
   buildPlanetCloudMaterial,
 } from "./celestial-visuals";
 import { createRadialGlowTexture } from "./asset-loader";
+import {
+  createWeatherSurfaceUniforms,
+  enhanceTerrainWeatherShader,
+  type WeatherSurfaceUniforms,
+} from "./weather-surface-shader";
 
 export const BASIC_VERTEX_SHADER = `varying vec2 vUv; varying vec3 vNormal; varying vec3 vPosition; void main(){vUv=uv;vNormal=normal;vPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 
@@ -37,6 +42,7 @@ export interface BasinEnvironmentResult {
   riftAtmosphere: THREE.Group;
   homePlanetGroup: THREE.Group;
   riftUniforms: { time: { value: number } };
+  weatherSurfaceUniforms: WeatherSurfaceUniforms;
   cloudUniforms: { time: { value: number }; opacity: { value: number } };
   limbUniforms: { intensity: { value: number } };
   atmoUniforms: { intensity: { value: number } };
@@ -153,6 +159,7 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const terrainRoughness = loadPbrMap(PBR_TEXTURE_PATHS.terrainRoughness, false);
 
   const riftUniforms = { time: { value: 0 } };
+  const weatherSurfaceUniforms = createWeatherSurfaceUniforms();
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.84,
@@ -166,23 +173,7 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRiftTime = riftUniforms.time;
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float aRiftGlow;\nvarying float vRiftGlow;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRiftGlow = aRiftGlow;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uRiftTime;\nvarying float vRiftGlow;")
-      .replace(
-        "#include <emissivemap_fragment>",
-        `#include <emissivemap_fragment>
-        if (vRiftGlow > 0.02) {
-          float pulse = 0.85 + 0.15 * sin(uRiftTime * 1.9 + vRiftGlow * 6.0);
-          vec3 lavaEmit = mix(vec3(1.0, 0.26, 0.04), vec3(1.0, 0.72, 0.24), clamp(vRiftGlow, 0.0, 1.0));
-          totalEmissiveRadiance += lavaEmit * vRiftGlow * pulse * 2.3;
-        }`,
-      );
-  };
+  enhanceTerrainWeatherShader(mat, weatherSurfaceUniforms, riftUniforms.time);
   const terrain = new THREE.Mesh(g, mat);
   terrain.receiveShadow = true;
 
@@ -410,12 +401,20 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   homeAtmo.name = "home-planet-atmosphere";
   homePlanetGroup.add(homeAtmo);
 
-  return { terrain, rocks, riftAtmosphere, homePlanetGroup, riftUniforms, cloudUniforms, limbUniforms, atmoUniforms };
+  return { terrain, rocks, riftAtmosphere, homePlanetGroup, riftUniforms, weatherSurfaceUniforms, cloudUniforms, limbUniforms, atmoUniforms };
 }
 
 export interface CosmicSkyResult {
-  skyDomeUniforms: { spaceFactor: { value: number } };
+  skyDomeUniforms: {
+    spaceFactor: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uZenithColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uNightFactor: { value: number };
+  };
   skyStarUniforms: { time: { value: number } };
+  skySunOrb: THREE.Mesh;
+  skySunHalo: THREE.Sprite;
 }
 
 /** Populate the dedicated sky scene dome, starfields, distant sun, and lunar terminator mesh. */
@@ -424,7 +423,13 @@ export function buildCosmicSky(
   moon: THREE.Group,
   makeRadialTexture: () => THREE.Texture | null = createRadialGlowTexture,
 ): CosmicSkyResult {
-  const skyDomeUniforms = { spaceFactor: { value: 0 } };
+  const skyDomeUniforms = {
+    spaceFactor: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(-0.65, 0.26, -0.52).normalize() },
+    uZenithColor: { value: new THREE.Color(0x0b1c36) },
+    uHorizonColor: { value: new THREE.Color(0x3a5b7c) },
+    uNightFactor: { value: 0 },
+  };
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyDomeUniforms,
     side: THREE.BackSide,
@@ -432,6 +437,10 @@ export function buildCosmicSky(
     vertexShader: BASIC_VERTEX_SHADER,
     fragmentShader: `
       uniform float spaceFactor;
+      uniform vec3 uSunDir;
+      uniform vec3 uZenithColor;
+      uniform vec3 uHorizonColor;
+      uniform float uNightFactor;
       varying vec3 vPosition;
       float gyroid(vec3 p) {
         return dot(sin(p), cos(p.yzx));
@@ -439,14 +448,21 @@ export function buildCosmicSky(
       void main() {
         vec3 d = normalize(vPosition);
         vec3 deepCosmos = vec3(0.004, 0.008, 0.018);
-        float horizonBand = exp(-pow(abs(d.y) * 4.8, 1.5)) * (1.0 - spaceFactor * 0.94);
-        vec3 sunDir = normalize(vec3(-0.65, 0.16, -0.52));
+        float atmoVis = 1.0 - spaceFactor * 0.94;
+        float horizonBand = exp(-pow(abs(d.y) * 4.2, 1.45)) * atmoVis;
+        vec3 sunDir = normalize(uSunDir);
         vec2 horiz = d.xz;
         float horizLen = length(horiz);
-        vec2 horizDir = horizLen > 1e-4 ? horiz / horizLen : vec2(0.0);
-        float sunAzimuth = pow(max(0.0, dot(horizDir, normalize(sunDir.xz))), 3.0);
-        vec3 horizonTint = mix(vec3(0.11, 0.19, 0.30), vec3(0.56, 0.27, 0.11), sunAzimuth * 0.82) * horizonBand;
-        vec3 c = deepCosmos + horizonTint;
+        vec2 sunHoriz = sunDir.xz;
+        float sunHorizLen = length(sunHoriz);
+        float sunAzimuth = (horizLen > 1e-4 && sunHorizLen > 1e-4)
+          ? pow(max(0.0, dot(horiz / horizLen, sunHoriz / sunHorizLen)), 3.0)
+          : 0.0;
+        vec3 atmoGrad = mix(uHorizonColor, uZenithColor, pow(max(clamp(d.y, 0.0, 1.0), 1e-5), 0.55));
+        vec3 sunWarm = mix(vec3(0.18, 0.28, 0.42), vec3(0.86, 0.42, 0.16), sunAzimuth * (1.0 - uNightFactor * 0.85));
+        vec3 horizonTint = mix(atmoGrad, sunWarm, 0.42) * horizonBand;
+        vec3 daySky = mix(deepCosmos, atmoGrad * (0.48 + 0.52 * (1.0 - uNightFactor)), atmoVis * (1.0 - uNightFactor * 0.78));
+        vec3 c = daySky + horizonTint;
 
         vec3 galNormal = normalize(vec3(0.36, 0.62, -0.69));
         float galLat = abs(dot(d, galNormal));
@@ -458,12 +474,13 @@ export function buildCosmicSky(
         vec3 galCore = mix(vec3(0.03, 0.09, 0.22), vec3(0.22, 0.14, 0.34), g1);
         vec3 galGold = vec3(0.26, 0.18, 0.11) * smoothstep(0.5, 0.88, g2);
         vec3 tealNebula = vec3(0.025, 0.16, 0.24) * smoothstep(0.55, 0.92, g1 * g2 * 1.4);
-        float visibility = mix(smoothstep(-0.1, 0.22, d.y) * 0.72 + 0.28, 1.0, spaceFactor);
+        float nightBoost = mix(0.35, 1.15, clamp(uNightFactor + spaceFactor, 0.0, 1.0));
+        float visibility = mix(smoothstep(-0.1, 0.22, d.y) * 0.72 + 0.28, 1.0, spaceFactor) * nightBoost;
         c += (galCore * (0.42 + g1 * 0.88) + galGold * 0.52) * band * (1.0 - dustRift * 0.62) * visibility;
         c += tealNebula * 0.2 * visibility;
 
-        float s = pow(max(0.0, dot(d, normalize(vec3(-0.65, 0.19, -0.5)))), 28.0);
-        c += vec3(0.26, 0.15, 0.055) * s;
+        float s = pow(max(0.0, dot(d, sunDir)), 28.0) * (1.0 - uNightFactor * 0.9);
+        c += vec3(0.38, 0.22, 0.09) * s;
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
@@ -689,7 +706,7 @@ export function buildCosmicSky(
   }
   sky.add(moon);
 
-  return { skyDomeUniforms, skyStarUniforms };
+  return { skyDomeUniforms, skyStarUniforms, skySunOrb: sun, skySunHalo: halo };
 }
 
 /** Build the unlockable thermal updraft particle columns and base rings. */

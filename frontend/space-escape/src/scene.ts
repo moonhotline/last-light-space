@@ -45,6 +45,18 @@ import { AvatarSystem } from "./avatar-system";
 import { PlanetPoiRenderer } from "./planet-poi-renderer";
 import { EcologyRenderer } from "./ecology-renderer";
 import { PlanetaryWeatherSystem } from "./weather-system";
+import {
+  DEFAULT_ATMOSPHERE_DIRECTOR_STATE,
+  evaluateAtmosphereLighting,
+  type AtmosphereDirectorState,
+  type EvaluatedAtmosphere,
+} from "../shared/atmosphere-director";
+import type { WeatherSurfaceUniforms } from "./weather-surface-shader";
+import { NightCampLightingSystem } from "./night-camp-lighting";
+import { LivingWorldRenderer } from "./living-world-renderer";
+import { classifySurfaceMaterial } from "../shared/audio-acoustics";
+import { planetarySoundscape, resolvePreferredAudioUrl } from "./soundscape-engine";
+import { ComputeWorkerClient } from "./compute-worker";
 import { SOLAR_SYSTEM, celestialCapture, getActiveCosmosSeed } from "../shared/celestial";
 import type { PlanetPoiKind } from "../shared/planet-topology";
 import {
@@ -57,6 +69,16 @@ import {
 export type Equipment = "none" | "rifle" | "grapple" | "camera" | "portal";
 const COLORS = PLAYER_COLORS.map((c) => c.hex);
 const v3 = (v: Vec) => new THREE.Vector3(v.x, v.y, v.z);
+const CRYSTAL_FALLBACK = CRYSTALS.map((c) => ({ ...c, readyAt: 0 }));
+const SHADOW_WORLD_SPAN = 190;
+const SHADOW_TEXEL_SIZE = SHADOW_WORLD_SPAN / 2048;
+const _shadowTarget = new THREE.Vector3();
+const _sunOffset = new THREE.Vector3();
+const _scratchVel = new THREE.Vector3();
+const _scratchSkyColor = new THREE.Color();
+const _scratchSunDir = new THREE.Vector3(-0.65, 0.45, -0.52).normalize();
+const _scratchKeyDir = new THREE.Vector3(-0.65, 0.45, -0.52).normalize();
+const _scratchProject = new THREE.Vector3();
 
 interface Particle {
   p: THREE.Vector3;
@@ -82,6 +104,16 @@ export class GameView {
   private flightPosition: THREE.Vector3 | null = null;
   private flightShipKind: string | null = null;
   sun = new THREE.DirectionalLight(0xffe2b3, 3.1);
+  hemiLight = new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.8);
+  atmosphereState: AtmosphereDirectorState = { ...DEFAULT_ATMOSPHERE_DIRECTOR_STATE };
+  lastAtmosphere: EvaluatedAtmosphere = evaluateAtmosphereLighting(DEFAULT_ATMOSPHERE_DIRECTOR_STATE);
+  nightCamp!: NightCampLightingSystem;
+  livingWorld!: LivingWorldRenderer;
+  computeClient = new ComputeWorkerClient();
+  private weatherSurfaceUniforms: WeatherSurfaceUniforms | null = null;
+  private skySunOrb: THREE.Mesh | null = null;
+  private skySunHalo: THREE.Sprite | null = null;
+  private compileDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   ready = false;
   frames = 0;
   thirdPerson = true;
@@ -142,7 +174,13 @@ export class GameView {
   private homePlanetLimbUniforms: { intensity: { value: number } } | null = null;
   private homePlanetAtmoUniforms: { intensity: { value: number } } | null = null;
   private skyStarUniforms: { time: { value: number } } | null = null;
-  private skyDomeUniforms: { spaceFactor: { value: number } } | null = null;
+  private skyDomeUniforms: {
+    spaceFactor: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uZenithColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uNightFactor: { value: number };
+  } | null = null;
   private lastShipCollisionId = 0;
   private flightShake = 0;
   private compiling = false;
@@ -194,7 +232,7 @@ export class GameView {
       canvas,
       antialias: true,
       powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     this.portals = new PortalView(this.scene, this.skyScene, this.renderer);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -203,7 +241,7 @@ export class GameView {
     this.renderer.toneMappingExposure = 0.94;
     this.renderer.shadowMap.enabled = true;
     this.scene.fog = new THREE.FogExp2(0x0c141d, 0.00004);
-    this.scene.add(new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.25));
+    this.scene.add(this.hemiLight);
     this.sun.position.set(-240, 190, -140);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -234,12 +272,15 @@ export class GameView {
     this.poiRenderer = new PlanetPoiRenderer(this.scene);
     this.ecologyRenderer = new EcologyRenderer(this.scene);
     this.weatherSystem = new PlanetaryWeatherSystem(this.scene);
+    this.nightCamp = new NightCampLightingSystem(this.scene);
+    this.livingWorld = new LivingWorldRenderer(this.scene);
 
     this.buildSky();
 
     const env = buildBasinEnvironment();
     this.terrain = env.terrain;
     this.riftUniforms = env.riftUniforms;
+    this.weatherSurfaceUniforms = env.weatherSurfaceUniforms;
     this.homePlanetCloudUniforms = env.cloudUniforms;
     this.homePlanetLimbUniforms = env.limbUniforms;
     this.homePlanetAtmoUniforms = env.atmoUniforms;
@@ -327,6 +368,70 @@ export class GameView {
     this.composer.addPass(new OutputPass());
     this.resize();
     addEventListener("resize", () => this.resize());
+  }
+
+  scheduleCompilePipeline(delayMs = 220) {
+    if (this.compileDebounceTimer !== null) {
+      clearTimeout(this.compileDebounceTimer);
+    }
+    this.compileDebounceTimer = setTimeout(() => {
+      this.compileDebounceTimer = null;
+      void this.compilePipeline();
+    }, delayMs);
+  }
+
+  setAtmosphereState(partial: Partial<AtmosphereDirectorState>): AtmosphereDirectorState {
+    this.atmosphereState = { ...this.atmosphereState, ...partial };
+    this.lastAtmosphere = evaluateAtmosphereLighting(
+      this.atmosphereState,
+      this.weatherSystem.lastWeather ?? undefined,
+    );
+    return { ...this.atmosphereState };
+  }
+
+  getAtmosphereState(): AtmosphereDirectorState {
+    return { ...this.atmosphereState };
+  }
+
+  placeTreeAndRerouteRoad(x?: number, z?: number) {
+    const mid = this.livingWorld.getRoadMidpoint();
+    const tx = x ?? mid.x;
+    const tz = z ?? mid.z;
+    const sol = this.livingWorld.placeObstacleAndReroute(tx, tz, 2.4, "tree");
+    this.sound("mark", 1.15);
+    return sol;
+  }
+
+  plantFloraColony(x?: number, z?: number) {
+    const mid = this.livingWorld.getRoadMidpoint();
+    const px = x ?? mid.x + 8;
+    const pz = z ?? mid.z - 6;
+    const count = this.livingWorld.plantColonyAt(px, pz, "sun_frond");
+    this.sound("pickup", 1.25);
+    return count;
+  }
+
+  async runWasmTerrainBenchmark() {
+    const t0 = performance.now();
+    const w = 64;
+    const h = 64;
+    const heights = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        heights[j * w + i] = groundAt((i - w / 2) * 3, (j - h / 2) * 3 + 300);
+      }
+    }
+    const [backend, eroded, patch] = await Promise.all([
+      this.computeClient.getBackend(),
+      this.computeClient.erodeHeightfield(heights, w, h, 4000, 2026),
+      this.computeClient.generateCdlodPatch(32, 0, 300, 180, 0, 2026),
+    ]);
+    return {
+      backend,
+      elapsedMs: Number((performance.now() - t0).toFixed(2)),
+      erodedVolume: Number(eroded.erodedVolume.toFixed(3)),
+      patchVertices: patch.positions.length / 3,
+    };
   }
 
   async compilePipeline() {
@@ -447,6 +552,8 @@ export class GameView {
     const skyResult = buildCosmicSky(this.sky, this.moon, () => this.radialTexture());
     this.skyDomeUniforms = skyResult.skyDomeUniforms;
     this.skyStarUniforms = skyResult.skyStarUniforms;
+    this.skySunOrb = skyResult.skySunOrb;
+    this.skySunHalo = skyResult.skySunHalo;
   }
 
   radialTexture(): THREE.Texture | null {
@@ -682,7 +789,7 @@ export class GameView {
     });
 
     this.ready = true;
-    this.interplanetary.onModelLoaded = () => void this.compilePipeline();
+    this.interplanetary.onModelLoaded = () => this.scheduleCompilePipeline(260);
     void this.compilePipeline();
   }
 
@@ -692,6 +799,7 @@ export class GameView {
       if (initialVolume !== undefined) {
         this.listener.setMasterVolume(initialVolume);
         cosmicAudio.setVolume(initialVolume);
+        planetarySoundscape.setVolume(initialVolume);
       }
       return;
     }
@@ -702,6 +810,8 @@ export class GameView {
     this.listener.setMasterVolume(vol);
     cosmicAudio.setVolume(vol);
     void cosmicAudio.init(this.listener.context, this.listener.getInput());
+    planetarySoundscape.setVolume(vol);
+    void planetarySoundscape.init(this.listener.context, this.listener.getInput());
 
     const ctx = this.listener.context;
     const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -720,10 +830,17 @@ export class GameView {
     this.jetGain.connect(this.listener.getInput());
     jet.start();
 
+    const audioLoader = new THREE.AudioLoader();
     const buffers = await Promise.all(
-      ["planet-ambient", "planet-awake", "planet-finale"].map((n) =>
-        new THREE.AudioLoader().loadAsync(`/assets/${n}.wav`),
-      ),
+      ["planet-ambient", "planet-awake", "planet-finale"].map(async (n) => {
+        const wavUrl = `/assets/${n}.wav`;
+        const preferred = resolvePreferredAudioUrl(wavUrl);
+        try {
+          return await audioLoader.loadAsync(preferred);
+        } catch {
+          return await audioLoader.loadAsync(wavUrl);
+        }
+      }),
     );
     buffers.forEach((b, i) => {
       const audio = new THREE.Audio(this.listener!);
@@ -813,6 +930,8 @@ export class GameView {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
+    // Half-resolution bloom cuts fill-rate cost 4x with smoother cinematic halation
+    this.bloom.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
   toggleCamera() {
@@ -1056,15 +1175,16 @@ export class GameView {
       }
 
       const isDriving = me.seat >= 0;
-      const vShip =
-        s && isDriving
-          ? new THREE.Vector3(s.adventure.ship.vx, s.adventure.ship.vy, s.adventure.ship.vz)
-          : new THREE.Vector3(me.vx, me.vy, me.vz);
+      if (s && isDriving) {
+        _scratchVel.set(s.adventure.ship.vx, s.adventure.ship.vy, s.adventure.ship.vz);
+      } else {
+        _scratchVel.set(me.vx, me.vy, me.vz);
+      }
       const shipThrust = isDriving ? s?.adventure.ship.thrust || 0 : me.jetting ? 1 : 0;
       this.stardustStream.update(
         this.camera.position,
         this.camera.quaternion,
-        vShip,
+        _scratchVel,
         shipThrust,
         isDriving,
         dt,
@@ -1149,12 +1269,21 @@ export class GameView {
         speed > 3 &&
         this.footTimer > Math.max(0.22, 0.46 - speed * 0.008)
       ) {
+        const waterDepth = this.livingWorld.sampleWaterDepth(me.x, me.z);
+        const surfMat = classifySurfaceMaterial(me, {
+          inWater: waterDepth > 0.06,
+          snowCover: this.lastAtmosphere.snowCover,
+        });
+        planetarySoundscape.triggerFootstep(surfMat, speed);
         this.sound("step");
         this.footTimer = 0;
       }
-      const shadowTarget = new THREE.Vector3(me.x, me.y, me.z);
-      this.sun.target.position.copy(shadowTarget);
-      this.sun.position.copy(shadowTarget).add(new THREE.Vector3(-240, 190, -140));
+      // Shadow texel snapping eliminates edge shimmer; orbital auto-sleep gated by surface altitude below
+      const snapX = Math.round(me.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      const snapY = Math.round(me.y / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      const snapZ = Math.round(me.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      _shadowTarget.set(snapX, snapY, snapZ);
+      this.sun.target.position.copy(_shadowTarget);
     }
 
     this.camera.updateMatrixWorld();
@@ -1256,7 +1385,7 @@ export class GameView {
       });
     }
 
-    const crystals = s?.crystals || CRYSTALS.map((c) => ({ ...c, readyAt: 0 }));
+    const crystals = s?.crystals || CRYSTAL_FALLBACK;
     crystals.forEach((c, i) => {
       const visible = c.readyAt <= worldTime;
       this.dummy.position.set(c.x, c.y + Math.sin(worldTime * 2 + i) * 0.3, c.z);
@@ -1331,6 +1460,139 @@ export class GameView {
       ? Math.max(120, capturedBody.atmosphereRadius - capturedBody.radius)
       : Math.max(240, HOME_PLANET_SPHERE.atmosphereRadius - HOME_PLANET_SPHERE.radius);
     const atmoFactor = clamp(1 - atmoAlt / atmoLimit, 0, 1);
+
+    // Gate shadow map autoUpdate on local planetary surface altitude (works on all planets, not only home Y)
+    if (this.renderer) {
+      this.renderer.shadowMap.autoUpdate = atmoAlt < 420;
+    }
+
+    // Advance automatic day/night cycle if enabled in the Atmosphere Director
+    if (this.atmosphereState.autoCycle) {
+      this.atmosphereState.timeOfDay = (this.atmosphereState.timeOfDay + dt * 0.22) % 24;
+    }
+
+    let atm: EvaluatedAtmosphere;
+    if (this.atmosphereState.preset === "auto") {
+      const baseWeather = this.weatherSystem.update(
+        viewerPos,
+        capturedBody,
+        atmoFactor,
+        worldTime,
+        activeSeed,
+        null,
+      );
+      atm = evaluateAtmosphereLighting(this.atmosphereState, baseWeather);
+    } else {
+      atm = evaluateAtmosphereLighting(this.atmosphereState);
+      const precip = Math.max(atm.rainIntensity, atm.snowIntensity);
+      const dirAngle = 0.65 + Math.sin(worldTime * 0.08) * 0.25;
+      this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed, {
+        precipIntensity: precip,
+        windDirX: Math.cos(dirAngle),
+        windDirZ: Math.sin(dirAngle),
+        auroraIntensity: atm.auroraIntensity,
+        tintHex: atm.fogColorHex,
+      });
+    }
+    this.lastAtmosphere = atm;
+
+    // Drive Sun, Hemisphere, Sky Dome, Fog, Exposure & Bloom from unified AtmosphereState.
+    // Separate celestial sunDirection (sky/orb) from above-horizon key light direction (moonlight at night).
+    _scratchSunDir.set(atm.sunDirection.x, atm.sunDirection.y, atm.sunDirection.z).normalize();
+    if (_scratchSunDir.y < 0.22) {
+      const moonY = Math.max(0.35, -_scratchSunDir.y * 0.65);
+      _scratchKeyDir.set(-_scratchSunDir.x, moonY, -_scratchSunDir.z).normalize();
+    } else {
+      _scratchKeyDir.copy(_scratchSunDir);
+    }
+    _sunOffset.copy(_scratchKeyDir).multiplyScalar(320);
+    this.sun.position.copy(_shadowTarget).add(_sunOffset);
+    this.sun.color.setHex(atm.sunColorHex);
+    this.sun.intensity = atm.sunIntensity;
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(atm.hemiSkyHex);
+      this.hemiLight.groundColor.setHex(atm.hemiGroundHex);
+      this.hemiLight.intensity = atm.hemiIntensity;
+    }
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = atm.exposure;
+    }
+    if (this.bloom) {
+      this.bloom.strength = atm.bloomStrength;
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(atm.fogColorHex);
+      this.scene.fog.density = atm.fogDensity * atmoFactor;
+    }
+    if (this.skyDomeUniforms) {
+      this.skyDomeUniforms.uSunDir.value.copy(_scratchSunDir);
+      this.skyDomeUniforms.uZenithColor.value.setHex(atm.skyZenithHex);
+      this.skyDomeUniforms.uHorizonColor.value.setHex(atm.skyHorizonHex);
+      this.skyDomeUniforms.uNightFactor.value = atm.nightFactor;
+    }
+    if (this.skySunOrb && this.skySunHalo) {
+      this.skySunOrb.position.copy(_scratchSunDir).multiplyScalar(10200);
+      this.skySunHalo.position.copy(this.skySunOrb.position);
+      const sunVis = clamp(1 - atm.nightFactor * 1.15, 0, 1);
+      this.skySunOrb.visible = sunVis > 0.02;
+      this.skySunHalo.visible = sunVis > 0.02;
+      (this.skySunHalo.material as THREE.SpriteMaterial).opacity = 0.54 * sunVis;
+    }
+
+    const windAngle = 0.55 + Math.sin(worldTime * 0.09) * 0.3;
+    const windX = Math.cos(windAngle) * atm.windSpeed;
+    const windZ = Math.sin(windAngle) * atm.windSpeed;
+
+    // Drive zero-extra-VRAM snow accumulation, rain wetness puddles, and triplanar cliffs
+    if (this.weatherSurfaceUniforms) {
+      this.weatherSurfaceUniforms.uSnowCover.value = atm.snowCover;
+      this.weatherSurfaceUniforms.uWetness.value = atm.surfaceWetness;
+      this.weatherSurfaceUniforms.uNightFactor.value = atm.nightFactor;
+      this.weatherSurfaceUniforms.uWindTime.value = worldTime;
+      this.weatherSurfaceUniforms.uWindVec.value.set(windX, windZ);
+      this.weatherSurfaceUniforms.uSunDir.value.copy(_scratchKeyDir);
+    }
+
+    // Drive warm 2700K campfires/lanterns (Slice A) & living Houdini valley/bridges/colonies/fauna (Slice B)
+    this.nightCamp?.update(viewerPos, atm.nightLampIntensity, { x: windX, z: windZ }, worldTime);
+    const campLights = this.nightCamp?.getLightPositions() ?? [];
+    _scratchSkyColor.setHex(atm.skyHorizonHex);
+    this.livingWorld?.update(dt, worldTime, {
+      windX,
+      windZ,
+      sunDir: _scratchKeyDir,
+      skyColor: _scratchSkyColor,
+      snowCover: atm.snowCover,
+      wetness: atm.surfaceWetness,
+      nightLampIntensity: atm.nightLampIntensity,
+      lightAttractors: campLights,
+    });
+
+    // Drive dynamic environmental soundscape & spatial acoustics (Slice C)
+    if (playing) {
+      let nearestCampDist = Infinity;
+      for (const lamp of campLights) {
+        const d = Math.hypot(viewerPos.x - lamp.x, viewerPos.y - lamp.y, viewerPos.z - lamp.z);
+        if (d < nearestCampDist) nearestCampDist = d;
+      }
+      const waterfallDist = Math.hypot(viewerPos.x - 21, viewerPos.z - 299);
+      const speedNow = me ? Math.hypot(me.vx, me.vy, me.vz) : 0;
+      planetarySoundscape.update(
+        {
+          windSpeed: atm.windSpeed,
+          rainIntensity: atm.rainIntensity,
+          snowIntensity: atm.snowIntensity,
+          nightFactor: atm.nightFactor,
+          atmoFactor,
+          campfireProximity: clamp(1 - nearestCampDist / 38, 0, 1) * atm.nightLampIntensity,
+          waterfallProximity: clamp(1 - waterfallDist / 85, 0, 1),
+          speed: speedNow,
+          insideStructure: false,
+        },
+        dt,
+      );
+    }
+
     this.ecologyRenderer.update(
       viewerPos,
       capturedBody?.id ?? me?.planet ?? null,
@@ -1339,7 +1601,6 @@ export class GameView {
       atmoFactor,
       worldTime,
     );
-    this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed);
     const discoveryCount = s?.discoveries.length ?? 0;
     if (discoveryCount > this.lastDiscoveryCount) {
       this.interplanetary.triggerScanPulse(viewerPos, capturedBody?.id ?? me?.planet ?? null);
@@ -1375,22 +1636,35 @@ export class GameView {
       g.children[0].rotation.z = worldTime;
     }
 
-    this.particles = this.particles.filter((p) => (p.life -= dt) > 0);
-    this.particlePositions.fill(0);
-    this.particleSizes.fill(0);
-    this.particles.forEach((p, i) => {
+    // Zero-GC in-place particle update (no per-frame Array.filter or THREE.Color.clone)
+    let writeIdx = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) continue;
       p.p.addScaledVector(p.v, dt);
       p.v.y -= dt * 1.5;
-      p.p.toArray(this.particlePositions, i * 3);
-      p.color
-        .clone()
-        .multiplyScalar(p.life / p.max)
-        .toArray(this.particleColors, i * 3);
-      this.particleSizes[i] = p.size * (p.life / p.max);
-    });
-    for (const n of ["position", "color", "size"]) {
-      this.particlePoints.geometry.getAttribute(n).needsUpdate = true;
+      const ratio = p.life / p.max;
+      const o = writeIdx * 3;
+      this.particlePositions[o] = p.p.x;
+      this.particlePositions[o + 1] = p.p.y;
+      this.particlePositions[o + 2] = p.p.z;
+      this.particleColors[o] = p.color.r * ratio;
+      this.particleColors[o + 1] = p.color.g * ratio;
+      this.particleColors[o + 2] = p.color.b * ratio;
+      this.particleSizes[writeIdx] = p.size * ratio;
+      this.particles[writeIdx] = p;
+      writeIdx++;
     }
+    if (writeIdx < this.particles.length) {
+      this.particles.length = writeIdx;
+    }
+    for (let i = writeIdx; i < 240; i++) {
+      this.particleSizes[i] = 0;
+    }
+    this.particlePoints.geometry.getAttribute("position").needsUpdate = true;
+    this.particlePoints.geometry.getAttribute("color").needsUpdate = true;
+    this.particlePoints.geometry.getAttribute("size").needsUpdate = true;
 
     this.cinematic.uniforms.time.value = t;
     this.renderer.info.reset();
@@ -1405,13 +1679,22 @@ export class GameView {
     this.frames++;
     this.canvas.dataset.frames = String(this.frames);
   }
+  captureJpegDataUrl(quality = 0.85): string | null {
+    try {
+      this.composer.render(0);
+      const dataUrl = this.canvas.toDataURL("image/jpeg", quality);
+      return dataUrl === "data:," ? null : dataUrl;
+    } catch {
+      return null;
+    }
+  }
+
   takeSnapshot(): string | null {
     const showTool = this.toolPass.enabled;
     try {
-      if (showTool) {
-        this.toolPass.enabled = false;
-        this.composer.render(0);
-      }
+      this.toolPass.enabled = false;
+      // Render synchronously right before reading back since preserveDrawingBuffer is false
+      this.composer.render(0);
       const photo = this.canvas.toDataURL("image/png");
       if (photo === "data:,") return null;
       this.sound("shutter");
@@ -1433,7 +1716,7 @@ export class GameView {
 
   /** Project an exact 3D world position to clamped viewport coordinates without legacy +Y bias. */
   projectPoint(target: Vec) {
-    const v = new THREE.Vector3(target.x, target.y, target.z).project(this.camera);
+    const v = _scratchProject.set(target.x, target.y, target.z).project(this.camera);
     if (v.z > 1) return null;
     return {
       x: clamp((v.x * 0.5 + 0.5) * innerWidth, 35, innerWidth - 35),
