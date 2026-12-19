@@ -190,6 +190,7 @@ function show(next: typeof panel) {
   $("overlay").hidden = !next;
   $("hud").hidden = !state || state.phase === "lobby";
   document.body.dataset.paused = String(!!next);
+  document.body.dataset.panel = next ?? "";
   keys.clear();
   pulses.clear();
   spaceAt = 0;
@@ -464,16 +465,19 @@ const chatConsole = setupChatConsole({
   lock,
 });
 
+function closeFeedbackPanel() {
+  const back = !state ? "landing" : state.phase === "lobby" ? "lobby" : null;
+  show(back);
+  if (!back) lock();
+}
+
 setupFeedbackPanel({
   canvas,
   captureScreenshot: () => view.captureJpegDataUrl(0.85),
   getAuthor: () => me?.name || "探索员",
   isFeedbackOpen: () => panel === "feedback",
   openFeedback: () => show("feedback"),
-  closeFeedback: () => {
-    show(null);
-    lock();
-  },
+  closeFeedback: closeFeedbackPanel,
   notice,
 });
 
@@ -936,8 +940,12 @@ addEventListener("keydown", (e) => {
     }
     return;
   }
+  if (e.code === "Escape" && panel === "feedback") {
+    closeFeedbackPanel();
+    return;
+  }
   if (e.code === "Escape" && state && state.phase !== "lobby") {
-    if (panel === "inventory" || panel === "archive" || panel === "feedback") {
+    if (panel === "inventory" || panel === "archive") {
       resumeGame();
       return;
     }

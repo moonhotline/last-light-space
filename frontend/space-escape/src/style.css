@@ -14,9 +14,18 @@
 * {
   box-sizing: border-box;
 }
+html,
 body {
+  height: 100%;
   margin: 0;
   overflow: hidden;
+}
+::selection {
+  background: rgba(230, 192, 138, 0.28);
+  color: #ffffff;
+}
+input {
+  caret-color: var(--amber);
 }
 button,
 input {
@@ -142,6 +151,44 @@ svg {
   padding: 30px 6.3%;
   background: linear-gradient(90deg, #0a182477, transparent 62%);
 }
+body[data-panel="landing"] .overlay,
+.overlay:has(#landing:not([hidden])) {
+  inset: 0;
+  align-items: flex-end;
+  padding: 64px 5.5% clamp(26px, 5.8vh, 56px);
+  background: radial-gradient(
+    ellipse 72% 80% at 12% 94%,
+    rgba(5, 12, 20, 0.88) 0%,
+    rgba(5, 12, 20, 0.54) 48%,
+    transparent 78%
+  );
+}
+body:not([data-phase]) .topline {
+  background: none;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+body:not([data-phase]) .topline button {
+  pointer-events: auto;
+}
+body:not([data-phase]) .wordmark,
+body:not([data-phase]) .mission-clock,
+body:not([data-phase]) #inventoryButton,
+body:not([data-phase]) #linkState,
+body:not([data-phase]) #snapshot,
+body:not([data-phase]) #camera,
+body:not([data-phase]) #pause,
+body:not([data-phase]) .landing-caption {
+  display: none;
+}
+body:not([data-phase]) .atmosphere-director-panel {
+  display: none !important;
+}
+body:not([data-phase]) .top-tools .icon {
+  background: rgba(10, 20, 29, 0.42);
+  border-color: rgba(192, 214, 224, 0.18);
+  backdrop-filter: blur(8px);
+}
 .sheet {
   pointer-events: auto;
   width: 368px;
@@ -150,7 +197,17 @@ svg {
   scrollbar-width: thin;
 }
 .landing-sheet {
-  padding: 12px 0 16px;
+  align-self: flex-end;
+  width: min(344px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0;
+}
+.title-lockup {
+  margin-bottom: clamp(16px, 2.5vh, 24px);
 }
 .overline {
   font:
@@ -171,20 +228,31 @@ svg {
   box-shadow: 0 0 12px #f7c381;
 }
 h1 {
-  font-size: 82px;
-  line-height: 0.9;
-  letter-spacing: -0.05em;
+  font-size: clamp(44px, 5.2vw, 66px);
+  line-height: 0.94;
+  letter-spacing: -0.04em;
   margin: 0;
-  font-weight: 400;
-  text-shadow: 0 3px 25px #11233320;
+  font-weight: 300;
+  color: #f4f7f8;
+  text-shadow:
+    0 2px 18px rgba(4, 10, 18, 0.72),
+    0 6px 36px rgba(4, 10, 18, 0.58);
 }
 h1 span {
-  font-size: 20px;
-  display: block;
-  margin: 22px 0 0 4px;
-  letter-spacing: 0.5em;
-  color: #cbd6db;
-  font-weight: 300;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 0 2px;
+  letter-spacing: 0.48em;
+  color: var(--amber);
+  font-weight: 400;
+}
+h1 span::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(230, 192, 138, 0.48), transparent);
 }
 h2 {
   font-size: 25px;
@@ -193,12 +261,13 @@ h2 {
   line-height: 1.35;
 }
 .mission-title {
-  margin: 25px 0 12px;
-  font-size: 20px;
+  margin: 12px 0 0;
+  font-size: 13px;
   font-weight: 300;
-  color: #e5e8e8;
-  line-height: 1.7;
-  letter-spacing: 0.07em;
+  color: rgba(232, 240, 245, 0.86);
+  line-height: 1.55;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 10px rgba(4, 10, 18, 0.72);
 }
 .intro-detail {
   font-size: 10px;
@@ -207,24 +276,35 @@ h2 {
   letter-spacing: 0.04em;
 }
 .entry-form {
-  width: 300px;
+  width: 100%;
 }
 .mode {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border-bottom: 1px solid var(--edge);
-  margin-bottom: 15px;
+  border-bottom: 1px solid rgba(180, 204, 214, 0.16);
+  margin-bottom: 12px;
 }
 .mode button {
   background: none;
-  padding: 10px 8px;
-  color: #adbdc7;
-  border-bottom: 1px solid transparent;
+  padding: 8px 4px 9px;
+  color: rgba(218, 229, 236, 0.84);
+  border-bottom: 1.5px solid transparent;
   font-size: 12px;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 8px rgba(4, 10, 18, 0.65);
+  transition:
+    color 0.18s ease,
+    border-color 0.18s ease;
 }
 .mode [aria-selected="true"] {
   color: var(--amber);
   border-bottom-color: var(--amber);
+}
+.entry-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 .field {
   display: flex;
@@ -236,54 +316,89 @@ h2 {
 }
 .field input:not([type="range"]) {
   width: 100%;
-  height: 38px;
-  background: #10233080;
-  border: 1px solid #a9c6cb4d;
-  color: #fff;
-  padding: 8px 12px;
+  height: 36px;
+  background: rgba(10, 23, 33, 0.62);
+  border: 1px solid rgba(174, 202, 214, 0.24);
+  border-radius: 2px;
+  color: #f4f7f8;
+  padding: 0 12px;
   font-size: 12px;
+  backdrop-filter: blur(8px);
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
 }
-.callsign-field {
+.field input:not([type="range"]):hover,
+.field input:not([type="range"]):focus {
+  border-color: rgba(230, 192, 138, 0.68);
+  background: rgba(12, 28, 40, 0.78);
+}
+.entry-fields .field {
   position: relative;
+  margin: 0;
 }
-.callsign-field span {
+.entry-fields .field span {
   position: absolute;
   left: 12px;
-  top: 12px;
-  font-size: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: rgba(175, 194, 204, 0.8);
+  pointer-events: none;
+  z-index: 1;
 }
-.callsign-field input {
-  padding-left: 53px !important;
+.entry-fields .field input:not([type="range"]) {
+  padding-left: 52px;
+}
+.entry-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .primary,
 .secondary {
   width: 100%;
-  min-height: 43px;
+  min-height: 42px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
   font-size: 12px;
-  padding: 11px 15px;
-  letter-spacing: 0.05em;
+  padding: 10px 15px;
+  letter-spacing: 0.08em;
+  border-radius: 2px;
+  transition:
+    filter 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease;
 }
 .primary {
-  background: #e8c999;
-  color: #18242c;
+  background: linear-gradient(180deg, #ecd1a6 0%, #dfbc83 100%);
+  color: #111c24;
   font-weight: 600;
   margin-top: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 .secondary {
-  background: #16304180;
-  border: 1px solid #95b3c14d;
+  background: rgba(11, 25, 36, 0.56);
+  border: 1px solid rgba(176, 206, 218, 0.24);
+  color: rgba(230, 239, 243, 0.9);
+  backdrop-filter: blur(8px);
   margin-top: 10px;
 }
+.entry-actions .primary,
+.entry-actions .secondary {
+  margin-top: 0;
+}
 #entryStatus {
-  font-size: 10px;
-  color: #b5c3cc;
-  line-height: 1.6;
+  font-size: 11px;
+  color: rgba(196, 213, 222, 0.86);
+  line-height: 1.4;
   min-height: 16px;
-  margin: 12px 0;
+  margin: 10px 0 0;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 8px rgba(4, 10, 18, 0.72);
 }
 .mission-spec {
   border-top: 1px solid #a2bac52e;
@@ -947,29 +1062,33 @@ kbd {
   font-weight: bold;
   transform: scale(1.08);
 }
-.seed-field-row {
+.seed-field-row,
+.coop-field-row {
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 8px;
-  margin-bottom: 12px;
+  margin: 0;
 }
-.seed-field {
+.seed-field,
+.room-field {
   flex: 1;
   min-width: 0;
   margin: 0;
 }
-.seed-rand-btn {
+.seed-rand-btn,
+.join-btn {
   width: auto;
   flex: 0 0 auto;
-  height: 38px;
-  min-height: 38px;
+  height: 36px;
+  min-height: 36px;
   margin-top: 0;
   padding: 0 14px;
   white-space: nowrap;
 }
 .genesis-btn {
   width: 100%;
-  margin-top: 6px;
+  min-height: 36px;
+  margin-top: 0;
 }
 .genesis-overlay {
   position: fixed;
@@ -1122,20 +1241,13 @@ body[data-paused="true"] .reticle {
 }
 @media (min-width: 1800px) {
   .overlay {
-    padding-left: 9%;
+    padding-left: 7%;
   }
-  h1 {
-    font-size: 100px;
-  }
-  .entry-form,
-  .mission-spec {
-    width: 330px;
-  }
-  .sheet {
+  .sheet:not(.landing-sheet) {
     width: 400px;
   }
-  .mission-title {
-    font-size: 23px;
+  .landing-sheet {
+    width: 364px;
   }
 }
 @media (max-height: 800px) and (min-width: 761px) {
@@ -1143,25 +1255,13 @@ body[data-paused="true"] .reticle {
     padding-top: 14px;
     padding-bottom: 14px;
   }
-  h1 {
-    font-size: 64px;
-  }
-  h1 span {
-    margin-top: 16px;
+  body[data-panel="landing"] .overlay,
+  .overlay:has(#landing:not([hidden])) {
+    padding-top: 56px;
+    padding-bottom: clamp(22px, 4.8vh, 42px);
   }
   .overline {
     margin-bottom: 18px;
-  }
-  .mission-title {
-    font-size: 17px;
-    margin-top: 17px;
-  }
-  .intro-detail {
-    margin-bottom: 16px;
-  }
-  .mission-spec {
-    margin-top: 15px;
-    padding-top: 13px;
   }
   .compact {
     padding: 22px;
@@ -1172,9 +1272,6 @@ body[data-paused="true"] .reticle {
   }
   .range-label {
     margin-top: 11px;
-  }
-  .landing-caption {
-    bottom: 35px;
   }
 }
 @media (max-width: 1000px) {
@@ -1245,6 +1342,18 @@ body[data-paused="true"] .reticle {
     align-items: flex-end;
     background: linear-gradient(0deg, #0a1824e8, transparent 94%);
   }
+  body[data-panel="landing"] .overlay,
+  .overlay:has(#landing:not([hidden])) {
+    inset: 0;
+    padding: 58px 20px max(22px, env(safe-area-inset-bottom));
+    align-items: flex-end;
+    background: linear-gradient(
+      0deg,
+      rgba(6, 14, 22, 0.88) 0%,
+      rgba(6, 14, 22, 0.56) 44%,
+      transparent 78%
+    );
+  }
   .sheet {
     width: 100%;
     max-width: 400px;
@@ -1256,6 +1365,11 @@ body[data-paused="true"] .reticle {
   }
   .landing-sheet {
     background: none;
+    padding: 0;
+    max-width: 380px;
+  }
+  .title-lockup {
+    margin-bottom: 14px;
   }
   .overline {
     margin-bottom: 14px;
@@ -1263,22 +1377,21 @@ body[data-paused="true"] .reticle {
     letter-spacing: 0.1em;
   }
   h1 {
-    font-size: 56px;
+    font-size: clamp(38px, 11vw, 48px);
     line-height: 0.95;
   }
   h1 br {
     display: none;
   }
   h1 span {
-    font-size: 14px;
-    display: inline-block;
-    margin: 0 0 0 14px;
-    letter-spacing: 0.2em;
+    font-size: 12px;
+    margin: 8px 0 0 2px;
+    letter-spacing: 0.36em;
   }
   .mission-title {
-    margin: 18px 0 10px;
-    font-size: 17px;
-    line-height: 1.7;
+    margin: 10px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
   }
   .intro-detail {
     font-size: 9px;
@@ -1294,7 +1407,7 @@ body[data-paused="true"] .reticle {
     font-size: 8px;
   }
   .mode button {
-    padding: 9px;
+    padding: 8px 4px;
   }
   .landing-caption {
     display: none;
@@ -1448,25 +1561,20 @@ body[data-paused="true"] .reticle {
   .overlay {
     top: 50px;
   }
-  .sheet {
+  body[data-panel="landing"] .overlay,
+  .overlay:has(#landing:not([hidden])) {
+    top: 0;
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+  .sheet:not(.landing-sheet) {
     padding: 14px;
   }
   .landing-sheet h1 {
     font-size: 40px;
   }
-  .mission-title {
-    font-size: 14px;
-    margin: 12px 0;
-  }
   .overline {
     margin-bottom: 12px;
-  }
-  .mission-spec,
-  .intro-detail {
-    display: none;
-  }
-  .entry-form {
-    max-width: 300px;
   }
   .compact h2 {
     font-size: 21px;
@@ -2084,4 +2192,47 @@ body[data-paused="true"] #poiLabels {
   border-color: rgba(110, 231, 183, 0.52);
   color: #a7f3d0;
   opacity: 0.78;
+}
+@media (max-height: 560px) {
+  body[data-panel="landing"] .overlay,
+  .overlay:has(#landing:not([hidden])) {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+  .title-lockup {
+    margin-bottom: 10px;
+  }
+  .landing-sheet h1 {
+    font-size: 36px;
+  }
+  .landing-sheet h1 span {
+    margin-top: 6px;
+  }
+  .landing-sheet .mission-title {
+    margin: 6px 0 0;
+    font-size: 12px;
+  }
+  .mode {
+    margin-bottom: 8px;
+  }
+  .entry-fields,
+  .entry-actions {
+    gap: 6px;
+  }
+  .entry-fields {
+    margin-bottom: 8px;
+  }
+  .entry-fields .field input:not([type="range"]),
+  .seed-rand-btn,
+  .join-btn,
+  .genesis-btn {
+    height: 32px;
+    min-height: 32px;
+  }
+  .entry-actions .primary {
+    min-height: 36px;
+  }
+  #entryStatus {
+    margin-top: 6px;
+  }
 }

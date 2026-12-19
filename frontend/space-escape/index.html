@@ -57,13 +57,11 @@
       </div>
     </header>
     <main id="overlay" class="overlay">
-      <section id="landing" class="sheet landing-sheet">
-        <p class="overline">
-          <span class="signal-dot"></span> CHAPTER I — THE ECHO PROTOCOL
-        </p>
-        <h1>LAST<br />LIGHT<span>余 晖</span></h1>
-        <p class="mission-title">修复你的飞船。<br />揭开被遗弃的世界。</p>
-        <p class="intro-detail">第一章 · 回声协议 / 钩锁远征 / 合作生还</p>
+      <section id="landing" class="sheet landing-sheet" aria-label="游戏主界面">
+        <div class="title-lockup">
+          <h1>LAST LIGHT<span>余 晖</span></h1>
+          <p class="mission-title">修复游隼号，穿越星环余晖。</p>
+        </div>
         <div class="entry-form">
           <div class="mode" role="tablist" aria-label="游戏模式">
             <button role="tab" id="practiceTab" aria-selected="true">
@@ -72,48 +70,51 @@
               合作远征
             </button>
           </div>
-          <label class="field callsign-field"
-            ><span>呼号</span
-            ><input
-              id="callsign"
-              maxlength="16"
-              value="探索员"
-              autocomplete="nickname"
-          /></label>
-          <div id="soloSeedForm" class="seed-field-row">
-            <label class="field seed-field"
-              ><span>宇宙种子</span
+          <div class="entry-fields">
+            <label class="field callsign-field"
+              ><span>呼号</span
               ><input
-                id="cosmosSeed"
-                type="number"
-                min="1"
-                max="999999999"
-                value="2026"
-                autocomplete="off"
+                id="callsign"
+                maxlength="16"
+                value="探索员"
+                autocomplete="nickname"
             /></label>
-            <button id="randomizeSeed" class="secondary seed-rand-btn" type="button" title="随机生成宇宙种子">
-              随机
+            <div id="soloSeedForm" class="seed-field-row">
+              <label class="field seed-field"
+                ><span>种子</span
+                ><input
+                  id="cosmosSeed"
+                  type="number"
+                  min="1"
+                  max="999999999"
+                  value="2026"
+                  autocomplete="off"
+              /></label>
+              <button id="randomizeSeed" class="secondary seed-rand-btn" type="button" title="随机生成宇宙种子">
+                随机
+              </button>
+            </div>
+            <div id="coopForm" class="coop-field-row" hidden>
+              <label class="field room-field"
+                ><span>房间</span
+                ><input
+                  id="roomCode"
+                  maxlength="6"
+                  placeholder="ABC123"
+                  autocomplete="off"
+              /></label>
+              <button id="join" class="secondary join-btn">
+                <i data-lucide="log-in"></i>加入
+              </button>
+            </div>
+          </div>
+          <div class="entry-actions">
+            <button id="launch" class="primary" disabled>正在准备星球</button>
+            <button id="launchGenesis" class="secondary genesis-btn" type="button" disabled>
+              从奇点创世演化
             </button>
           </div>
-          <div id="coopForm" hidden>
-            <label class="field"
-              >房间编号<input
-                id="roomCode"
-                maxlength="6"
-                placeholder="ABC123"
-                autocomplete="off" /></label
-            ><button id="join" class="secondary">
-              <i data-lucide="log-in"></i>加入房间
-            </button>
-          </div>
-          <button id="launch" class="primary" disabled>正在准备星球</button>
-          <button id="launchGenesis" class="secondary genesis-btn" type="button" disabled>
-            从奇点创世演化
-          </button>
           <p id="entryStatus" role="status">正在载入地形与星空…</p>
-        </div>
-        <div class="mission-spec">
-          <span>01 开放星球</span><span>04 人共同探索</span><span>∞ 远方</span>
         </div>
       </section>
       <section id="lobby" class="sheet compact" hidden>
