@@ -55,7 +55,7 @@ import type { WeatherSurfaceUniforms } from "./weather-surface-shader";
 import { NightCampLightingSystem } from "./night-camp-lighting";
 import { LivingWorldRenderer } from "./living-world-renderer";
 import { classifySurfaceMaterial } from "../shared/audio-acoustics";
-import { planetarySoundscape, resolvePreferredAudioUrl } from "./soundscape-engine";
+import { planetarySoundscape } from "./soundscape-engine";
 import { ComputeWorkerClient } from "./compute-worker";
 import { SOLAR_SYSTEM, celestialCapture, getActiveCosmosSeed } from "../shared/celestial";
 import type { PlanetPoiKind } from "../shared/planet-topology";
@@ -832,17 +832,12 @@ export class GameView {
 
     const audioLoader = new THREE.AudioLoader();
     const buffers = await Promise.all(
-      ["planet-ambient", "planet-awake", "planet-finale"].map(async (n) => {
-        const wavUrl = `/assets/${n}.wav`;
-        const preferred = resolvePreferredAudioUrl(wavUrl);
-        try {
-          return await audioLoader.loadAsync(preferred);
-        } catch {
-          return await audioLoader.loadAsync(wavUrl);
-        }
-      }),
+      ["planet-ambient", "planet-awake", "planet-finale"].map((n) =>
+        audioLoader.loadAsync(`/assets/${n}.opus`).catch(() => null),
+      ),
     );
     buffers.forEach((b, i) => {
+      if (!b) return;
       const audio = new THREE.Audio(this.listener!);
       audio.setBuffer(b);
       audio.setLoop(true);

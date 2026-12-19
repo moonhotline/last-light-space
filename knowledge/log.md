@@ -85,3 +85,4 @@
 | 2026-12-13 05:58 | Commit 692b55e | moonhotline | 天体物理与大气, 渲染管线与 LOD | feat(cosmos): Planet Tech v4 matter-state biomes, local high-density terrain pat |
 | 2026-12-19 15:14 | PR #63 (1cd3042) | moonhotline | 渲染管线与 LOD | feat(space): AAA atmosphere director, Houdini PCG living world, Opus soundscape, |
 | 2026-12-19 15:17 | Commit 3822e95 | moonhotline | 渲染管线与 LOD | feat(space): AAA atmosphere director, Houdini PCG living world, Opus soundscape, |
+| 2026-12-19 15:41 | PR #64 (a0f3aa3) | moonhotline | 渲染管线与 LOD | perf(assets): compress public/assets from 95.12 MB to 8.37 MB (< 10 MB budget) |

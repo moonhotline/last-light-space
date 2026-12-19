@@ -103,26 +103,24 @@ test("ShipPropulsionFX replaces legacy orange brake cones with volumetric cryo-p
   }
 });
 
-test("all 8 high-fidelity 44.1kHz stereo propulsion audio WAV files exist and have valid headers", async () => {
+test("all 8 propulsion Opus audio assets exist and have valid OggS/OpusHead headers", async () => {
   const files = [
-    "engine-idle-loop.wav",
-    "engine-cruise-loop.wav",
-    "engine-afterburner-loop.wav",
-    "afterburner-ignite.wav",
-    "retro-brake-ignite.wav",
-    "retro-brake-loop.wav",
-    "retro-brake-release.wav",
-    "ship-impact.wav",
+    "engine-idle-loop.opus",
+    "engine-cruise-loop.opus",
+    "engine-afterburner-loop.opus",
+    "afterburner-ignite.opus",
+    "retro-brake-ignite.opus",
+    "retro-brake-loop.opus",
+    "retro-brake-release.opus",
+    "ship-impact.opus",
   ];
   for (const name of files) {
     const buf = await readFile(
       new URL(`../../frontend/space-escape/public/assets/audio/${name}`, import.meta.url),
     );
-    assert.equal(buf.toString("ascii", 0, 4), "RIFF", `${name}: RIFF header`);
-    assert.equal(buf.toString("ascii", 8, 12), "WAVE", `${name}: WAVE format`);
-    assert.equal(buf.readUInt16LE(22), 2, `${name}: stereo 2 channels`);
-    assert.equal(buf.readUInt32LE(24), 44100, `${name}: 44.1kHz sample rate`);
-    assert.ok(buf.length > 32000, `${name}: non-trivial audio payload`);
+    assert.equal(buf.toString("ascii", 0, 4), "OggS", `${name}: OggS container header`);
+    assert.ok(buf.includes(Buffer.from("OpusHead")), `${name}: OpusHead signature`);
+    assert.ok(buf.length > 1000, `${name}: non-trivial audio payload`);
   }
 });
 

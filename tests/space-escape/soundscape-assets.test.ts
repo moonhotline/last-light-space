@@ -321,48 +321,51 @@ test("PlanetarySoundscapeEngine runs cleanly in headless Node and with mock Web 
   assert.equal(live.isInitialized(), false);
 });
 
-test("generated Opus audio assets exist alongside WAV originals and achieve at least 5x compression", () => {
+test("production assets enforce <= 10 MB total budget with Opus audio and WebP model textures", () => {
+  const opusFiles = collectFiles(ASSETS_DIR, ".opus");
+  assert.ok(opusFiles.length >= 16, `expected >= 16 opus audio assets, found ${opusFiles.length}`);
   const wavFiles = collectFiles(ASSETS_DIR, ".wav");
-  assert.ok(wavFiles.length >= 10, `expected >= 10 wav assets, found ${wavFiles.length}`);
+  assert.equal(wavFiles.length, 0, `expected 0 legacy WAV files remaining, found ${wavFiles.length}`);
+  const modelPngs = collectFiles(path.join(ASSETS_DIR, "models"), ".png");
+  assert.equal(modelPngs.length, 0, `expected 0 uncompressed PNGs in models/, found ${modelPngs.length}`);
+  const modelWebps = collectFiles(path.join(ASSETS_DIR, "models"), ".webp");
+  assert.ok(modelWebps.length >= 56, `expected >= 56 WebP model textures, found ${modelWebps.length}`);
 
-  let totalWavBytes = 0;
-  let totalOpusBytes = 0;
+  // Enforce hard <= 10.00 MB total budget on frontend/space-escape/public/assets
+  const walkAll = (dir: string): number => {
+    let bytes = 0;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      bytes += ent.isDirectory() ? walkAll(full) : fs.statSync(full).size;
+    }
+    return bytes;
+  };
+  const totalBytes = walkAll(ASSETS_DIR);
+  const maxBudgetBytes = 10 * 1024 * 1024;
+  assert.ok(
+    totalBytes <= maxBudgetBytes,
+    `public/assets budget exceeded: ${(totalBytes / 1048576).toFixed(2)} MB > 10.00 MB`,
+  );
 
-  for (const wavPath of wavFiles) {
-    const opusPath = wavPath.replace(/\.wav$/i, ".opus");
-    assert.ok(
-      fs.existsSync(opusPath),
-      `missing compressed opus counterpart for ${path.relative(ROOT_DIR, wavPath)}`,
-    );
-
-    const wavBytes = fs.statSync(wavPath).size;
-    const opusBytes = fs.statSync(opusPath).size;
-    assert.ok(opusBytes > 0, `opus file is empty: ${opusPath}`);
-    assert.ok(
-      opusBytes < wavBytes,
-      `opus file (${opusBytes} B) should be smaller than wav (${wavBytes} B): ${opusPath}`,
-    );
-
-    totalWavBytes += wavBytes;
-    totalOpusBytes += opusBytes;
+  // Verify every scene.gltf image URI points to an existing file on disk
+  const gltfFiles = collectFiles(path.join(ASSETS_DIR, "models"), ".gltf");
+  assert.ok(gltfFiles.length >= 10, `expected >= 10 scene.gltf manifests, found ${gltfFiles.length}`);
+  for (const gltfPath of gltfFiles) {
+    const gltf = JSON.parse(fs.readFileSync(gltfPath, "utf8"));
+    for (const img of gltf.images || []) {
+      if (typeof img.uri === "string" && !img.uri.startsWith("data:")) {
+        const resolved = path.join(path.dirname(gltfPath), decodeURIComponent(img.uri));
+        assert.ok(fs.existsSync(resolved), `missing glTF image target: ${resolved}`);
+      }
+    }
   }
 
-  const compressionRatio = totalWavBytes / totalOpusBytes;
-  assert.ok(
-    compressionRatio >= 5,
-    `expected total Opus compression ratio >= 5x, got ${compressionRatio.toFixed(2)}x (${totalWavBytes} B -> ${totalOpusBytes} B)`,
-  );
-
-  // Verify asset compression report exists and matches measured assets
-  assert.ok(
-    fs.existsSync(REPORT_PATH),
-    "docs/architecture/asset-compression-report.json must exist",
-  );
+  assert.ok(fs.existsSync(REPORT_PATH), "docs/architecture/asset-compression-report.json must exist");
   const report = JSON.parse(fs.readFileSync(REPORT_PATH, "utf8"));
-  assert.equal(report.audio.totals.fileCount, wavFiles.length);
-  assert.equal(report.audio.totals.originalBytes, totalWavBytes);
-  assert.equal(report.audio.totals.compressedBytes, totalOpusBytes);
-  assert.ok(report.audio.totals.ratio >= 5);
-  assert.ok(report.textures.totals.fileCount > 0);
-  assert.ok(report.textures.totals.savedBytes > 0);
+  assert.equal(report.withinBudget, true);
+  assert.ok(Math.abs(report.afterTotalBytes - totalBytes) < 1024, "report afterTotalBytes must match disk size");
+  assert.ok(report.beforeTotalBytes > report.afterTotalBytes, "report must record real byte reduction");
+  assert.ok(report.compressionRatio >= 8, `expected >= 8x total compression, got ${report.compressionRatio}x`);
+  assert.ok(Array.isArray(report.modelTextures) && report.modelTextures.length >= 56);
+  assert.ok(Array.isArray(report.audio) && report.audio.length >= 16);
 });
