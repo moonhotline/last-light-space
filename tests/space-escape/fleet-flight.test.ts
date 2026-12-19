@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { SPAWN_FLEET } from "../../frontend/space-escape/shared/adventure-data";
+import { SHIP_DRIVE_ASYMPTOTE, SPAWN_FLEET } from "../../frontend/space-escape/shared/adventure-data";
 import {
   createAdventure, interactAdventure, shipBoardingDistance, shipBoardingTarget, tickShip,
 } from "../../frontend/space-escape/shared/adventure";
@@ -56,14 +56,13 @@ for (const spawn of Object.values(SPAWN_FLEET)) {
     assert.equal(shipBoardingTarget(p, ship), null);
   });
 
-  test(`${spawn.kind}: deep-space afterburners exceed 200 m/s and brake input still stops the ship`, (t) => {
+  test(`${spawn.kind}: deep-space afterburners surpass 600 m/s without artificial cap and brake input still stops the ship`, (t) => {
     const { ship, fly } = setup(t, spawn.kind);
     Object.assign(ship, { x: 0, y: 1000, z: 0, grounded: false });
     fly({ forward: 1, sprint: true }, 240);
     const boosted = Math.hypot(ship.vx, ship.vz);
-    assert.ok(boosted > 200, `boosted speed was ${boosted}`);
-    assert.ok(boosted <= 600 + 1e-6);
-    if (spawn.kind === "intergalactic") assert.ok(boosted > 399);
+    assert.ok(boosted > 600, `deep-space boosted speed should exceed old 600 m/s cap, got ${boosted}`);
+    assert.ok(boosted < SHIP_DRIVE_ASYMPTOTE, `boosted speed must stay below relativistic asymptote, got ${boosted}`);
     const height = ship.y;
     fly({ brake: true, sprint: true }, 60);
     assert.ok(Math.hypot(ship.vx, ship.vz) < 1, "X overrides boost and brakes");

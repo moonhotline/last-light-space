@@ -28,7 +28,7 @@ import {
 import { PLAYER_COLORS, type Snapshot, type Player } from "../shared/types";
 import type { MovementWorld } from "../shared/physics";
 import { PortalView } from "./portal-view";
-import { SPAWN_FLEET, SHIP_MAX_SPEED } from "../shared/adventure-data";
+import { SPAWN_FLEET, SHIP_VFX_SPEED_REF } from "../shared/adventure-data";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
 import { detailRifle } from "./equipment-detail";
@@ -969,12 +969,19 @@ export class GameView {
     let cameraShip = s?.adventure.ship;
     if (cameraShip && me && me.seat >= 0) {
       const kind = cameraShip.kind ?? "light_fighter";
+      const shipSpeed = Math.hypot(cameraShip.vx ?? 0, cameraShip.vy ?? 0, cameraShip.vz ?? 0);
+      const snapThreshold = Math.max(600, shipSpeed * dt * 4);
       if (
         !this.flightPosition ||
         this.flightShipKind !== kind ||
-        this.flightPosition.distanceTo(v3(cameraShip)) > 600
+        this.flightPosition.distanceTo(v3(cameraShip)) > snapThreshold
       ) {
         this.flightPosition = v3(cameraShip);
+      } else if (!cameraShip.grounded && Number.isFinite(dt)) {
+        // Velocity feed-forward prevents steady-state camera lag during hypersonic vacuum flight
+        this.flightPosition.x += (cameraShip.vx ?? 0) * dt;
+        this.flightPosition.y += (cameraShip.vy ?? 0) * dt;
+        this.flightPosition.z += (cameraShip.vz ?? 0) * dt;
       }
       this.flightShipKind = kind;
       this.flightPosition.lerp(v3(cameraShip), 1 - Math.exp(-dt * 16));
@@ -1035,7 +1042,7 @@ export class GameView {
       if (me.seat >= 0 && s) {
         const ship = cameraShip!;
         const shipSpeed = Math.hypot(ship.vx, ship.vy, ship.vz);
-        const speedRatio = clamp(shipSpeed / SHIP_MAX_SPEED, 0, 1.0);
+        const speedRatio = clamp(shipSpeed / SHIP_VFX_SPEED_REF, 0, 1.0);
         const isBoostNow = pilotFlight ? pilotFlight.boosting : Boolean(ship.boosting);
         const isBrakeNow = pilotFlight ? pilotFlight.braking : Boolean(ship.braking);
         const pulseKick = (ship.boostPulse ?? 0) * 5.2 * this.effects;
@@ -1105,9 +1112,10 @@ export class GameView {
         const targetPitch =
           clamp(radialVelocity / 28, -0.3, 0.3) * 0.18 + (ship.pitch ?? 0) * 0.18;
 
+        const armSnapThreshold = Math.max(600, shipSpeed * dt * 4);
         if (
           !this.flightSpringArm.initialized ||
-          this.flightSpringArm.position.distanceTo(idealCamPos) > 600
+          this.flightSpringArm.position.distanceTo(idealCamPos) > armSnapThreshold
         ) {
           this.flightSpringArm.focus.copy(idealFocus);
           this.flightSpringArm.position.copy(idealCamPos);
@@ -1115,6 +1123,18 @@ export class GameView {
           this.flightSpringArm.pitch = targetPitch;
           this.flightSpringArm.initialized = true;
         } else {
+          // Velocity feed-forward keeps the chase arm locked cleanly at hypersonic vacuum velocities
+          if (!ship.grounded && Number.isFinite(dt)) {
+            const dx = (ship.vx ?? 0) * dt;
+            const dy = (ship.vy ?? 0) * dt;
+            const dz = (ship.vz ?? 0) * dt;
+            this.flightSpringArm.focus.x += dx;
+            this.flightSpringArm.focus.y += dy;
+            this.flightSpringArm.focus.z += dz;
+            this.flightSpringArm.position.x += dx;
+            this.flightSpringArm.position.y += dy;
+            this.flightSpringArm.position.z += dz;
+          }
           this.flightSpringArm.focus.lerp(idealFocus, 1 - Math.exp(-dt * 13.5));
           this.flightSpringArm.position.lerp(idealCamPos, 1 - Math.exp(-dt * 10.5));
           this.flightSpringArm.roll = THREE.MathUtils.damp(
@@ -1333,7 +1353,11 @@ export class GameView {
     if (s?.adventure.ship && playing) {
       const ship = s.adventure.ship;
       const speed = Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0);
-      const { boosting: isBoosting, braking: isBraking } = resolvePilotFlightState(ship, pilotFlight);
+      const {
+        boosting: isBoosting,
+        braking: isBraking,
+        climbing: isClimbing,
+      } = resolvePilotFlightState(ship, pilotFlight);
       const inDeepSpace = (ship.y ?? 0) > 850;
       const piloting = Boolean(me && me.seat >= 0);
       cosmicAudio.updateShipAudio({
@@ -1342,7 +1366,7 @@ export class GameView {
         grounded: ship.grounded,
         boosting: isBoosting,
         braking: isBraking,
-        climbing: (ship.vy ?? 0) > 5,
+        climbing: isClimbing ?? (ship.vy ?? 0) > 5,
         repaired: ship.repaired,
         inDeepSpace,
         piloting,

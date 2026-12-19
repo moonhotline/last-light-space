@@ -16,6 +16,7 @@ import {
   inverseSquareGravity,
   keplerOrbitalPeriod,
   reentryHeatFlux,
+  relativisticThrustFactor,
   rocheLimit,
 } from "./physics-laws";
 
@@ -29,6 +30,7 @@ export {
   inverseSquareGravity,
   keplerOrbitalPeriod,
   reentryHeatFlux,
+  relativisticThrustFactor,
   rocheLimit,
 };
 

@@ -66,6 +66,142 @@ test("spaceship flight exhibits three-axis pitch attitude, boost ignition pulse,
   assert.ok((ship.pitch ?? 0) < -0.05, `expected negative dive/brake pitch, got ${ship.pitch}`);
 });
 
+test("3D nose-vector thrust follows up/down pitch, layered damping stabilizes hover, and pure VTOL avoids forward push", (t) => {
+  const sim = new Simulation(2026);
+  t.after(() => sim.dispose());
+  const p = sim.add("pilot");
+  sim.start(p.id);
+  p.seat = 0;
+  const ship = sim.s.adventure.ship;
+  const resetAirborne = (y: number) => {
+    Object.assign(ship, {
+      kind: "light_fighter",
+      repaired: true,
+      grounded: false,
+      seats: [p.id, "", "", ""],
+      x: 0,
+      y,
+      z: 0,
+      yaw: 0,
+      pitch: 0,
+      bank: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+    });
+  };
+
+  // 1. Nose pitched +45 deg (0.785 rad) with forward thrust must actually fly upward along ~45 deg, not ~9 deg horizontal
+  resetAirborne(40000);
+  for (let seq = 1; seq <= 60; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), forward: 1, pitch: Math.PI / 4 }]]));
+  }
+  const climbAngleDeg = (Math.atan2(ship.vy, -ship.vz) * 180) / Math.PI;
+  assert.ok(climbAngleDeg > 38 && climbAngleDeg < 52, `expected ~45 deg climb vector, got ${climbAngleDeg.toFixed(1)} deg`);
+
+  // 2. Nose pitched -45 deg with forward thrust must genuinely dive along ~-45 deg
+  resetAirborne(40000);
+  for (let seq = 1; seq <= 60; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), forward: 1, pitch: -Math.PI / 4 }]]));
+  }
+  const diveAngleDeg = (Math.atan2(ship.vy, -ship.vz) * 180) / Math.PI;
+  assert.ok(diveAngleDeg < -38 && diveAngleDeg > -52, `expected ~-45 deg dive vector, got ${diveAngleDeg.toFixed(1)} deg`);
+
+  // 3. Pure Space VTOL climb produces strictly vertical velocity with level nose and zero forward thrust
+  resetAirborne(40000);
+  for (let seq = 1; seq <= 30; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), jump: true }]]));
+  }
+  assert.ok(ship.vy > 80, `expected strong VTOL climb velocity, got ${ship.vy}`);
+  assert.ok(Math.hypot(ship.vx, ship.vz) < 0.05, `pure Space climb must not push forward, got ${Math.hypot(ship.vx, ship.vz)}`);
+  assert.ok(Math.abs(ship.pitch ?? 0) < 0.02, `pure VTOL climb should keep hull level, got pitch=${ship.pitch}`);
+
+  // 4. Pure descend (Ctrl/C) descends without hard-braking horizontal cruise; X brake overrides forward thrust
+  resetAirborne(40000);
+  ship.vz = -120;
+  for (let seq = 1; seq <= 30; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), descend: true }]]));
+  }
+  assert.ok(ship.vy < -35, `descend input must push downward, got vy=${ship.vy}`);
+  assert.ok(-ship.vz > 70, `pure descend must preserve horizontal glide, got vz=${ship.vz}`);
+
+  resetAirborne(40000);
+  ship.vz = -120;
+  for (let seq = 1; seq <= 60; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), forward: 1, brake: true }]]));
+  }
+  assert.ok(Math.hypot(ship.vx, ship.vz) < 1, `W+X must cut forward thrust and brake horizontally, got ${Math.hypot(ship.vx, ship.vz)}`);
+
+  // 5. Layered damping: near-surface hover stabilizes crisply; counter-thrust S brakes faster than passive coasting
+  resetAirborne(220);
+  ship.vz = -100;
+  for (let seq = 1; seq <= 45; seq++) {
+    tickShip(sim, new Map([[p.id, idleInput(seq)]]));
+  }
+  const surfaceHoverResidual = Math.hypot(ship.vx, ship.vz);
+  assert.ok(surfaceHoverResidual < 20, `surface hover damping should settle smoothly (got ${surfaceHoverResidual})`);
+
+  resetAirborne(220);
+  ship.vz = -100;
+  for (let seq = 1; seq <= 15; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), forward: -1 }]]));
+  }
+  const afterReverse = -ship.vz;
+  resetAirborne(220);
+  ship.vz = -100;
+  for (let seq = 1; seq <= 15; seq++) {
+    tickShip(sim, new Map([[p.id, idleInput(seq)]]));
+  }
+  const afterPassive = -ship.vz;
+  assert.ok(afterReverse < afterPassive * 0.45, `counter-thrust S (${afterReverse.toFixed(1)}) must brake much faster than coasting (${afterPassive.toFixed(1)})`);
+
+  // 6. Isotropic 3D deep-space coasting preserves pitched climb angle (no vertical syrup snap-back)
+  resetAirborne(40000);
+  ship.vy = 1000;
+  ship.vz = -1000;
+  for (let seq = 1; seq <= 30; seq++) {
+    tickShip(sim, new Map([[p.id, idleInput(seq)]]));
+  }
+  const coastAngleDeg = (Math.atan2(ship.vy, -ship.vz) * 180) / Math.PI;
+  assert.ok(Math.abs(coastAngleDeg - 45) < 1.5, `deep-space coasting must preserve 45 deg trajectory, got ${coastAngleDeg.toFixed(2)} deg`);
+
+  // 7. Reverse counter-thrust with lateral slip must decelerate forward velocity, never pump slip energy forward
+  resetAirborne(40000);
+  ship.vx = 90;
+  ship.vz = -40;
+  for (let seq = 1; seq <= 5; seq++) {
+    tickShip(sim, new Map([[p.id, { ...idleInput(seq), forward: -1 }]]));
+  }
+  assert.ok(-ship.vz < 40, `reversing with lateral slip must slow forward speed, got ${(-ship.vz).toFixed(1)}`);
+});
+
+test("ShipPropulsionFX fires belly/dorsal VTOL plumes for vertical flight without flaring rear forward plumes", () => {
+  for (const kind of ["light_fighter", "intergalactic"] as const) {
+    const fx = new ShipPropulsionFX(kind);
+    const ship = {
+      x: 0, y: 800, z: 0, vx: 0, vy: 25, vz: 0, yaw: 0, bank: 0, pitch: 0,
+      repaired: true, progress: 1, cargo: { ore: 0, scrap: 0, cell: 0, circuit: 0, core: 0, medgel: 0 },
+      seats: ["p", "", "", ""], grounded: false, thrust: 1.5, forwardThrust: 0, verticalThrust: 1, flightTime: 5, arrived: false,
+    };
+    for (let i = 0; i < 12; i++) {
+      fx.update(0.05, ship, null, false, false, true, false, false);
+    }
+    const liftPlume = fx.rootGroup.getObjectByName("vtol-lift-plume");
+    const descentPlume = fx.rootGroup.getObjectByName("vtol-descent-plume");
+    const mainPlume = fx.rootGroup.getObjectByName("volumetric-plasma-plume");
+    assert.ok(liftPlume?.visible, `${kind}: belly VTOL lift plume must activate on pure climb`);
+    assert.equal(descentPlume?.visible, false, `${kind}: dorsal VTOL descent plume must stay off during climb`);
+    assert.ok((mainPlume?.scale.z ?? 99) < 0.85, `${kind}: rear forward plume must stay at hover idle during pure vertical climb (got ${mainPlume?.scale.z})`);
+
+    for (let i = 0; i < 12; i++) {
+      fx.update(0.05, { ...ship, vy: -25, verticalThrust: -1 }, null, false, false, false, true, false);
+    }
+    assert.ok(descentPlume?.visible, `${kind}: dorsal VTOL descent plume must activate on pure descent`);
+    assert.equal(fx.rootGroup.getObjectByName("airbrake-shock-ring")?.visible, false, `${kind}: pure descent must not trigger airbrake shock ring`);
+    fx.dispose();
+  }
+});
+
 test("ShipPropulsionFX replaces legacy orange brake cones with volumetric cryo-plumes, streaks, and ribbons", () => {
   for (const kind of ["light_fighter", "intergalactic"] as const) {
     const fx = new ShipPropulsionFX(kind);

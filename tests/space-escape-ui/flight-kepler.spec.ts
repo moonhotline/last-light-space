@@ -16,9 +16,10 @@ test("both authored hulls stay in frame with attached exhaust, and Kepler render
   for (const kind of ["light_fighter", "intergalactic"]) {
     await page.evaluate(kind => {
       const api = (window as any).__lastLight, sim = api.sim(), p = sim.s.players[0];
-      Object.assign(sim.s.adventure.ship, { kind, x: 0, y: 120, z: 0, vx: 0, vy: 0, vz: -600,
-        yaw: 0, bank: 0, grounded: false, repaired: true, seats: [p.id, "", "", ""] });
-      Object.assign(p, { seat: 0, x: 0, y: 122.2, z: 0, yaw: 0, pitch: 0, planet: null });
+      // Deep-space vacuum above Karman altitude: verify supersonic/hypersonic flight beyond 600 m/s stays framed
+      Object.assign(sim.s.adventure.ship, { kind, x: 0, y: 4000, z: 0, vx: 0, vy: 0, vz: -700,
+        yaw: 0, pitch: 0, bank: 0, grounded: false, repaired: true, seats: [p.id, "", "", ""] });
+      Object.assign(p, { seat: 0, x: 0, y: 4002.2, z: 0, yaw: 0, pitch: 0, planet: null });
       api.setViewRotation(0, 0); api.view().thirdPerson = true;
     }, kind);
     await page.keyboard.down("w"); await page.keyboard.down("Shift");
@@ -26,12 +27,12 @@ test("both authored hulls stay in frame with attached exhaust, and Kepler render
       const api = (window as any).__lastLight, ship = api.snapshot().adventure.ship;
       const hull = api.view().interplanetary.shipMeshes.get(kind);
       const fx = kind === "light_fighter" ? api.view().adventure.propulsionFX : api.view().adventure.intergalacticPropulsionFX;
-      return fx.rootGroup.parent === hull && ship.z < -50;
+      return fx.rootGroup.parent === hull && ship.z < -200;
     }, kind)).toBe(true);
     await expect.poll(() => page.evaluate(() => {
       const ship = (window as any).__lastLight.snapshot().adventure.ship;
       return Math.hypot(ship.vx, ship.vy, ship.vz);
-    }), { timeout: 30000 }).toBeGreaterThan(599);
+    }), { timeout: 30000 }).toBeGreaterThan(800);
     const frame = await page.evaluate(kind => {
       const api = (window as any).__lastLight, view = api.view(), hull = view.interplanetary.shipMeshes.get(kind);
       const model = kind === "light_fighter" ? hull.children.find((n: any) => n.userData.chassisClearance !== undefined) : view.interplanetary.downloadedAssets.get("intergalactic");
@@ -51,10 +52,10 @@ test("both authored hulls stay in frame with attached exhaust, and Kepler render
       return { bounds, separation: position.distanceTo(hull.position), speed: Math.hypot(api.snapshot().adventure.ship.vx, api.snapshot().adventure.ship.vy, api.snapshot().adventure.ship.vz) };
     }, kind);
     expect(frame.separation).toBeLessThan(1e-6);
-    expect(frame.speed).toBeGreaterThan(590); expect(frame.speed).toBeLessThanOrEqual(600.000001);
+    expect(frame.speed).toBeGreaterThan(750); expect(frame.speed).toBeLessThan(6000);
     expect(frame.bounds.minX).toBeGreaterThan(-0.95); expect(frame.bounds.maxX).toBeLessThan(0.95);
     expect(frame.bounds.minY).toBeGreaterThan(-0.95); expect(frame.bounds.maxY).toBeLessThan(0.95);
-    await page.screenshot({ path: testInfo.outputPath(`${kind}-600.png`) });
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-hypersonic.png`) });
     await page.keyboard.up("w"); await page.keyboard.up("Shift");
   }
 

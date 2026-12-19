@@ -64,6 +64,7 @@ export interface Input {
   grapple: boolean;
   fire: boolean;
   brake: boolean;
+  descend?: boolean;
   skate?: boolean;
   warpUntil?: number;
   placePortal?: PortalColor;
@@ -158,6 +159,8 @@ export interface AdventureShip extends Vec {
   seats: string[];
   grounded: boolean;
   thrust: number;
+  forwardThrust?: number;
+  verticalThrust?: number;
   throttle?: number;
   boostPulse?: number;
   flightTime: number;
@@ -209,6 +212,7 @@ export const idleInput = (seq = 0): Input => ({
   grapple: false,
   fire: false,
   brake: false,
+  descend: false,
   skate: false,
 });
 export function parseInput(raw: unknown): Input | null {
@@ -240,6 +244,7 @@ export function parseInput(raw: unknown): Input | null {
     grapple: v.grapple === true,
     fire: v.fire === true,
     brake: v.brake === true,
+    descend: v.descend === true,
     skate: v.skate === true,
   };
 }

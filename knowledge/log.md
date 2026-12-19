@@ -91,3 +91,4 @@
 | 2026-12-19 16:11 | Commit 7753af9 | moonhotline | 渲染管线与 LOD | feat(cosmos): spherical quadtree CDLOD terrain driven by world_kernel.wasm (#65) |
 | 2026-12-19 16:58 | PR #66 (d39772a) | moonhotline | 全库/配置同步 | feat(ui): AAA zero-scrollbar live-canvas title screen |
 | 2026-12-19 16:59 | Commit f28841c | moonhotline | 全库/配置同步 | feat(ui): AAA zero-scrollbar live-canvas title screen (#66) |
+| 2026-12-19 17:16 | PR #67 (b0f4b17) | moonhotline | 渲染管线与 LOD | feat(flight): 3D nose-vector thrust, layered damping, VTOL VFX, and relativistic |

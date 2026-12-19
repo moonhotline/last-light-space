@@ -200,7 +200,7 @@ interface ExhaustStreak {
   age: number;
   life: number;
   nozzle: number;
-  kind: "main" | "retro";
+  kind: "main" | "retro" | "vtol_lift" | "vtol_descent";
 }
 
 function createNozzleFlareTexture(): THREE.CanvasTexture | null {
@@ -238,6 +238,8 @@ export class ShipPropulsionFX {
   private coreMeshes: THREE.Mesh[] = [];
   private nozzleFlares: THREE.Sprite[] = [];
   private retroPlumeMeshes: THREE.Mesh[] = [];
+  private vtolLiftMeshes: THREE.Mesh[] = [];
+  private vtolDescentMeshes: THREE.Mesh[] = [];
   private airbrakeRing: THREE.Mesh;
   private engineLight: THREE.PointLight;
   private retroLight: THREE.PointLight;
@@ -261,6 +263,14 @@ export class ShipPropulsionFX {
     time: { value: number };
     intensity: { value: number };
   };
+  private vtolLiftUniforms: {
+    time: { value: number };
+    intensity: { value: number };
+  };
+  private vtolDescentUniforms: {
+    time: { value: number };
+    intensity: { value: number };
+  };
   private airbrakeUniforms: {
     time: { value: number };
     intensity: { value: number };
@@ -274,6 +284,7 @@ export class ShipPropulsionFX {
   private streakLines: THREE.LineSegments;
   private emitCarry = 0;
   private retroEmitCarry = 0;
+  private vtolEmitCarry = 0;
 
   // Dual wingtip ion/condensation ribbon trails
   private readonly ribbonSegs = 22;
@@ -286,11 +297,15 @@ export class ShipPropulsionFX {
 
   private nozzleOffsets: { x: number; y: number; z: number }[];
   private retroOffsets: { x: number; y: number; z: number; dir: number }[];
+  private vtolLiftOffsets: { x: number; y: number; z: number }[];
+  private vtolDescentOffsets: { x: number; y: number; z: number }[];
 
   private currentLength = 1.0;
   private currentThrottle = 0.0;
   private currentBoost = 0.0;
   private currentBrake = 0.0;
+  private currentVtolLift = 0.0;
+  private currentVtolDescent = 0.0;
 
   constructor(private kind: "light_fighter" | "intergalactic" = "light_fighter") {
     this.rootGroup.name = "ship-propulsion-vfx";
@@ -313,6 +328,16 @@ export class ShipPropulsionFX {
     };
 
     this.retroUniforms = {
+      time: { value: 0 },
+      intensity: { value: 0 },
+    };
+
+    this.vtolLiftUniforms = {
+      time: { value: 0 },
+      intensity: { value: 0 },
+    };
+
+    this.vtolDescentUniforms = {
       time: { value: 0 },
       intensity: { value: 0 },
     };
@@ -434,6 +459,73 @@ export class ShipPropulsionFX {
       this.rootGroup.add(retroMesh);
     }
 
+    // Belly downward VTOL lift plumes (shoot -Y to push ship +Y when climbing with Space)
+    const vtolLiftMaterial = new THREE.ShaderMaterial({
+      vertexShader: PLASMA_VERTEX_SHADER,
+      fragmentShader: RETRO_PLUME_FRAGMENT_SHADER,
+      uniforms: this.vtolLiftUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const vtolDescentMaterial = new THREE.ShaderMaterial({
+      vertexShader: PLASMA_VERTEX_SHADER,
+      fragmentShader: RETRO_PLUME_FRAGMENT_SHADER,
+      uniforms: this.vtolDescentUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.vtolLiftOffsets =
+      kind === "intergalactic"
+        ? [
+            { x: -3.2, y: -0.95, z: 0.9 },
+            { x: 3.2, y: -0.95, z: 0.9 },
+            { x: -2.4, y: -0.85, z: -2.1 },
+            { x: 2.4, y: -0.85, z: -2.1 },
+          ]
+        : [
+            { x: -1.85, y: -0.45, z: 0.5 },
+            { x: 1.85, y: -0.45, z: 0.5 },
+          ];
+    this.vtolDescentOffsets =
+      kind === "intergalactic"
+        ? [
+            { x: -3.2, y: 1.45, z: 0.5 },
+            { x: 3.2, y: 1.45, z: 0.5 },
+          ]
+        : [
+            { x: -1.75, y: 1.05, z: 0.4 },
+            { x: 1.75, y: 1.05, z: 0.4 },
+          ];
+
+    const vtolLen = kind === "intergalactic" ? 2.8 : 2.15;
+    const vtolThroat = kind === "intergalactic" ? 0.18 : 0.13;
+    const vtolTip = kind === "intergalactic" ? 0.68 : 0.5;
+    for (const offset of this.vtolLiftOffsets) {
+      const geo = new THREE.CylinderGeometry(vtolThroat, vtolTip, vtolLen, 24, 12, true);
+      geo.translate(0, -vtolLen * 0.5, 0);
+      const mesh = new THREE.Mesh(geo, vtolLiftMaterial);
+      mesh.position.set(offset.x, offset.y, offset.z);
+      mesh.visible = false;
+      mesh.name = "vtol-lift-plume";
+      this.vtolLiftMeshes.push(mesh);
+      this.rootGroup.add(mesh);
+    }
+    for (const offset of this.vtolDescentOffsets) {
+      const geo = new THREE.CylinderGeometry(vtolThroat, vtolTip, vtolLen * 0.85, 24, 12, true);
+      geo.rotateX(Math.PI);
+      geo.translate(0, vtolLen * 0.425, 0);
+      const mesh = new THREE.Mesh(geo, vtolDescentMaterial);
+      mesh.position.set(offset.x, offset.y, offset.z);
+      mesh.visible = false;
+      mesh.name = "vtol-descent-plume";
+      this.vtolDescentMeshes.push(mesh);
+      this.rootGroup.add(mesh);
+    }
+
     // Translucent Airbrake Shock Ring around forward fuselage
     const ringScale = kind === "intergalactic" ? 13.5 : 8.4;
     const ringGeo = new THREE.PlaneGeometry(ringScale, ringScale);
@@ -519,7 +611,11 @@ export class ShipPropulsionFX {
     }
   }
 
-  private spawnStreak(kind: "main" | "retro", isBoosting: boolean, speed: number) {
+  private spawnStreak(
+    kind: "main" | "retro" | "vtol_lift" | "vtol_descent",
+    isBoosting: boolean,
+    speed: number,
+  ) {
     if (this.streaks.length >= this.streakCount) return;
     if (kind === "main") {
       const nozzleIdx = Math.random() < 0.5 ? 0 : 1;
@@ -538,7 +634,7 @@ export class ShipPropulsionFX {
         nozzle: nozzleIdx,
         kind: "main",
       });
-    } else {
+    } else if (kind === "retro") {
       const idx = Math.random() < 0.5 ? 0 : 1;
       const r = this.retroOffsets[idx];
       const ventSpeed = 18 + Math.random() * 12;
@@ -554,12 +650,53 @@ export class ShipPropulsionFX {
         nozzle: idx,
         kind: "retro",
       });
+    } else if (kind === "vtol_lift") {
+      const idx = Math.floor(Math.random() * this.vtolLiftOffsets.length);
+      const v = this.vtolLiftOffsets[idx];
+      const ventSpeed = 20 + Math.random() * 10;
+      this.streaks.push({
+        x: v.x + (Math.random() - 0.5) * 0.24,
+        y: v.y - 0.15,
+        z: v.z + (Math.random() - 0.5) * 0.24,
+        vx: (Math.random() - 0.5) * 3.2,
+        vy: -ventSpeed,
+        vz: (Math.random() - 0.5) * 3.2,
+        age: 0,
+        life: 0.14 + Math.random() * 0.14,
+        nozzle: idx,
+        kind: "vtol_lift",
+      });
+    } else {
+      const idx = Math.floor(Math.random() * this.vtolDescentOffsets.length);
+      const v = this.vtolDescentOffsets[idx];
+      const ventSpeed = 18 + Math.random() * 9;
+      this.streaks.push({
+        x: v.x + (Math.random() - 0.5) * 0.22,
+        y: v.y + 0.15,
+        z: v.z + (Math.random() - 0.5) * 0.22,
+        vx: (Math.random() - 0.5) * 3.0,
+        vy: ventSpeed,
+        vz: (Math.random() - 0.5) * 3.0,
+        age: 0,
+        life: 0.13 + Math.random() * 0.13,
+        nozzle: idx,
+        kind: "vtol_descent",
+      });
     }
   }
 
-  private updateStreaks(dt: number, speed: number, isBoosting: boolean, isBraking: boolean, grounded: boolean) {
-    if (!grounded && !isBraking) {
-      const rate = isBoosting ? 420 : speed > 18 ? 160 + Math.min(speed * 1.1, 180) : 45;
+  private updateStreaks(
+    dt: number,
+    speed: number,
+    isBoosting: boolean,
+    isBraking: boolean,
+    grounded: boolean,
+    isForwardActive: boolean,
+    isVtolLift: boolean,
+    isVtolDescent: boolean,
+  ) {
+    if (!grounded && !isBraking && (isForwardActive || isBoosting || (!isVtolLift && !isVtolDescent && speed > 18))) {
+      const rate = isBoosting ? 420 : isForwardActive ? 160 + Math.min(speed * 1.1, 180) : 45;
       this.emitCarry += rate * dt;
       while (this.emitCarry >= 1) {
         this.emitCarry -= 1;
@@ -571,6 +708,13 @@ export class ShipPropulsionFX {
       while (this.retroEmitCarry >= 1) {
         this.retroEmitCarry -= 1;
         this.spawnStreak("retro", false, speed);
+      }
+    }
+    if (isVtolLift || isVtolDescent) {
+      this.vtolEmitCarry += 180 * dt;
+      while (this.vtolEmitCarry >= 1) {
+        this.vtolEmitCarry -= 1;
+        this.spawnStreak(isVtolLift ? "vtol_lift" : "vtol_descent", false, speed);
       }
     }
 
@@ -588,9 +732,15 @@ export class ShipPropulsionFX {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.z += s.vz * dt;
-      // Slight radial diffusion as gas expands
-      s.vx *= Math.exp(-1.5 * dt);
-      s.vy *= Math.exp(-1.5 * dt);
+      // Slight radial diffusion perpendicular to exhaust axis as gas expands
+      const radialDamp = Math.exp(-1.5 * dt);
+      if (s.kind === "vtol_lift" || s.kind === "vtol_descent") {
+        s.vx *= radialDamp;
+        s.vz *= radialDamp;
+      } else {
+        s.vx *= radialDamp;
+        s.vy *= radialDamp;
+      }
 
       const t = s.age / s.life;
       const fade = (1 - t) * (1 - t);
@@ -685,10 +835,15 @@ export class ShipPropulsionFX {
     input?: Input | null,
     isBoosting = false,
     isBraking = false,
+    isClimbingFlag?: boolean,
+    isDescendingFlag?: boolean,
+    isForwardThrustFlag?: boolean,
   ) {
     this.flameUniforms.time.value += dt;
     this.coreUniforms.time.value += dt;
     this.retroUniforms.time.value += dt;
+    this.vtolLiftUniforms.time.value += dt;
+    this.vtolDescentUniforms.time.value += dt;
     this.airbrakeUniforms.time.value += dt;
 
     if (!ship.repaired) {
@@ -701,36 +856,43 @@ export class ShipPropulsionFX {
     this.rootGroup.visible = true;
 
     const speed = Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0);
-    const climbing = input ? input.jump || input.jet : (ship.vy ?? 0) > 6;
-    const forwardThrust = input ? input.forward > 0 : speed > 8;
+    const climbing = isClimbingFlag ?? (input ? (input.jump || input.jet) && !input.brake : (ship.verticalThrust ?? 0) > 0.1);
+    const descending = isDescendingFlag ?? (input ? Boolean(input.descend || input.brake) : (ship.verticalThrust ?? 0) < -0.1 || isBraking);
+    const forwardThrust = isForwardThrustFlag ?? (input ? input.forward > 0 && !input.brake : (ship.forwardThrust ?? 0) > 0.05);
     const pulse = ship.boostPulse ?? 0;
 
-    let targetThrottle = 0.26;
-    let targetFlameLen = 1.05;
+    let targetThrottle = 0.22;
+    let targetFlameLen = 0.9;
 
-    if (ship.grounded && !climbing && !forwardThrust) {
-      targetThrottle = 0.1;
-      targetFlameLen = 0.45;
+    if (ship.grounded && !forwardThrust && !isBoosting) {
+      targetThrottle = climbing ? 0.16 : 0.1;
+      targetFlameLen = climbing ? 0.55 : 0.45;
     } else if (isBoosting) {
       targetThrottle = 1.45 + pulse * 0.35;
       targetFlameLen = 3.15 + pulse * 0.65;
-    } else if (forwardThrust || climbing) {
+    } else if (forwardThrust) {
       targetThrottle = 0.85 + Math.min(speed / 120, 0.42);
       targetFlameLen = 1.7 + Math.min(speed / 95, 0.95);
+    } else if (climbing || descending) {
+      // Pure vertical VTOL flight keeps rear main nozzles at low idle while belly/dorsal VTOL jets carry the burn
+      targetThrottle = 0.18;
+      targetFlameLen = 0.62;
     } else {
-      targetThrottle = 0.44;
-      targetFlameLen = 1.15;
+      targetThrottle = 0.32;
+      targetFlameLen = 0.95;
     }
 
     if (isBraking) {
-      targetThrottle = 0.16;
-      targetFlameLen = 0.5;
+      targetThrottle = 0.14;
+      targetFlameLen = 0.45;
     }
 
     this.currentThrottle = THREE.MathUtils.damp(this.currentThrottle, targetThrottle, 9, dt);
     this.currentLength = THREE.MathUtils.damp(this.currentLength, targetFlameLen, 8, dt);
     this.currentBoost = THREE.MathUtils.damp(this.currentBoost, isBoosting ? 1 : 0, 8, dt);
     this.currentBrake = THREE.MathUtils.damp(this.currentBrake, isBraking ? 1 : 0, 11, dt);
+    this.currentVtolLift = THREE.MathUtils.damp(this.currentVtolLift, climbing ? 1 : 0, 12, dt);
+    this.currentVtolDescent = THREE.MathUtils.damp(this.currentVtolDescent, descending && !climbing ? 1 : 0, 12, dt);
 
     this.flameUniforms.throttle.value = this.currentThrottle;
     this.flameUniforms.boost.value = this.currentBoost;
@@ -803,10 +965,41 @@ export class ShipPropulsionFX {
       this.airbrakeRing.scale.setScalar(ringPulse * (0.85 + ringStrength * 0.3));
     }
 
-    this.retroLight.intensity = this.currentBrake * 3.8;
+    // Belly downward VTOL lift plumes & dorsal upward VTOL descent plumes
+    const liftActive = this.currentVtolLift > 0.03;
+    this.vtolLiftUniforms.intensity.value = this.currentVtolLift * 1.1;
+    for (const mesh of this.vtolLiftMeshes) {
+      mesh.visible = liftActive;
+      if (liftActive) {
+        const len = 0.75 + this.currentVtolLift * 0.85;
+        const wid = 0.85 + this.currentVtolLift * 0.32;
+        mesh.scale.set(wid, len, wid);
+      }
+    }
+    const descentActive = this.currentVtolDescent > 0.03;
+    this.vtolDescentUniforms.intensity.value = this.currentVtolDescent * 0.95;
+    for (const mesh of this.vtolDescentMeshes) {
+      mesh.visible = descentActive;
+      if (descentActive) {
+        const len = 0.65 + this.currentVtolDescent * 0.75;
+        const wid = 0.8 + this.currentVtolDescent * 0.28;
+        mesh.scale.set(wid, len, wid);
+      }
+    }
 
-    // Velocity-stretched exhaust & retro-gas streaks + wingtip ribbons
-    this.updateStreaks(dt, speed, isBoosting, isBraking, ship.grounded);
+    this.retroLight.intensity = this.currentBrake * 3.8 + this.currentVtolLift * 1.6;
+
+    // Velocity-stretched exhaust, retro-gas, & VTOL streaks + wingtip ribbons
+    this.updateStreaks(
+      dt,
+      speed,
+      isBoosting,
+      isBraking,
+      ship.grounded,
+      forwardThrust,
+      climbing,
+      descending && !climbing,
+    );
     this.updateWingRibbons(dt, ship, speed, isBoosting);
   }
 
