@@ -71,7 +71,10 @@ export interface SpawnShip {
   assetKey: string;
   modelSize: number;
 }
-export const SHIP_MAX_SPEED = 600;
+/** Relativistic asymptotic drive speed c_eff in vacuum (m/s); replaces arbitrary hard speed caps. */
+export const SHIP_DRIVE_ASYMPTOTE = 6000;
+/** Reference speed for progressive FOV and warp-streak VFX saturation (m/s). */
+export const SHIP_VFX_SPEED_REF = 1200;
 
 export const SPAWN_FLEET: Record<SpaceshipKind, SpawnShip> = {
   light_fighter: {

@@ -218,10 +218,17 @@ export function updateShipTransform(model: THREE.Group, ship: RenderShip, dt: nu
       position.y += model.userData.launchOffset ?? clearance + spawn.clearance;
     }
   }
-  if (dt === Infinity || model.position.distanceTo(position) > 600) {
+  const shipSpeed = Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0);
+  const snapThreshold = Math.max(600, shipSpeed * (Number.isFinite(dt) ? dt : 0) * 4);
+  if (dt === Infinity || model.position.distanceTo(position) > snapThreshold) {
     model.position.copy(position);
     model.quaternion.copy(quaternion);
   } else {
+    if (!ship.grounded && Number.isFinite(dt)) {
+      model.position.x += (ship.vx ?? 0) * dt;
+      model.position.y += (ship.vy ?? 0) * dt;
+      model.position.z += (ship.vz ?? 0) * dt;
+    }
     model.position.lerp(position, 1 - Math.exp(-dt * 16));
     model.quaternion.slerp(quaternion, 1 - Math.exp(-dt * 12));
   }

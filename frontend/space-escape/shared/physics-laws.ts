@@ -80,6 +80,20 @@ export function aerodynamicDragAccel(
 }
 
 /**
+ * Relativistic coordinate-acceleration factor along velocity for a spacecraft with
+ * effective asymptotic drive speed cEff:
+ *   a_coord / a_proper = (1 - (v / cEff)^2)^(3/2)
+ * Approaches Newtonian F = m * a for v << cEff and tapers smoothly as v -> cEff
+ * without imposing an artificial hard brick-wall speed cap in vacuum.
+ */
+export function relativisticThrustFactor(speed: number, cEff: number): number {
+  if (!Number.isFinite(speed) || !Number.isFinite(cEff) || cEff <= 0) return 0;
+  const beta = Math.min(0.9999, Math.max(0, speed) / cEff);
+  const oneMinusBetaSq = Math.max(0, 1 - beta * beta);
+  return oneMinusBetaSq * Math.sqrt(oneMinusBetaSq);
+}
+
+/**
  * Normalized Sutton-Graves aerodynamic reentry heat flux proxy in [0, 1].
  * Peaks during high-Mach dives through dense lower atmosphere.
  */

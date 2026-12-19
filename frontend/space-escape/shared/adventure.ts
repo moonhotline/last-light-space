@@ -16,7 +16,7 @@ import {
   RESOURCE_SITES,
   FIGHTER_POS,
   SPAWN_FLEET,
-  SHIP_MAX_SPEED,
+  SHIP_DRIVE_ASYMPTOTE,
   OUTPOST,
   LORE,
   DESTINATION,
@@ -35,6 +35,7 @@ import {
   atmosphericDensity,
   bodyAtmosphereProfile,
   inverseSquareGravity,
+  relativisticThrustFactor,
 } from "./astrophysics";
 import { eyePosition, viewDirection, FOOT_OFFSET, surfaceOrientation } from "./surface";
 import {
@@ -71,6 +72,8 @@ export function createAdventure(): Adventure {
       seats: ["", "", "", ""],
       grounded: true,
       thrust: 0,
+      forwardThrust: 0,
+      verticalThrust: 0,
       throttle: 0.08,
       boostPulse: 0,
       flightTime: 0,
@@ -357,7 +360,7 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         ship.progress = 1;
         sim.emit(
           seat === 0
-            ? `${boarding.name}已点火 · WASD 推进 / 空格升空 / X 刹停下降 / Shift 加力`
+            ? `${boarding.name}已点火 · WASD 推进 / 空格升空 / C 下降 / X 刹停下降 / Shift 加力`
             : "乘客就位 · E 在着陆后离舱",
         );
       }
@@ -412,28 +415,41 @@ interface FlightTuning {
   maxPitch: number;
   pitchResponse: number;
   lateralAssist: number;
+  pitchAssist: number;
   acceleration: number;
-  drag: number;
-  boostDrag: number;
-  surfaceSpeed: number;
-  surfaceBoost: number;
-  cruiseSpeed: number;
-  cruiseBoost: number;
+  boostMultiplier: number;
+  surfaceCruiseDrag: number;
+  spaceCruiseDrag: number;
+  surfaceHoverDrag: number;
+  spaceCoastDrag: number;
+  surfaceStrafeDrag: number;
+  spaceStrafeDrag: number;
+  retroDamping: number;
+  ballisticDrag: number;
   climbForce: number;
+  vtolDescentForce: number;
 }
 
 const FLIGHT_TUNING: Record<SpaceshipKind, FlightTuning> = {
   light_fighter: {
     turnRate: 1.8, turnResponse: 15, maxBank: 0.52, rollResponse: 14,
-    maxPitch: 0.84, pitchResponse: 10.5, lateralAssist: 2.35,
-    acceleration: 56, drag: 0.3, boostDrag: 0.14, surfaceSpeed: 112, surfaceBoost: SHIP_MAX_SPEED,
-    cruiseSpeed: 310, cruiseBoost: SHIP_MAX_SPEED, climbForce: 165,
+    maxPitch: 1.18, pitchResponse: 11.5, lateralAssist: 2.6, pitchAssist: 2.8,
+    acceleration: 58, boostMultiplier: 2.5,
+    surfaceCruiseDrag: 0.5, spaceCruiseDrag: 0.16,
+    surfaceHoverDrag: 1.55, spaceCoastDrag: 0.24,
+    surfaceStrafeDrag: 2.1, spaceStrafeDrag: 0.28,
+    retroDamping: 2.4, ballisticDrag: 0.0022,
+    climbForce: 165, vtolDescentForce: 95,
   },
   intergalactic: {
     turnRate: 0.88, turnResponse: 5.2, maxBank: 0.4, rollResponse: 6.2,
-    maxPitch: 0.64, pitchResponse: 5.8, lateralAssist: 1.25,
-    acceleration: 30, drag: 0.11, boostDrag: 0.11, surfaceSpeed: 74, surfaceBoost: SHIP_MAX_SPEED,
-    cruiseSpeed: 280, cruiseBoost: SHIP_MAX_SPEED, climbForce: 125,
+    maxPitch: 0.95, pitchResponse: 6.5, lateralAssist: 1.35, pitchAssist: 1.5,
+    acceleration: 32, boostMultiplier: 4.0,
+    surfaceCruiseDrag: 0.42, spaceCruiseDrag: 0.1,
+    surfaceHoverDrag: 0.65, spaceCoastDrag: 0.06,
+    surfaceStrafeDrag: 1.0, spaceStrafeDrag: 0.08,
+    retroDamping: 1.15, ballisticDrag: 0.0028,
+    climbForce: 125, vtolDescentForce: 85,
   },
 };
 
@@ -507,26 +523,34 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       -tuning.maxBank, tuning.maxBank,
     );
     s.bank += (targetBank - s.bank) * (1 - Math.exp(-tuning.rollResponse * DT));
-    const damping = i.brake ? 4.8 : (!pilot ? 3.5 : (boosting ? tuning.boostDrag : tuning.drag));
-    const drag = Math.exp(-damping * DT);
     const frame = celestialFlightFrame(s, s.yaw);
     s.flightRotation = { x: frame.surfaceRotation.x, y: frame.surfaceRotation.y,
       z: frame.surfaceRotation.z, w: frame.surfaceRotation.w };
     const velocity = new Vector3(s.vx, s.vy, s.vz);
-    const radialSpeed = velocity.dot(frame.up);
-    const tangent = velocity.clone().addScaledVector(frame.up, -radialSpeed);
-    const previousSpeed = tangent.length();
-    const isClimbing = (i.jump || i.jet) && !!pilot;
+    const isClimbing = (i.jump || i.jet) && !!pilot && !i.brake;
+    const isDescending = Boolean(i.descend) && !!pilot && !i.brake;
 
-    // Three-axis pitch attitude: direct pilot pitch (ArrowUp/ArrowDown or look pitch) + climb/dive assist
-    const pilotPitchInput = pilot && !s.grounded ? clamp(i.pitch, -tuning.maxPitch, tuning.maxPitch) : 0;
-    const targetPitch = s.grounded
+    // Shift ignites forward afterburners even without W. Braking always takes priority and cuts forward/strafe thrust.
+    const forward = !pilot || i.brake
+      ? 0
+      : (boosting ? Math.max(0, i.forward) + tuning.boostMultiplier - 1 : i.forward);
+    const side = !pilot || i.brake ? 0 : i.side;
+
+    // Three-axis pitch attitude: direct pilot pitch (mouse Y / ArrowUp / ArrowDown).
+    // Pure vertical VTOL hover (Space / Ctrl without forward thrust) keeps the hull level instead of pitching nose up.
+    const groundedTakeoffPitch =
+      pilot && s.grounded && forward > 0.05 && i.pitch > 0.12
+        ? clamp(i.pitch, 0, tuning.maxPitch * 0.65)
+        : 0;
+    const pilotPitchInput = pilot
+      ? (s.grounded ? groundedTakeoffPitch : clamp(i.pitch, -tuning.maxPitch, tuning.maxPitch))
+      : 0;
+    const climbPitchTrim = isClimbing && forward > 0.05 ? tuning.maxPitch * 0.24 : 0;
+    const brakePitchTrim = i.brake ? -0.14 : 0;
+    const targetPitch = s.grounded && groundedTakeoffPitch === 0
       ? 0
       : clamp(
-          pilotPitchInput +
-            (isClimbing ? tuning.maxPitch * 0.32 : 0) -
-            (i.brake ? tuning.maxPitch * 0.28 : 0) +
-            (boosting ? 0.04 : 0),
+          pilotPitchInput + climbPitchTrim + brakePitchTrim + (boosting ? 0.04 : 0),
           -tuning.maxPitch,
           tuning.maxPitch,
         );
@@ -540,44 +564,19 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       if (s.boostPulse < 0.005) s.boostPulse = 0;
     }
     const targetThrottle = s.grounded
-      ? (isClimbing ? 0.65 : 0.08)
+      ? (isClimbing ? 0.35 : (Math.abs(forward) > 0.05 ? 0.65 : 0.08))
       : i.brake
         ? 0.16
         : boosting
           ? 1.4
-          : Math.max(0.28, Math.min(1.0, Math.abs(i.forward) * 0.85 + Math.abs(i.side) * 0.35 + (isClimbing ? 0.45 : 0)));
+          : Math.max(0.18, Math.min(1.0, Math.abs(forward) * 0.85 + Math.abs(side) * 0.35));
     s.throttle = (s.throttle ?? 0.08) + (targetThrottle - (s.throttle ?? 0.08)) * (1 - Math.exp(-7.5 * DT));
 
-    // Shift ignites forward afterburners even without W. Braking takes priority.
-    const boostMultiplier = kind === "intergalactic" ? 4 : 2.5;
-    const forward = boosting ? Math.max(0, i.forward) + boostMultiplier - 1 : i.forward;
     const pulseFactor = 1 + (s.boostPulse ?? 0) * 0.22;
     const acceleration = tuning.acceleration * (boosting ? 1.5 * pulseFactor : 1);
 
-    // Flight Assist: energy-conserving turn-carving redirects lateral drift into heading during powered turns,
-    // while pure coasting preserves full inertial momentum.
-    tangent.multiplyScalar(drag);
-    if (pilot && Math.abs(forward) > 0.05 && Math.abs(i.side) < 0.05 && !i.brake) {
-      const lateralSpeed = tangent.dot(frame.right);
-      if (Math.abs(lateralSpeed) > 0.01) {
-        const preLen = tangent.length();
-        const carve = 1 - Math.exp(-tuning.lateralAssist * DT);
-        tangent.addScaledVector(frame.right, -lateralSpeed * carve);
-        const postLen = tangent.length();
-        if (postLen > 0.001) tangent.multiplyScalar(preLen / postLen);
-      }
-    }
-    tangent
-      .addScaledVector(frame.right, i.side * acceleration * DT)
-      .addScaledVector(frame.forward, forward * acceleration * DT);
-
-    const climbForce = isClimbing ? tuning.climbForce : 0;
-    const vyDamping = i.brake ? 1.5 : (isClimbing ? 0.9 : 1.8);
-    // X brakes lateral travel while actively descending; the floor resolves contact.
-    const descentForce = i.brake ? (inDeepSpace ? 170 : 85) : 0;
-    // Newton's inverse-square gravity g(r) = g0 * (R / r)^2 with smooth atmospheric drag
+    // Sample local gravity & barometric atmospheric density before integrating forces
     let gravity = 3;
-    let atmoDrag = 0;
     let atmoDensity = 0;
     let surfaceAlt = 0;
     let radialHomeNormal: Vector3 | null = null;
@@ -587,14 +586,12 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const capR = capBody.radius + surfaceAlt;
       gravity = inverseSquareGravity(capBody.gravity, capBody.radius, capR) * frame.capture.weight;
       const profile = bodyAtmosphereProfile(capBody);
-      const rho = atmosphericDensity(
+      atmoDensity = atmosphericDensity(
         frame.capture.altitude,
         profile.surfaceDensity,
         profile.scaleHeight,
         profile.karmanAltitude,
       );
-      atmoDensity = rho;
-      atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00012);
     } else {
       const hdx = s.x - HOME_PLANET_SPHERE.center.x;
       const hdy = s.y - HOME_PLANET_SPHERE.center.y;
@@ -606,70 +603,223 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const homeAlt = Math.max(0, homeDist - homeSphereRadiusAt(hnx, hny, hnz));
       surfaceAlt = homeAlt;
       const homeG = inverseSquareGravity(HOME_SURFACE_GRAVITY, HOME_PLANET_SPHERE.radius, homeDist);
-      // Scale smoothly so basin hover feel remains light while orbital gravity decays naturally
       gravity = Math.min(3.4, homeG * 0.45);
       if (frame.homeCapture || !isInHomeBasin(s)) {
         radialHomeNormal = new Vector3(hnx, hny, hnz);
       }
-      const rho = atmosphericDensity(
+      atmoDensity = atmosphericDensity(
         homeAlt,
         HOME_SURFACE_DENSITY,
         HOME_SCALE_HEIGHT,
         HOME_KARMAN_ALTITUDE,
       );
-      atmoDensity = rho;
-      atmoDrag = aerodynamicDragAccel(previousSpeed, rho, 0.00009);
     }
-    // Aerodynamic drag naturally decelerates unboosted / reentry craft in dense atmosphere;
-    // active afterburner thrust overcomes atmospheric drag so top speed remains attainable.
-    if (atmoDrag > 0 && !boosting && tangent.lengthSq() > 1) {
-      const speedBeforeDrag = tangent.length();
-      const dragDelta = Math.min(speedBeforeDrag * 0.15, atmoDrag * DT);
-      tangent.multiplyScalar((speedBeforeDrag - dragDelta) / speedBeforeDrag);
+
+    // Smooth continuous flight-regime blend (no altitude step discontinuity):
+    // 1 in dense planetary/basin hover, tapering smoothly to 0 in upper atmosphere & deep-space vacuum
+    const surfaceBlend = frame.capture
+      ? clamp(1 - surfaceAlt / 400, 0, 1)
+      : clamp((atmoDensity - 0.12) / 0.72, 0, 1);
+    const atmoFactor = clamp(atmoDensity / HOME_SURFACE_DENSITY, 0, 1);
+
+    // True 3D orthonormal nose-aligned basis: thrust along noseForward projects cleanly by cos(pitch)/sin(pitch)
+    const pitchRad = s.pitch ?? 0;
+    const cosP = Math.cos(pitchRad);
+    const sinP = Math.sin(pitchRad);
+    const noseForward = frame.forward
+      .clone()
+      .multiplyScalar(cosP)
+      .addScaledVector(frame.up, sinP)
+      .normalize();
+    const noseUp = frame.up
+      .clone()
+      .multiplyScalar(cosP)
+      .addScaledVector(frame.forward, -sinP)
+      .normalize();
+
+    const climbForce = isClimbing ? tuning.climbForce : 0;
+    const vtolDescentForce = isDescending ? tuning.vtolDescentForce : 0;
+    // X brakes lateral travel while actively descending; the floor resolves contact.
+    const brakeDescentForce = i.brake ? (inDeepSpace ? 170 : 85) : 0;
+
+    if (pilot && !i.brake && Math.abs(forward) > 0.05) {
+      // Active 3D nose-vector flight: isotropic axial damping along the nose prevents vertical drag
+      // from flattening climbs/dives into horizontal flight, while turn- & pitch-carving align momentum.
+      let vAxial = velocity.dot(noseForward);
+      let vRight = velocity.dot(frame.right);
+      let vNormal = velocity.dot(noseUp);
+
+      const counteringAxial = forward * vAxial < -0.5;
+      const baseAxialDamp = boosting
+        ? 0.06 * atmoFactor
+        : tuning.spaceCruiseDrag + (tuning.surfaceCruiseDrag - tuning.spaceCruiseDrag) * surfaceBlend;
+      const axialDamp = counteringAxial ? baseAxialDamp + tuning.retroDamping : baseAxialDamp;
+      vAxial *= Math.exp(-axialDamp * DT);
+
+      // Lateral slip: energy-conserving turn-carving when banking without strafe; crisp damping when strafing/reversing
+      if (Math.abs(side) < 0.05) {
+        if (Math.abs(vRight) > 0.01) {
+          const carve = 1 - Math.exp(-tuning.lateralAssist * DT);
+          const preEnergy = Math.hypot(vAxial, vRight);
+          vRight *= 1 - carve;
+          const postEnergy = Math.hypot(vAxial, vRight);
+          // Only redirect slip energy along the thrust direction (never pump slip backwards during reverse or >90 deg whip)
+          if (postEnergy > 0.001 && preEnergy > 0.001 && forward * vAxial > 0.5) {
+            const scale = preEnergy / postEnergy;
+            vAxial *= scale;
+            vRight *= scale;
+          }
+          const residualStrafeDamp =
+            (tuning.spaceStrafeDrag + (tuning.surfaceStrafeDrag - tuning.spaceStrafeDrag) * surfaceBlend) * 0.35;
+          vRight *= Math.exp(-residualStrafeDamp * DT);
+        }
+      } else {
+        const counteringSide = side * vRight < -0.5;
+        const sideDamp =
+          (tuning.spaceCruiseDrag + (tuning.surfaceCruiseDrag - tuning.spaceCruiseDrag) * surfaceBlend) +
+          (counteringSide ? tuning.retroDamping : 0);
+        vRight *= Math.exp(-sideDamp * DT);
+      }
+
+      // Pitch-normal slip: redirect perpendicular momentum smoothly along the pitched nose on climb/dive
+      if (!isClimbing && !isDescending) {
+        if (Math.abs(vNormal) > 0.01) {
+          const pitchCarve = 1 - Math.exp(-tuning.pitchAssist * DT);
+          const preEnergy = Math.hypot(vAxial, vNormal);
+          vNormal *= 1 - pitchCarve;
+          const postEnergy = Math.hypot(vAxial, vNormal);
+          if (postEnergy > 0.001 && preEnergy > 0.001 && forward * vAxial > 0.5) {
+            const scale = preEnergy / postEnergy;
+            vAxial *= scale;
+            vNormal *= scale;
+          }
+        }
+      } else {
+        // When combining forward cruise with VTOL climb/descent, damp vertical VTOL drift gently
+        vNormal *= Math.exp(-0.9 * DT);
+      }
+
+      velocity
+        .copy(noseForward)
+        .multiplyScalar(vAxial)
+        .addScaledVector(frame.right, vRight)
+        .addScaledVector(noseUp, vNormal);
+    } else {
+      // Hover, pure VTOL climb/descent, strafe-only, coasting, or retro-braking
+      let vFwd = velocity.dot(frame.forward);
+      let vRight = velocity.dot(frame.right);
+      let vUp = velocity.dot(frame.up);
+
+      if (i.brake) {
+        const brakeDrag = Math.exp(-4.8 * DT);
+        vFwd *= brakeDrag;
+        vRight *= brakeDrag;
+        vUp = vUp * Math.exp(-1.5 * DT) - brakeDescentForce * DT;
+      } else if (!pilot) {
+        const idleDrag = Math.exp(-3.5 * DT);
+        vFwd *= idleDrag;
+        vRight *= idleDrag;
+        vUp *= Math.exp(-1.8 * DT);
+      } else {
+        const fwdCoastDamp =
+          tuning.spaceCoastDrag + (tuning.surfaceHoverDrag - tuning.spaceCoastDrag) * surfaceBlend;
+        const strafeIdleDamp =
+          tuning.spaceStrafeDrag + (tuning.surfaceStrafeDrag - tuning.spaceStrafeDrag) * surfaceBlend;
+        const counteringSide = side * vRight < -0.5;
+        const rightDamp = Math.abs(side) > 0.05
+          ? (tuning.spaceCruiseDrag + (tuning.surfaceCruiseDrag - tuning.spaceCruiseDrag) * surfaceBlend) +
+            (counteringSide ? tuning.retroDamping : 0)
+          : strafeIdleDamp;
+
+        vFwd *= Math.exp(-fwdCoastDamp * DT);
+        vRight *= Math.exp(-rightDamp * DT);
+
+        // Isotropic 3D coasting in deep space when gliding from pitched flight (horizSpeed >= 5),
+        // while pure vertical hover settling (horizSpeed < 5) and planetary hover keep crisp vertical damping.
+        const horizSpeed = Math.hypot(vFwd, vRight);
+        const passiveVerticalDamp = horizSpeed < 5
+          ? 1.55
+          : fwdCoastDamp + (1.55 - fwdCoastDamp) * surfaceBlend;
+        const verticalDamp = isClimbing ? 1.05 : (isDescending ? 1.1 : passiveVerticalDamp);
+        vUp *= Math.exp(-verticalDamp * DT);
+      }
+
+      velocity
+        .copy(frame.forward)
+        .multiplyScalar(vFwd)
+        .addScaledVector(frame.right, vRight)
+        .addScaledVector(frame.up, vUp);
     }
+
+    // Apply 3D propulsion vector with relativistic coordinate-acceleration taper along velocity
+    const thrustAccel = new Vector3();
+    if (Math.abs(forward) > 1e-4) {
+      thrustAccel.addScaledVector(noseForward, forward * acceleration);
+    }
+    if (Math.abs(side) > 1e-4) {
+      thrustAccel.addScaledVector(frame.right, side * acceleration);
+    }
+    if (climbForce > 0 || vtolDescentForce > 0) {
+      thrustAccel.addScaledVector(frame.up, climbForce - vtolDescentForce);
+    }
+    if (thrustAccel.lengthSq() > 0) {
+      const speedNow = velocity.length();
+      if (speedNow > 1) {
+        const vHat = velocity.clone().divideScalar(speedNow);
+        const alignedThrust = thrustAccel.dot(vHat);
+        if (alignedThrust > 0) {
+          const relFactor = relativisticThrustFactor(speedNow, SHIP_DRIVE_ASYMPTOTE);
+          thrustAccel.addScaledVector(vHat, alignedThrust * (relFactor - 1));
+        }
+      }
+      velocity.addScaledVector(thrustAccel, DT);
+    }
+
+    // Physical quadratic aerodynamic drag a_d = 0.5 * rho * v^2 * C_d* (applies to full 3D velocity,
+    // including during afterburner, so atmospheric terminal velocity emerges from density while vacuum stays drag-free)
+    if (atmoDensity > 0 && velocity.lengthSq() > 0.25) {
+      const speedBeforeAero = velocity.length();
+      const aeroAccel = aerodynamicDragAccel(speedBeforeAero, atmoDensity, tuning.ballisticDrag);
+      const dragDelta = Math.min(speedBeforeAero * 0.25, aeroAccel * DT);
+      velocity.multiplyScalar((speedBeforeAero - dragDelta) / speedBeforeAero);
+    }
+
     // Dynamic atmospheric wind drift scaled by local atmospheric density above landing-flare altitude (zero HP drain)
     if (pilot && !s.grounded && surfaceAlt > 10 && atmoDensity > 0.01 && !i.brake) {
       const weather = evaluatePlanetWeather(frame.capture?.body ?? null, sim.s.time, sim.s.seed);
       const densityScale = Math.min(1, atmoDensity);
       const windPush = weather.windSpeed * weather.intensity * densityScale * 0.14 * DT;
       if (windPush > 1e-4) {
-        tangent.addScaledVector(frame.right, weather.windDirX * windPush);
-        tangent.addScaledVector(frame.forward, weather.windDirZ * windPush);
-      }
-    }
-    const pitchLift =
-      pilot && !s.grounded && !i.brake && Math.abs(forward) > 0.05 && Math.abs(s.pitch ?? 0) > 0.02
-        ? Math.sin(s.pitch ?? 0) * forward * acceleration * 0.85
-        : 0;
-    let radial = radialSpeed * Math.exp(-vyDamping * DT) +
-      (climbForce + pitchLift - descentForce - (frame.capture || radialHomeNormal ? 0 : gravity)) * DT;
-
-    // Gentle low-altitude ground-effect cushion when settling without forced brake dive
-    if (!inDeepSpace && !frame.capture && !radialHomeNormal && !isClimbing && !i.brake && radial < -5) {
-      const groundAlt = s.y - groundAt(s.x, s.z);
-      if (groundAlt > 0.2 && groundAlt < 16) {
-        radial *= Math.exp(-2.8 * (1 - groundAlt / 16) * DT);
+        velocity.addScaledVector(frame.right, weather.windDirX * windPush);
+        velocity.addScaledVector(frame.forward, weather.windDirZ * windPush);
       }
     }
 
-    const speed = tangent.length();
-    const speedLimit = inDeepSpace
-      ? (boosting ? tuning.cruiseBoost : tuning.cruiseSpeed)
-      : (boosting ? tuning.surfaceBoost : tuning.surfaceSpeed);
-    // Releasing boost lets momentum bleed away instead of snapping to cruise speed.
-    const maxSpeed = Math.max(speedLimit, previousSpeed * drag);
-    if (speed > maxSpeed) tangent.multiplyScalar(maxSpeed / speed);
-    const maxVy = inDeepSpace || (s.thrust || 0) > 0.8 || isClimbing ? 160 : 65;
-    radial = clamp(radial, -maxVy, maxVy);
-    velocity.copy(tangent).addScaledVector(frame.up, radial);
+    // Planetary gravity along local radial normal
     if (frame.capture) {
       velocity.addScaledVector(new Vector3().copy(frame.capture.normal), -gravity * DT);
     } else if (radialHomeNormal) {
       velocity.addScaledVector(radialHomeNormal, -gravity * DT);
+    } else {
+      velocity.addScaledVector(frame.up, -gravity * DT);
     }
-    // Cap the complete velocity after climb and gravity, including diagonal boost.
-    if (velocity.lengthSq() > SHIP_MAX_SPEED * SHIP_MAX_SPEED) {
-      velocity.setLength(SHIP_MAX_SPEED);
+
+    // Gentle low-altitude ground-effect cushion when settling without forced brake dive
+    if (!inDeepSpace && !frame.capture && !radialHomeNormal && !isClimbing && !isDescending && !i.brake) {
+      const vUpNow = velocity.dot(frame.up);
+      if (vUpNow < -5) {
+        const groundAlt = s.y - groundAt(s.x, s.z);
+        if (groundAlt > 0.2 && groundAlt < 16) {
+          const dampedUp = vUpNow * Math.exp(-2.8 * (1 - groundAlt / 16) * DT);
+          velocity.addScaledVector(frame.up, dampedUp - vUpNow);
+        }
+      }
+    }
+
+    // Numerical safety bound strictly below the relativistic asymptote (no artificial 600 m/s cap)
+    const maxNumericalSpeed = SHIP_DRIVE_ASYMPTOTE * 0.999;
+    if (velocity.lengthSq() > maxNumericalSpeed * maxNumericalSpeed) {
+      velocity.setLength(maxNumericalSpeed);
     }
     s.vx = velocity.x;
     s.vy = velocity.y;
@@ -776,7 +926,9 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       if (s.grounded && (s.vy < 0 || landedOnStructure)) s.vy = 0;
     }
     s.thrust =
-      Math.abs(forward) + Math.abs(i.side) + (isClimbing ? 1.5 : 0);
+      Math.abs(forward) + Math.abs(side) + (isClimbing ? 1.5 : 0) + (isDescending ? 1.0 : 0);
+    s.forwardThrust = forward;
+    s.verticalThrust = isClimbing ? 1 : (isDescending || i.brake ? -1 : 0);
     s.boosting = boosting && !s.grounded;
     s.braking = !!pilot && Boolean(i.brake);
     if (!s.grounded && pilot) s.flightTime += DT;

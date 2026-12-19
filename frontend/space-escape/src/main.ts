@@ -576,6 +576,7 @@ function makeInput(): Input {
         (view.activeWeapon === "grapple" && keys.has("Mouse0"))),
     fire: active && view.activeWeapon !== "portal" && (keys.has("Mouse0") || keys.has("KeyT")),
     brake: active && keys.has("KeyX"),
+    descend: active && aboard && (keys.has("ControlLeft") || keys.has("ControlRight") || keys.has("KeyC")),
     interact: active && (keys.has("KeyE") || pulses.has("KeyE")),
     skate: active && stunts.isSkating,
   };
@@ -598,10 +599,9 @@ function step() {
       : 0;
     const pitchDelta =
       (arrowPitch +
-        Number(keys.has("KeyI")) -
-        (keys.has("KeyK") ? 3.0 : 0)) *
+        (!aboard ? Number(keys.has("KeyI")) - (keys.has("KeyK") ? 3.0 : 0) : 0)) *
       DT;
-    const maxPitchLimit = aboard ? 0.82 : 1.3;
+    const maxPitchLimit = aboard ? 1.18 : 1.3;
     pitch = Math.max(-maxPitchLimit, Math.min(maxPitchLimit, pitch + pitchDelta));
   }
   if (playerReloadTime > 0) {
@@ -685,15 +685,28 @@ function frame(now: number) {
         }
       : null;
   const isPilot = !!(me && me.seat === 0 && state?.adventure.ship.seats?.[0] === me.id);
+  const controlsActive = !panel && !reconnecting;
   const pilotFlight = state?.adventure.ship
-    ? isPilot
+    ? isPilot && controlsActive
       ? {
           boosting: (keys.has("ShiftLeft") || keys.has("ShiftRight")) && !keys.has("KeyX"),
           braking: keys.has("KeyX"),
+          climbing: (keys.has("Space") || keys.has("KeyJ")) && !keys.has("KeyX"),
+          descending:
+            keys.has("KeyX") ||
+            keys.has("KeyC") ||
+            keys.has("ControlLeft") ||
+            keys.has("ControlRight"),
+          forwardThrust:
+            !keys.has("KeyX") &&
+            (keys.has("KeyW") || keys.has("ShiftLeft") || keys.has("ShiftRight")),
         }
       : {
           boosting: Boolean(state.adventure.ship.boosting),
           braking: Boolean(state.adventure.ship.braking),
+          climbing: (state.adventure.ship.verticalThrust ?? 0) > 0.1,
+          descending: (state.adventure.ship.verticalThrust ?? 0) < -0.1,
+          forwardThrust: (state.adventure.ship.forwardThrust ?? 0) > 0.05,
         }
     : undefined;
   view.render(
@@ -959,6 +972,13 @@ addEventListener("keydown", (e) => {
   }
   if (panel) return;
   if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+    e.preventDefault();
+  }
+  if (
+    (me?.seat ?? -1) >= 0 &&
+    e.ctrlKey &&
+    ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC"].includes(e.code)
+  ) {
     e.preventDefault();
   }
   keyDown(e.code);

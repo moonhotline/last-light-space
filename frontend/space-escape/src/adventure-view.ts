@@ -452,10 +452,25 @@ export class AdventureView {
         | undefined;
       if (engine) engine.visible = isFighter && ship.repaired;
     }
-    const { boosting: isBoosting, braking: isBraking } = resolvePilotFlightState(ship, pilotFlight);
+    const {
+      boosting: isBoosting,
+      braking: isBraking,
+      climbing: isClimbing,
+      descending: isDescending,
+      forwardThrust: isForwardThrust,
+    } = resolvePilotFlightState(ship, pilotFlight);
     if (isFighter) {
       if (this.propulsionFX) this.propulsionFX.rootGroup.visible = true;
-      this.propulsionFX?.update(dt, ship, null, isBoosting, isBraking);
+      this.propulsionFX?.update(
+        dt,
+        ship,
+        null,
+        isBoosting,
+        isBraking,
+        isClimbing,
+        isDescending,
+        isForwardThrust,
+      );
       if (this.intergalacticPropulsionFX) this.intergalacticPropulsionFX.rootGroup.visible = false;
     } else {
       if (this.propulsionFX) this.propulsionFX.rootGroup.visible = false;
@@ -469,7 +484,16 @@ export class AdventureView {
             this.intergalacticPropulsionFX.rootGroup.position.set(0, 0, 0);
             this.intergalacticPropulsionFX.rootGroup.quaternion.identity();
           }
-          this.intergalacticPropulsionFX.update(dt, ship, null, isBoosting, isBraking);
+          this.intergalacticPropulsionFX.update(
+            dt,
+            ship,
+            null,
+            isBoosting,
+            isBraking,
+            isClimbing,
+            isDescending,
+            isForwardThrust,
+          );
         } else {
           this.intergalacticPropulsionFX.rootGroup.visible = false;
         }

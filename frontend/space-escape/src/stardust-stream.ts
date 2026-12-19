@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SHIP_MAX_SPEED } from "../shared/adventure-data";
+import { SHIP_VFX_SPEED_REF } from "../shared/adventure-data";
 import { clamp } from "../shared/map";
 
 /**
@@ -125,11 +125,11 @@ export class StardustParallaxStream {
     const threshold = 300;
     const isFlightAtSpeed = isDriving && speed >= threshold;
     const flightSpeedRatio = isFlightAtSpeed
-      ? clamp((speed - threshold) / (SHIP_MAX_SPEED - threshold), 0, 1)
+      ? clamp((speed - threshold) / (SHIP_VFX_SPEED_REF - threshold), 0, 1)
       : 0;
     const boostGlow = isFlightAtSpeed ? clamp((thrust - 1.5) / 1.5, 0, 1) : 0;
     const baseOpacity = isFlightAtSpeed ? 0.1 + 0.32 * flightSpeedRatio : 0;
-    const speedFactor = Math.max(10, speed);
+    const speedFactor = clamp(speed, 10, SHIP_VFX_SPEED_REF);
 
     for (const layer of this.layers) {
       const mat = layer.points.material as THREE.PointsMaterial;

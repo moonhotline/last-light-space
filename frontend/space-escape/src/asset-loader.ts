@@ -5,18 +5,25 @@ import type { AdventureShip } from "../shared/types";
 export interface PilotFlightFlags {
   boosting: boolean;
   braking: boolean;
+  climbing?: boolean;
+  descending?: boolean;
+  forwardThrust?: boolean;
 }
 
-/** Canonical derivation of active boosting/braking visual & acoustic flags. */
+/** Canonical derivation of active boosting/braking/VTOL visual & acoustic flags. */
 export function resolvePilotFlightState(
-  ship: Pick<AdventureShip, "vx" | "vy" | "vz" | "thrust">,
+  ship: Pick<AdventureShip, "vx" | "vy" | "vz" | "thrust" | "forwardThrust" | "verticalThrust" | "boosting" | "braking">,
   pilotFlight?: PilotFlightFlags,
 ): PilotFlightFlags {
   if (pilotFlight) return pilotFlight;
-  const speed = Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0);
+  const vertical = ship.verticalThrust ?? 0;
+  const forward = ship.forwardThrust ?? 0;
   return {
-    boosting: (ship.thrust || 0) > 1.8 || speed > 42,
-    braking: (ship.vy ?? 0) < -15,
+    boosting: ship.boosting ?? forward > 1.2,
+    braking: ship.braking ?? false,
+    climbing: vertical > 0.1,
+    descending: vertical < -0.1,
+    forwardThrust: forward > 0.05,
   };
 }
 
