@@ -2,9 +2,10 @@
  * Dedicated Web Worker & Client Bridge for off-main-thread C++20 WASM SIMD Compute.
  *
  * Supports zero-copy transferable Float32Array.buffer returns for:
- *  - erode: hydraulic heightfield erosion + water-flow accumulation
- *  - cdlod: multi-octave ridged FBM + Voronoi crater CDLOD terrain patches
- *  - sdf:   SIMD signed distance field against circular obstacles
+ *  - erode:           hydraulic heightfield erosion + water-flow accumulation
+ *  - cdlod:           multi-octave ridged FBM + Voronoi crater CDLOD terrain patches
+ *  - spherical-cdlod: cube-sphere CDLOD terrain nodes with exoplanetRelief parity & anti-crack skirts
+ *  - sdf:             SIMD signed distance field against circular obstacles
  *
  * Safe to import from main thread or Node: automatically falls back to in-thread
  * `loadWasmComputeKernel()` when `Worker` is unavailable.
@@ -15,6 +16,8 @@ import {
   type CdlodPatchResult,
   type ErosionResult,
   type SdfObstacle,
+  type SphericalCdlodNodeParams,
+  type SphericalCdlodNodeResult,
   type WasmComputeBackend,
   type WasmComputeKernel,
 } from "../shared/wasm-compute";
@@ -38,6 +41,11 @@ export type ComputeWorkerRequest =
       patchSize: number;
       planetRadius: number;
       seed: number;
+    }
+  | {
+      id: number;
+      job: "spherical-cdlod";
+      params: SphericalCdlodNodeParams;
     }
   | {
       id: number;
@@ -68,6 +76,14 @@ export type ComputeWorkerResponse =
       id: number;
       ok: true;
       job: "cdlod";
+      backend: WasmComputeBackend;
+      positions: Float32Array;
+      normals: Float32Array;
+    }
+  | {
+      id: number;
+      ok: true;
+      job: "spherical-cdlod";
       backend: WasmComputeBackend;
       positions: Float32Array;
       normals: Float32Array;
@@ -179,6 +195,22 @@ if (isDedicatedWorkerScope) {
           return;
         }
 
+        if (req.job === "spherical-cdlod") {
+          const result = kernel.generateSphericalCdlodNode(req.params);
+          workerSelf.postMessage(
+            {
+              id: req.id,
+              ok: true,
+              job: "spherical-cdlod",
+              backend: kernel.backend,
+              positions: result.positions,
+              normals: result.normals,
+            },
+            [result.positions.buffer, result.normals.buffer],
+          );
+          return;
+        }
+
         if (req.job === "sdf") {
           const sdf = kernel.computeSdfField(
             req.width,
@@ -245,14 +277,21 @@ export class ComputeWorkerClient {
             entry.reject(new Error(res.error));
           }
         };
-        worker.onerror = (ev: ErrorEvent) => {
-          const err = new Error(ev.message || "Compute worker runtime failure");
+        const failWorker = (reason: string) => {
+          const err = new Error(reason);
           for (const entry of this.pending.values()) {
             entry.reject(err);
           }
           this.pending.clear();
           worker.terminate();
           this.worker = null;
+        };
+        worker.onerror = (ev: ErrorEvent) => {
+          ev.preventDefault?.();
+          failWorker(ev.message || "Compute worker runtime failure");
+        };
+        worker.onmessageerror = () => {
+          failWorker("Compute worker message deserialization failure");
         };
         this.worker = worker;
       } catch {
@@ -285,10 +324,15 @@ export class ComputeWorkerClient {
     }
     return new Promise<ComputeWorkerResponse>((resolve, reject) => {
       this.pending.set(req.id, { resolve, reject });
-      if (transfer && transfer.length > 0) {
-        worker.postMessage(req, transfer);
-      } else {
-        worker.postMessage(req);
+      try {
+        if (transfer && transfer.length > 0) {
+          worker.postMessage(req, transfer);
+        } else {
+          worker.postMessage(req);
+        }
+      } catch (err) {
+        this.pending.delete(req.id);
+        reject(err instanceof Error ? err : new Error("Compute worker postMessage failed"));
       }
     });
   }
@@ -381,6 +425,31 @@ export class ComputeWorkerClient {
     }
     const kernel = await this.getFallbackKernel();
     return kernel.generateCdlodPatch(gridN, originX, originZ, patchSize, planetRadius, seed);
+  }
+
+  async generateSphericalCdlodNode(
+    params: SphericalCdlodNodeParams,
+  ): Promise<SphericalCdlodNodeResult> {
+    if (this.worker) {
+      try {
+        const id = this.nextId++;
+        const res = await this.sendWorkerRequest({
+          id,
+          job: "spherical-cdlod",
+          params,
+        });
+        if (res.ok && res.job === "spherical-cdlod") {
+          return {
+            positions: res.positions,
+            normals: res.normals,
+          };
+        }
+      } catch {
+        if (this.disposed) throw new Error("ComputeWorkerClient disposed");
+      }
+    }
+    const kernel = await this.getFallbackKernel();
+    return kernel.generateSphericalCdlodNode(params);
   }
 
   async computeSdfField(

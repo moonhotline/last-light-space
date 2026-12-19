@@ -6,6 +6,7 @@
 
 using int32_t = __INT32_TYPE__;
 using uint32_t = __UINT32_TYPE__;
+using int64_t = __INT64_TYPE__;
 using uint64_t = __UINT64_TYPE__;
 using size_t = __SIZE_TYPE__;
 using uintptr_t = __UINTPTR_TYPE__;
@@ -247,6 +248,434 @@ inline float wrap_range(float v, float lo, float hi, float span) noexcept {
     return v + span;
   }
   return v;
+}
+
+// ============================================================================
+// High-precision IEEE-754 double math for exact JS exoplanetRelief parity
+// ============================================================================
+
+constexpr double kPiD = 3.14159265358979323846;
+constexpr double kInvHalfPiD = 0.63661977236758134307553505349006;
+// 3-part Cody-Waite split of pi/2 (exact k*P1 and k*P2 for |k| < 2^28, >106 bits total).
+constexpr double kPio2_1 = 0x1.921fb5p+0;
+constexpr double kPio2_2 = 0x1.110b46p-26;
+constexpr double kPio2_3 = 0x1.1a62633145c07p-54;
+
+constexpr double kLn2D = 0.69314718055994530941723212145818;
+constexpr double kInvLn2D = 1.44269504088896340735992468100189;
+constexpr double kLn2HiD = 0x1.62e42fefa0000p-1;
+constexpr double kLn2LoD = 0x1.cf79abc9e3b3ap-40;
+
+constexpr double kExoplanetMinReliefFrac = -0.06;
+constexpr double kExoplanetMaxReliefFrac = 0.078;
+
+inline bool is_finite_f(float x) noexcept {
+  return (x - x) == 0.0f;
+}
+
+inline double fast_abs_d(double x) noexcept {
+  return __builtin_fabs(x);
+}
+
+inline double fast_floor_d(double x) noexcept {
+  return __builtin_floor(x);
+}
+
+inline double fast_max_d(double a, double b) noexcept {
+  return a > b ? a : b;
+}
+
+inline double clamp_d(double v, double lo, double hi) noexcept {
+  if (!(v == v)) {
+    return lo;
+  }
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+inline double clamp01_d(double v) noexcept {
+  if (!(v == v) || v <= 0.0) {
+    return 0.0;
+  }
+  return v >= 1.0 ? 1.0 : v;
+}
+
+inline double smoothstep_d(double e0, double e1, double x) noexcept {
+  if (e1 == e0) {
+    return x >= e1 ? 1.0 : 0.0;
+  }
+  const double t = clamp01_d((x - e0) / (e1 - e0));
+  return t * t * (3.0 - 2.0 * t);
+}
+
+inline double sin_poly_d(double r) noexcept {
+  const double r2 = r * r;
+  // Taylor polynomial of sin(r) on [-pi/4, pi/4] up to r^15/15! (< 0.5 ULP double error).
+  constexpr double c3 = -1.0 / 6.0;
+  constexpr double c5 = 1.0 / 120.0;
+  constexpr double c7 = -1.0 / 5040.0;
+  constexpr double c9 = 1.0 / 362880.0;
+  constexpr double c11 = -1.0 / 39916800.0;
+  constexpr double c13 = 1.0 / 6227020800.0;
+  constexpr double c15 = -1.0 / 1307674368000.0;
+  return r + r * r2 * (c3 + r2 * (c5 + r2 * (c7 + r2 * (c9 + r2 * (c11 + r2 * (c13 + r2 * c15))))));
+}
+
+inline double cos_poly_d(double r) noexcept {
+  const double r2 = r * r;
+  // Taylor polynomial of cos(r) on [-pi/4, pi/4] up to r^16/16! (< 0.5 ULP double error).
+  constexpr double c2 = -1.0 / 2.0;
+  constexpr double c4 = 1.0 / 24.0;
+  constexpr double c6 = -1.0 / 720.0;
+  constexpr double c8 = 1.0 / 40320.0;
+  constexpr double c10 = -1.0 / 3628800.0;
+  constexpr double c12 = 1.0 / 479001600.0;
+  constexpr double c14 = -1.0 / 87178291200.0;
+  constexpr double c16 = 1.0 / 20922789888000.0;
+  return 1.0 + r2 * (c2 + r2 * (c4 + r2 * (c6 + r2 * (c8 + r2 * (c10 + r2 * (c12 + r2 * (c14 + r2 * c16)))))));
+}
+
+inline double fast_sin_d(double x) noexcept {
+  if (!((x - x) == 0.0)) {
+    return 0.0;
+  }
+  const double kf = fast_floor_d(x * kInvHalfPiD + 0.5);
+  const int64_t k = static_cast<int64_t>(kf);
+  const double r = ((x - kf * kPio2_1) - kf * kPio2_2) - kf * kPio2_3;
+  switch (k & 3) {
+    case 0:
+      return sin_poly_d(r);
+    case 1:
+      return cos_poly_d(r);
+    case 2:
+      return -sin_poly_d(r);
+    default:
+      return -cos_poly_d(r);
+  }
+}
+
+inline double fast_log_d(double x) noexcept {
+  const uint64_t bits = __builtin_bit_cast(uint64_t, x);
+  int64_t expVal = static_cast<int64_t>((bits >> 52u) & 0x7FFu) - 1023;
+  const uint64_t mantBits = (bits & 0x000FFFFFFFFFFFFFull) | 0x3FF0000000000000ull;
+  double m = __builtin_bit_cast(double, mantBits);
+  if (m >= 1.4142135623730951) {
+    m *= 0.5;
+    expVal += 1;
+  }
+  const double s = (m - 1.0) / (m + 1.0);
+  const double s2 = s * s;
+  const double poly =
+      1.0 +
+      s2 *
+          ((1.0 / 3.0) +
+           s2 *
+               ((1.0 / 5.0) +
+                s2 *
+                    ((1.0 / 7.0) +
+                     s2 *
+                         ((1.0 / 9.0) +
+                          s2 *
+                              ((1.0 / 11.0) +
+                               s2 *
+                                   ((1.0 / 13.0) +
+                                    s2 * ((1.0 / 15.0) + s2 * ((1.0 / 17.0) + s2 * (1.0 / 19.0)))))))));
+  return static_cast<double>(expVal) * kLn2D + 2.0 * s * poly;
+}
+
+inline double fast_exp_d(double x) noexcept {
+  if (x < -708.0) {
+    return 0.0;
+  }
+  if (x > 708.0) {
+    return 1e308;
+  }
+  const double kf = fast_floor_d(x * kInvLn2D + 0.5);
+  const int64_t k = static_cast<int64_t>(kf);
+  const double r = (x - kf * kLn2HiD) - kf * kLn2LoD;
+  // Taylor polynomial of exp(r) on [-ln(2)/2, ln(2)/2] up to r^13/13! (< 0.5 ULP double error).
+  constexpr double c2 = 1.0 / 2.0;
+  constexpr double c3 = 1.0 / 6.0;
+  constexpr double c4 = 1.0 / 24.0;
+  constexpr double c5 = 1.0 / 120.0;
+  constexpr double c6 = 1.0 / 720.0;
+  constexpr double c7 = 1.0 / 5040.0;
+  constexpr double c8 = 1.0 / 40320.0;
+  constexpr double c9 = 1.0 / 362880.0;
+  constexpr double c10 = 1.0 / 3628800.0;
+  constexpr double c11 = 1.0 / 39916800.0;
+  constexpr double c12 = 1.0 / 479001600.0;
+  constexpr double c13 = 1.0 / 6227020800.0;
+  const double expR =
+      1.0 +
+      r *
+          (1.0 +
+           r *
+               (c2 +
+                r *
+                    (c3 +
+                     r *
+                         (c4 +
+                          r *
+                              (c5 +
+                               r *
+                                   (c6 +
+                                    r *
+                                        (c7 +
+                                         r * (c8 + r * (c9 + r * (c10 + r * (c11 + r * (c12 + r * c13))))))))))));
+  const uint64_t scaleBits = static_cast<uint64_t>(k + 1023) << 52u;
+  return expR * __builtin_bit_cast(double, scaleBits);
+}
+
+inline double fast_pow_d(double base, double exp) noexcept {
+  if (exp == 0.0) {
+    return 1.0;
+  }
+  if (base <= 1e-300) {
+    return 0.0;
+  }
+  if (base == 1.0) {
+    return 1.0;
+  }
+  return fast_exp_d(exp * fast_log_d(base));
+}
+
+inline double fract_d(double x) noexcept {
+  return x - fast_floor_d(x);
+}
+
+inline double hash3_d(double ix, double iy, double iz) noexcept {
+  return fract_d(fast_sin_d(ix * 127.1 + iy * 311.7 + iz * 74.7) * 43758.5453123);
+}
+
+inline double noise3_d(double x, double y, double z) noexcept {
+  const double ix = fast_floor_d(x);
+  const double iy = fast_floor_d(y);
+  const double iz = fast_floor_d(z);
+  const double fx = x - ix;
+  const double fy = y - iy;
+  const double fz = z - iz;
+  const double ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
+  const double uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
+  const double uz = fz * fz * fz * (fz * (fz * 6.0 - 15.0) + 10.0);
+
+  const double n000 = hash3_d(ix, iy, iz);
+  const double n100 = hash3_d(ix + 1.0, iy, iz);
+  const double n010 = hash3_d(ix, iy + 1.0, iz);
+  const double n110 = hash3_d(ix + 1.0, iy + 1.0, iz);
+  const double n001 = hash3_d(ix, iy, iz + 1.0);
+  const double n101 = hash3_d(ix + 1.0, iy, iz + 1.0);
+  const double n011 = hash3_d(ix, iy + 1.0, iz + 1.0);
+  const double n111 = hash3_d(ix + 1.0, iy + 1.0, iz + 1.0);
+
+  const double nx00 = n000 + (n100 - n000) * ux;
+  const double nx10 = n010 + (n110 - n010) * ux;
+  const double nx01 = n001 + (n101 - n001) * ux;
+  const double nx11 = n011 + (n111 - n011) * ux;
+
+  const double nxy0 = nx00 + (nx10 - nx00) * uy;
+  const double nxy1 = nx01 + (nx11 - nx01) * uy;
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+inline double fbm3_d(double x, double y, double z, int32_t octaves) noexcept {
+  double sum = 0.0;
+  double amp = 0.5;
+  double freq = 1.0;
+  double norm = 0.0;
+  for (int32_t o = 0; o < octaves; ++o) {
+    sum += (noise3_d(x * freq, y * freq, z * freq) * 2.0 - 1.0) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.07;
+  }
+  return norm > 0.0 ? sum / norm : 0.0;
+}
+
+inline double ridged3_d(double x, double y, double z, int32_t octaves) noexcept {
+  double sum = 0.0;
+  double amp = 0.55;
+  double freq = 1.0;
+  double norm = 0.0;
+  for (int32_t o = 0; o < octaves; ++o) {
+    const double n = 1.0 - fast_abs_d(noise3_d(x * freq, y * freq, z * freq) * 2.0 - 1.0);
+    sum += n * n * amp;
+    norm += amp;
+    amp *= 0.48;
+    freq *= 2.13;
+  }
+  return norm > 0.0 ? sum / norm : 0.0;
+}
+
+inline double exoplanet_relief_d(
+    double planetRadius,
+    int32_t biomeCode,
+    uint32_t seed,
+    double nx,
+    double ny,
+    double nz) noexcept {
+  const double r = fast_max_d(1.0, planetRadius);
+  const double s = static_cast<double>(seed % 997u) * 0.137;
+
+  if (biomeCode == 6) {
+    // ringed_giant: oblate spheroid flattening + zonal bands (zero craters / hills)
+    const double equatorialBulge = (1.0 - ny * ny) * 0.048 - ny * ny * 0.042;
+    const double zonalBands = fast_sin_d(ny * 18.0 + s) * 0.004;
+    return r * clamp_d(equatorialBulge + zonalBands, kExoplanetMinReliefFrac, kExoplanetMaxReliefFrac);
+  }
+
+  const double sx = nx * 2.4 + s;
+  const double sy = ny * 2.4 - s * 0.61;
+  const double sz = nz * 2.4 + s * 0.37;
+
+  const double base = fbm3_d(sx, sy, sz, 4);
+  const double warpX = sx * 1.9 + base * 0.65;
+  const double warpY = sy * 1.9 - base * 0.45;
+  const double warpZ = sz * 1.9 + base * 0.55;
+  const double hills = fbm3_d(warpX, warpY, warpZ, 3);
+  const double ridges = ridged3_d(sx * 1.7 + 4.1, sy * 1.7 - 2.9, sz * 1.7 + 1.3, 4);
+  const double fine = fbm3_d(nx * 10.5 + s, ny * 10.5, nz * 10.5 - s, 2);
+  const double localMicro = fbm3_d(nx * 28.0 - s * 1.3, ny * 28.0 + s * 0.8, nz * 28.0 + s * 0.5, 2);
+  const double microFrac = localMicro * 0.0042;
+
+  const double craterField = ridged3_d(nx * 3.1 - s * 0.7, ny * 3.1 + s * 0.4, nz * 3.1 + s * 0.9, 2);
+  const double craterBowl = smoothstep_d(0.86, 0.98, craterField);
+  const double craterRim = smoothstep_d(0.74, 0.85, craterField) * (1.0 - craterBowl);
+  const double craterDelta = craterRim * 0.014 - craterBowl * 0.022;
+  const double hillDelta = hills * 0.015;
+
+  double rawFrac = 0.0;
+  switch (biomeCode) {
+    case 0: {  // volcanic
+      const double rift = smoothstep_d(0.18, 0.0, fast_abs_d(base + 0.12));
+      rawFrac = fast_pow_d(ridges, 1.8) * 0.068 + base * 0.016 - rift * 0.042 + fine * 0.006 + microFrac * 1.15;
+      break;
+    }
+    case 1: {  // arid_canyon
+      const double mesaRaw = base * 0.5 + 0.5;
+      const double terrace = mesaRaw - fast_sin_d(mesaRaw * kPiD * 8.0) * 0.032;
+      const double canyon = smoothstep_d(0.14, 0.0, fast_abs_d(base));
+      rawFrac = (terrace - 0.35) * 0.055 + ridges * 0.026 - canyon * 0.046 + fine * 0.005 + microFrac;
+      break;
+    }
+    case 2: {  // cryo_ice
+      const double crack = smoothstep_d(0.1, 0.0, fast_abs_d(base - 0.18));
+      rawFrac = fast_pow_d(ridges, 1.85) * 0.056 + base * 0.015 - crack * 0.036 + fine * 0.006 + microFrac * 1.2;
+      break;
+    }
+    case 3: {  // oceanic
+      const double land = smoothstep_d(0.08, 0.32, base);
+      rawFrac = -0.018 * (1.0 - land) + land * (0.02 + fast_pow_d(ridges, 1.6) * 0.054 + microFrac) + fine * 0.004 * land;
+      break;
+    }
+    case 4: {  // emerald_biosphere
+      const double land = smoothstep_d(-0.1, 0.22, base);
+      rawFrac = -0.022 * (1.0 - land) + land * (0.02 + base * 0.018 + fast_pow_d(ridges, 1.7) * 0.048 + microFrac) + fine * 0.004;
+      break;
+    }
+    case 5: {  // verdant_meadow
+      const double valley = smoothstep_d(0.15, 0.0, fast_abs_d(base + 0.04));
+      const double rolling = base * 0.024 + fast_pow_d(ridges, 1.45) * 0.034;
+      rawFrac = rolling - valley * 0.018 + fine * 0.005 + microFrac * 0.85;
+      break;
+    }
+    case 7: {  // bioluminescent_jungle
+      const double basin = smoothstep_d(0.16, 0.0, fast_abs_d(base + 0.06));
+      rawFrac = -0.026 * basin + fast_pow_d(ridges, 1.55) * 0.056 + base * 0.018 + fine * 0.005 + microFrac;
+      break;
+    }
+    case 8: {  // crystalline_tundra
+      const double spireBase = fast_max_d(0.0, ridges - 0.22);
+      const double spire = spireBase * spireBase * 0.085;
+      const double shelfRaw = base * 0.5 + 0.5;
+      const double shelf = shelfRaw - fast_sin_d(shelfRaw * kPiD * 6.0) * 0.04 - 0.5;
+      rawFrac = shelf * 0.028 + spire + fine * 0.004 + microFrac * 0.9;
+      break;
+    }
+    case 9: {  // sulfuric_geyser
+      const double caldera = smoothstep_d(0.2, 0.0, fast_abs_d(base - 0.14));
+      const double rim = smoothstep_d(0.32, 0.16, fast_abs_d(base - 0.14)) * (1.0 - caldera);
+      const double ridgePow = ridges > 0.0 ? ridges * __builtin_sqrt(ridges) : 0.0;
+      rawFrac = -caldera * 0.038 + rim * 0.044 + ridgePow * 0.032 + fine * 0.006 + microFrac * 1.1;
+      break;
+    }
+    default: {
+      rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
+      break;
+    }
+  }
+
+  return r * clamp_d(rawFrac + hillDelta + craterDelta, kExoplanetMinReliefFrac, kExoplanetMaxReliefFrac);
+}
+
+// Right-handed outward cube-sphere face projection: du x dv = +outwardNormal on all 6 faces.
+inline void cube_face_to_unit_sphere(
+    int32_t face,
+    double u,
+    double v,
+    double& nx,
+    double& ny,
+    double& nz) noexcept {
+  double cx = 0.0;
+  double cy = 0.0;
+  double cz = 0.0;
+  switch (face) {
+    case 0:  // +X
+      cx = 1.0;
+      cy = v;
+      cz = -u;
+      break;
+    case 1:  // -X
+      cx = -1.0;
+      cy = v;
+      cz = u;
+      break;
+    case 2:  // +Y
+      cx = u;
+      cy = 1.0;
+      cz = -v;
+      break;
+    case 3:  // -Y
+      cx = u;
+      cy = -1.0;
+      cz = v;
+      break;
+    case 4:  // +Z
+      cx = u;
+      cy = v;
+      cz = 1.0;
+      break;
+    default:  // 5: -Z
+      cx = -u;
+      cy = v;
+      cz = -1.0;
+      break;
+  }
+  const double invLen = 1.0 / __builtin_sqrt(cx * cx + cy * cy + cz * cz);
+  nx = cx * invLen;
+  ny = cy * invLen;
+  nz = cz * invLen;
+}
+
+inline void sample_spherical_surface_point(
+    int32_t face,
+    double u,
+    double v,
+    double planetRadius,
+    int32_t biomeCode,
+    uint32_t seed,
+    double liftBias,
+    double& outX,
+    double& outY,
+    double& outZ) noexcept {
+  double dirX = 0.0;
+  double dirY = 0.0;
+  double dirZ = 0.0;
+  cube_face_to_unit_sphere(face, u, v, dirX, dirY, dirZ);
+  const double surfaceR = planetRadius + exoplanet_relief_d(planetRadius, biomeCode, seed, dirX, dirY, dirZ);
+  const double finalR = surfaceR + liftBias;
+  outX = dirX * finalR;
+  outY = dirY * finalR;
+  outZ = dirZ * finalR;
 }
 
 }  // namespace
@@ -805,6 +1234,251 @@ void step_wind_curl_particles(
     velXYZ[base] = vx;
     velXYZ[base + 1] = vy;
     velXYZ[base + 2] = vz;
+  }
+}
+
+void generate_spherical_cdlod_node(
+    float* __restrict__ outPositions,
+    float* __restrict__ outNormals,
+    int32_t gridN,
+    int32_t face,
+    float uMin,
+    float vMin,
+    float uMax,
+    float vMax,
+    float planetRadius,
+    int32_t biomeCode,
+    uint32_t seed,
+    float skirtDepth,
+    float liftBias) noexcept {
+  if (!outPositions || !outNormals ||
+      gridN < 2 || gridN > 128 ||
+      face < 0 || face > 5 ||
+      !is_finite_f(planetRadius) || !(planetRadius > 0.0f) ||
+      !is_finite_f(uMin) || !is_finite_f(vMin) ||
+      !is_finite_f(uMax) || !is_finite_f(vMax) ||
+      !(uMax > uMin) || !(vMax > vMin) ||
+      !is_finite_f(skirtDepth) || !is_finite_f(liftBias)) {
+    return;
+  }
+
+  const int32_t vertsPerSide = gridN + 3;
+  const double uMinD = static_cast<double>(uMin);
+  const double vMinD = static_cast<double>(vMin);
+  const double uMaxD = static_cast<double>(uMax);
+  const double vMaxD = static_cast<double>(vMax);
+  const double uSpan = uMaxD - uMinD;
+  const double vSpan = vMaxD - vMinD;
+  const double invGridN = 1.0 / static_cast<double>(gridN);
+  const double du = uSpan * invGridN;
+  const double dv = vSpan * invGridN;
+  const double radiusD = static_cast<double>(planetRadius);
+  const double liftD = static_cast<double>(liftBias);
+  const double skirtD = skirtDepth > 0.0f ? static_cast<double>(skirtDepth) : 0.0;
+
+  auto writeVec3 = [](float* dst, int32_t vIndex, float x, float y, float z) noexcept {
+    const int32_t base = vIndex * 3;
+    dst[base] = x;
+    dst[base + 1] = y;
+    dst[base + 2] = z;
+  };
+
+  // Pass 1: evaluate all interior/edge vertices [1..gridN+1] x [1..gridN+1] and project their
+  // matching anti-crack skirt vertices on row/col 0 and gridN+2 radially inward by skirtDepth.
+  for (int32_t row = 1; row <= gridN + 1; ++row) {
+    const double v = (row == 1)
+        ? vMinD
+        : ((row == gridN + 1) ? vMaxD : (vMinD + static_cast<double>(row - 1) * dv));
+    const int32_t rowOffset = row * vertsPerSide;
+
+    for (int32_t col = 1; col <= gridN + 1; ++col) {
+      const double u = (col == 1)
+          ? uMinD
+          : ((col == gridN + 1) ? uMaxD : (uMinD + static_cast<double>(col - 1) * du));
+
+      double dirX = 0.0;
+      double dirY = 0.0;
+      double dirZ = 0.0;
+      cube_face_to_unit_sphere(face, u, v, dirX, dirY, dirZ);
+
+      const double surfaceR = radiusD + exoplanet_relief_d(radiusD, biomeCode, seed, dirX, dirY, dirZ);
+      const double mainR = surfaceR + liftD;
+      const float px = static_cast<float>(dirX * mainR);
+      const float py = static_cast<float>(dirY * mainR);
+      const float pz = static_cast<float>(dirZ * mainR);
+      writeVec3(outPositions, rowOffset + col, px, py, pz);
+
+      const bool isLeft = (col == 1);
+      const bool isRight = (col == gridN + 1);
+      const bool isBottom = (row == 1);
+      const bool isTop = (row == gridN + 1);
+      if (isLeft || isRight || isBottom || isTop) {
+        const double skirtR = (mainR - skirtD) > 1.0 ? (mainR - skirtD) : 1.0;
+        const float sx = static_cast<float>(dirX * skirtR);
+        const float sy = static_cast<float>(dirY * skirtR);
+        const float sz = static_cast<float>(dirZ * skirtR);
+        if (isLeft) {
+          writeVec3(outPositions, rowOffset, sx, sy, sz);
+        }
+        if (isRight) {
+          writeVec3(outPositions, rowOffset + (gridN + 2), sx, sy, sz);
+        }
+        if (isBottom) {
+          writeVec3(outPositions, col, sx, sy, sz);
+        }
+        if (isTop) {
+          writeVec3(outPositions, (gridN + 2) * vertsPerSide + col, sx, sy, sz);
+        }
+        if (isLeft && isBottom) {
+          writeVec3(outPositions, 0, sx, sy, sz);
+        }
+        if (isRight && isBottom) {
+          writeVec3(outPositions, gridN + 2, sx, sy, sz);
+        }
+        if (isLeft && isTop) {
+          writeVec3(outPositions, (gridN + 2) * vertsPerSide, sx, sy, sz);
+        }
+        if (isRight && isTop) {
+          writeVec3(outPositions, (gridN + 2) * vertsPerSide + (gridN + 2), sx, sy, sz);
+        }
+      }
+    }
+  }
+
+  // Pass 2: smooth central-difference outward unit normals for interior/edge vertices
+  // (using analytic exterior neighbor sampling on node borders for seamless stitching)
+  // and copy edge normals onto adjacent skirt vertices.
+  for (int32_t row = 1; row <= gridN + 1; ++row) {
+    const double v = (row == 1)
+        ? vMinD
+        : ((row == gridN + 1) ? vMaxD : (vMinD + static_cast<double>(row - 1) * dv));
+    const int32_t rowOffset = row * vertsPerSide;
+
+    for (int32_t col = 1; col <= gridN + 1; ++col) {
+      const double u = (col == 1)
+          ? uMinD
+          : ((col == gridN + 1) ? uMaxD : (uMinD + static_cast<double>(col - 1) * du));
+
+      double lx = 0.0, ly = 0.0, lz = 0.0;
+      if (col > 1) {
+        const int32_t lIdx = (rowOffset + col - 1) * 3;
+        lx = static_cast<double>(outPositions[lIdx]);
+        ly = static_cast<double>(outPositions[lIdx + 1]);
+        lz = static_cast<double>(outPositions[lIdx + 2]);
+      } else {
+        sample_spherical_surface_point(face, uMinD - du, v, radiusD, biomeCode, seed, liftD, lx, ly, lz);
+      }
+
+      double rx = 0.0, ry = 0.0, rz = 0.0;
+      if (col < gridN + 1) {
+        const int32_t rIdx = (rowOffset + col + 1) * 3;
+        rx = static_cast<double>(outPositions[rIdx]);
+        ry = static_cast<double>(outPositions[rIdx + 1]);
+        rz = static_cast<double>(outPositions[rIdx + 2]);
+      } else {
+        sample_spherical_surface_point(face, uMaxD + du, v, radiusD, biomeCode, seed, liftD, rx, ry, rz);
+      }
+
+      double dx = 0.0, dy = 0.0, dz = 0.0;
+      if (row > 1) {
+        const int32_t dIdx = ((row - 1) * vertsPerSide + col) * 3;
+        dx = static_cast<double>(outPositions[dIdx]);
+        dy = static_cast<double>(outPositions[dIdx + 1]);
+        dz = static_cast<double>(outPositions[dIdx + 2]);
+      } else {
+        sample_spherical_surface_point(face, u, vMinD - dv, radiusD, biomeCode, seed, liftD, dx, dy, dz);
+      }
+
+      double ux = 0.0, uy = 0.0, uz = 0.0;
+      if (row < gridN + 1) {
+        const int32_t uIdx = ((row + 1) * vertsPerSide + col) * 3;
+        ux = static_cast<double>(outPositions[uIdx]);
+        uy = static_cast<double>(outPositions[uIdx + 1]);
+        uz = static_cast<double>(outPositions[uIdx + 2]);
+      } else {
+        sample_spherical_surface_point(face, u, vMaxD + dv, radiusD, biomeCode, seed, liftD, ux, uy, uz);
+      }
+
+      const double tUx = rx - lx;
+      const double tUy = ry - ly;
+      const double tUz = rz - lz;
+
+      const double tVx = ux - dx;
+      const double tVy = uy - dy;
+      const double tVz = uz - dz;
+
+      double dirX = 0.0;
+      double dirY = 0.0;
+      double dirZ = 0.0;
+      cube_face_to_unit_sphere(face, u, v, dirX, dirY, dirZ);
+
+      // Right-handed basis guarantees cross(tU, tV) aligns with +outwardNormal.
+      double nx = tUy * tVz - tUz * tVy;
+      double ny = tUz * tVx - tUx * tVz;
+      double nz = tUx * tVy - tUy * tVx;
+      const double lenSq = nx * nx + ny * ny + nz * nz;
+
+      if (lenSq > 1e-18) {
+        const double invLen = 1.0 / __builtin_sqrt(lenSq);
+        nx *= invLen;
+        ny *= invLen;
+        nz *= invLen;
+        double dotOut = nx * dirX + ny * dirY + nz * dirZ;
+        if (dotOut < 0.0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+          dotOut = -dotOut;
+        }
+        if (dotOut <= 1e-6) {
+          nx += dirX * 0.05;
+          ny += dirY * 0.05;
+          nz += dirZ * 0.05;
+          const double rInv = 1.0 / __builtin_sqrt(nx * nx + ny * ny + nz * nz);
+          nx *= rInv;
+          ny *= rInv;
+          nz *= rInv;
+        }
+      } else {
+        nx = dirX;
+        ny = dirY;
+        nz = dirZ;
+      }
+
+      const float fnx = static_cast<float>(nx);
+      const float fny = static_cast<float>(ny);
+      const float fnz = static_cast<float>(nz);
+      writeVec3(outNormals, rowOffset + col, fnx, fny, fnz);
+
+      const bool isLeft = (col == 1);
+      const bool isRight = (col == gridN + 1);
+      const bool isBottom = (row == 1);
+      const bool isTop = (row == gridN + 1);
+      if (isLeft) {
+        writeVec3(outNormals, rowOffset, fnx, fny, fnz);
+      }
+      if (isRight) {
+        writeVec3(outNormals, rowOffset + (gridN + 2), fnx, fny, fnz);
+      }
+      if (isBottom) {
+        writeVec3(outNormals, col, fnx, fny, fnz);
+      }
+      if (isTop) {
+        writeVec3(outNormals, (gridN + 2) * vertsPerSide + col, fnx, fny, fnz);
+      }
+      if (isLeft && isBottom) {
+        writeVec3(outNormals, 0, fnx, fny, fnz);
+      }
+      if (isRight && isBottom) {
+        writeVec3(outNormals, gridN + 2, fnx, fny, fnz);
+      }
+      if (isLeft && isTop) {
+        writeVec3(outNormals, (gridN + 2) * vertsPerSide, fnx, fny, fnz);
+      }
+      if (isRight && isTop) {
+        writeVec3(outNormals, (gridN + 2) * vertsPerSide + (gridN + 2), fnx, fny, fnz);
+      }
+    }
   }
 }
 

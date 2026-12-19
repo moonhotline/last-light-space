@@ -25,6 +25,10 @@ import {
   planetTexture,
 } from "./celestial-visuals";
 import { LocalTerrainPatch } from "./local-terrain-patch";
+import {
+  SphericalCdlodRenderer,
+  type SphericalCdlodGenerator,
+} from "./spherical-cdlod-renderer";
 import { celestialFlightFrame } from "../shared/celestial-flight";
 import { exoplanetRelief } from "../shared/cosmos-genesis";
 import { HOME_GLOBE_ID, HOME_PLANET_SPHERE, homeSphereRadiusAt } from "../shared/home-planet";
@@ -398,6 +402,7 @@ export class InterplanetarySystem {
   private renderedCosmosSeed = getActiveCosmosSeed();
   private elapsedTime = 0;
   readonly localTerrainPatch: LocalTerrainPatch;
+  readonly sphericalCdlod: SphericalCdlodRenderer;
 
   onModelLoaded?: () => void;
 
@@ -406,6 +411,7 @@ export class InterplanetarySystem {
     this.camera = camera;
     this.scene.add(this.systemGroup);
     this.localTerrainPatch = new LocalTerrainPatch(this.systemGroup);
+    this.sphericalCdlod = new SphericalCdlodRenderer(this.systemGroup);
     this.scene.add(this.mineralNodes);
     this.assetLibrary.visible = false;
     this.scene.add(this.assetLibrary);
@@ -440,14 +446,19 @@ export class InterplanetarySystem {
     this.renderedCosmosSeed = getActiveCosmosSeed();
   }
 
+  setComputeGenerator(generator: SphericalCdlodGenerator | null) {
+    this.sphericalCdlod.setGenerator(generator);
+  }
+
   /** Synchronize procedural exoplanet meshes when simulation seed changes. */
   syncCosmosSeed(seed: number) {
     const changed = syncCosmosSeed(seed);
     const activeSeed = getActiveCosmosSeed();
     if (!changed && this.renderedCosmosSeed === activeSeed) return;
 
-    // Detach local high-density patch before disposing outgoing procedural planet materials
+    // Detach local high-density patch & spherical CDLOD before disposing outgoing procedural planet materials
     this.localTerrainPatch.reset();
+    this.sphericalCdlod.reset();
 
     for (const [id, entry] of [...this.planets.entries()]) {
       if (!entry.body.procedural) continue;
@@ -854,13 +865,36 @@ export class InterplanetarySystem {
         }
       }
     }
-    // Update local high-density 2.5 m terrain patch beneath explorer on nearby procedural worlds
+    // Update local high-density 2.5 m terrain patch and orbital-to-surface spherical quadtree CDLOD
     const patchEntry =
       current?.procedural ? this.planets.get(current.id) : null;
     this.localTerrainPatch.update(
       shipPos,
       patchEntry?.body ?? null,
       (patchEntry?.surfaceMesh.material as THREE.Material | undefined) ?? null,
+      this.renderedCosmosSeed,
+    );
+
+    let cdlodEntry = patchEntry ?? null;
+    if (!cdlodEntry) {
+      let bestAlt = Infinity;
+      for (const entry of this.planets.values()) {
+        if (!entry.body.procedural) continue;
+        const dx = shipPos.x - entry.body.position.x;
+        const dy = shipPos.y - entry.body.position.y;
+        const dz = shipPos.z - entry.body.position.z;
+        const alt = Math.hypot(dx, dy, dz) - entry.body.radius;
+        const maxRange = Math.max(1200, entry.body.radius * 3.2);
+        if (alt <= maxRange && alt < bestAlt) {
+          bestAlt = alt;
+          cdlodEntry = entry;
+        }
+      }
+    }
+    this.sphericalCdlod.update(
+      shipPos,
+      cdlodEntry?.body ?? null,
+      (cdlodEntry?.surfaceMesh.material as THREE.Material | undefined) ?? null,
       this.renderedCosmosSeed,
     );
 
