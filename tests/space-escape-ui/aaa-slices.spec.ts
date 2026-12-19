@@ -87,6 +87,41 @@ test("Slices A-D E2E: Atmosphere Director, Houdini SDF roads/colonies, Opus audi
   expect(wasmBench.patchVertices).toBe(33 * 33);
   expect(wasmBench.erodedVolume).toBeGreaterThan(0);
 
+  // 6. Stage 2 (PR #65): Seamless orbit-to-surface spherical quadtree CDLOD driven by world_kernel.wasm
+  await page.evaluate(() => {
+    const ll = (window as any).__lastLight;
+    const view = ll.view();
+    const THREE_VEC = view.camera.position.constructor;
+    const exo = Object.values(ll.solarSystem).find((b: any) => b.procedural) as any;
+    view.cameraOverride = {
+      position: new THREE_VEC(exo.position.x, exo.position.y + exo.radius + 950, exo.position.z),
+      lookAt: new THREE_VEC(exo.position.x, exo.position.y, exo.position.z),
+    };
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__lastLight.cdlod.stats().active))
+    .toBe(true);
+
+  // Dive seamlessly down to 25m above the exoplanet crust and verify max quadtree subdivision
+  await page.evaluate(() => {
+    const ll = (window as any).__lastLight;
+    const view = ll.view();
+    const THREE_VEC = view.camera.position.constructor;
+    const exo = Object.values(ll.solarSystem).find((b: any) => b.procedural) as any;
+    view.cameraOverride = {
+      position: new THREE_VEC(exo.position.x, exo.position.y + exo.radius + 25, exo.position.z),
+      lookAt: new THREE_VEC(exo.position.x + 80, exo.position.y + exo.radius, exo.position.z + 80),
+    };
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__lastLight.cdlod.stats().visibleNodes), {
+      timeout: 15000,
+    })
+    .toBeGreaterThanOrEqual(4);
+  const cdlodStats = await page.evaluate(() => (window as any).__lastLight.cdlod.stats());
+  expect(cdlodStats.backend).toBe("cpp-wasm");
+  expect(cdlodStats.maxLevel).toBeGreaterThanOrEqual(4);
+
   // Verify snapshot still works with preserveDrawingBuffer: false
   const photo = await page.evaluate(() => (window as any).__lastLight.view().takeSnapshot());
   expect(typeof photo).toBe("string");

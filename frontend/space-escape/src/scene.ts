@@ -325,6 +325,7 @@ export class GameView {
       (kind, color) => this.muzzleFeedback(kind, color),
     );
     this.interplanetary = new InterplanetarySystem(this.scene, this.camera);
+    this.interplanetary.setComputeGenerator(this.computeClient);
     this.interplanetary.setShipReference(this.adventure.ship);
 
     const pg = new THREE.BufferGeometry();
@@ -1285,7 +1286,10 @@ export class GameView {
     if (s && typeof this.interplanetary.syncCosmosSeed === "function") {
       this.interplanetary.syncCosmosSeed(s.seed);
     }
-    this.interplanetary.step(dt, me || { x: 0, y: 0, z: 0 });
+    const interplanetaryFocus = this.cameraOverride
+      ? this.cameraOverride.position
+      : me || { x: 0, y: 0, z: 0 };
+    this.interplanetary.step(dt, interplanetaryFocus);
 
     const hpC = HOME_PLANET_SPHERE.center;
     const homeRadialDist = Math.hypot(

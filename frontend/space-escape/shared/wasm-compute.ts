@@ -1,14 +1,17 @@
 /**
  * Real C++20 WebAssembly SIMD128 Compute Kernel Bridge & Pure-TS Fallback (DOM-free SSOT).
  *
- * Exposes four high-throughput procedural planetary compute kernels:
- *  1. erodeHeightfield      - Droplet-based hydraulic erosion & water-flow accumulation
- *  2. generateCdlodPatch    - Multi-octave ridged FBM + Voronoi crater CDLOD terrain patch
- *  3. computeSdfField       - SIMD-vectorized exact signed distance field against circular obstacles
- *  4. stepWindCurlParticles - Divergence-free 3D trigonometric curl-noise wind advection
+ * Exposes five high-throughput procedural planetary compute kernels:
+ *  1. erodeHeightfield           - Droplet-based hydraulic erosion & water-flow accumulation
+ *  2. generateCdlodPatch         - Multi-octave ridged FBM + Voronoi crater CDLOD terrain patch
+ *  3. generateSphericalCdlodNode - Cube-sphere CDLOD node with exoplanetRelief parity & anti-crack skirts
+ *  4. computeSdfField            - SIMD-vectorized exact signed distance field against circular obstacles
+ *  5. stepWindCurlParticles      - Divergence-free 3D trigonometric curl-noise wind advection
  *
  * Strictly DOM-free so it runs identically in Web Workers, browsers, and Node tests.
  */
+
+import { exoplanetRelief } from "./cosmos-genesis";
 
 export type WasmComputeBackend = "cpp-wasm" | "ts-fallback";
 
@@ -25,6 +28,25 @@ export interface ErosionResult {
 }
 
 export interface CdlodPatchResult {
+  positions: Float32Array;
+  normals: Float32Array;
+}
+
+export interface SphericalCdlodNodeParams {
+  gridN: number;
+  face: 0 | 1 | 2 | 3 | 4 | 5;
+  uMin: number;
+  vMin: number;
+  uMax: number;
+  vMax: number;
+  planetRadius: number;
+  biomeCode: number;
+  seed: number;
+  skirtDepth: number;
+  liftBias?: number;
+}
+
+export interface SphericalCdlodNodeResult {
   positions: Float32Array;
   normals: Float32Array;
 }
@@ -46,6 +68,7 @@ export interface WasmComputeKernel {
     planetRadius: number,
     seed: number,
   ): CdlodPatchResult;
+  generateSphericalCdlodNode(params: SphericalCdlodNodeParams): SphericalCdlodNodeResult;
   computeSdfField(
     width: number,
     height: number,
@@ -87,6 +110,21 @@ interface WorldKernelExports {
     planetRadius: number,
     seed: number,
   ): void;
+  generate_spherical_cdlod_node(
+    outPositionsPtr: number,
+    outNormalsPtr: number,
+    gridN: number,
+    face: number,
+    uMin: number,
+    vMin: number,
+    uMax: number,
+    vMax: number,
+    planetRadius: number,
+    biomeCode: number,
+    seed: number,
+    skirtDepth: number,
+    liftBias: number,
+  ): void;
   compute_sdf_field(
     outSdfPtr: number,
     width: number,
@@ -120,6 +158,7 @@ function isValidKernelExports(raw: WebAssembly.Exports): raw is WebAssembly.Expo
     typeof raw.alloc_bytes === "function" &&
     typeof raw.erode_heightfield === "function" &&
     typeof raw.generate_cdlod_patch === "function" &&
+    typeof raw.generate_spherical_cdlod_node === "function" &&
     typeof raw.compute_sdf_field === "function" &&
     typeof raw.step_wind_curl_particles === "function"
   );
@@ -212,6 +251,64 @@ function createWasmBackedKernel(exportsObj: WorldKernelExports): WasmComputeKern
         seed >>> 0,
       );
 
+      const positions = new Float32Array(floatCount);
+      positions.set(new Float32Array(exportsObj.memory.buffer, posPtr, floatCount));
+
+      const normals = new Float32Array(floatCount);
+      normals.set(new Float32Array(exportsObj.memory.buffer, normPtr, floatCount));
+
+      return { positions, normals };
+    },
+
+    generateSphericalCdlodNode(params: SphericalCdlodNodeParams): SphericalCdlodNodeResult {
+      const safeN = Math.min(128, Math.max(2, params.gridN | 0));
+      const vertsPerSide = safeN + 3;
+      const floatCount = vertsPerSide * vertsPerSide * 3;
+      const face = params.face | 0;
+      const liftBias = params.liftBias ?? 0;
+
+      if (
+        face < 0 ||
+        face > 5 ||
+        !Number.isFinite(params.planetRadius) ||
+        !(params.planetRadius > 0) ||
+        !Number.isFinite(params.uMin) ||
+        !Number.isFinite(params.vMin) ||
+        !Number.isFinite(params.uMax) ||
+        !Number.isFinite(params.vMax) ||
+        !(params.uMax > params.uMin) ||
+        !(params.vMax > params.vMin) ||
+        !Number.isFinite(params.skirtDepth) ||
+        !Number.isFinite(liftBias)
+      ) {
+        return {
+          positions: new Float32Array(floatCount),
+          normals: new Float32Array(floatCount),
+        };
+      }
+
+      const byteLen = floatCount * 4;
+      exportsObj.reset_arena();
+      const posPtr = allocChecked(exportsObj, byteLen);
+      const normPtr = allocChecked(exportsObj, byteLen);
+
+      exportsObj.generate_spherical_cdlod_node(
+        posPtr,
+        normPtr,
+        safeN,
+        face,
+        params.uMin,
+        params.vMin,
+        params.uMax,
+        params.vMax,
+        params.planetRadius,
+        params.biomeCode | 0,
+        params.seed >>> 0,
+        params.skirtDepth,
+        liftBias,
+      );
+
+      // Re-acquire views after WASM execution in case arena growth detached earlier buffers.
       const positions = new Float32Array(floatCount);
       positions.set(new Float32Array(exportsObj.memory.buffer, posPtr, floatCount));
 
@@ -450,6 +547,73 @@ function wrapRangeTs(v: number, lo: number, hi: number, span: number): number {
   if (v > hi) return v - span;
   if (v < lo) return v + span;
   return v;
+}
+
+const BIOME_CODE_TO_NAME: ReadonlyArray<string> = [
+  "volcanic",
+  "arid_canyon",
+  "cryo_ice",
+  "oceanic",
+  "emerald_biosphere",
+  "verdant_meadow",
+  "ringed_giant",
+  "bioluminescent_jungle",
+  "crystalline_tundra",
+  "sulfuric_geyser",
+];
+
+function cubeFaceToUnitSphereTs(
+  face: number,
+  u: number,
+  v: number,
+  out: Float64Array,
+): void {
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  switch (face) {
+    case 0: // +X
+      cx = 1;
+      cy = v;
+      cz = -u;
+      break;
+    case 1: // -X
+      cx = -1;
+      cy = v;
+      cz = u;
+      break;
+    case 2: // +Y
+      cx = u;
+      cy = 1;
+      cz = -v;
+      break;
+    case 3: // -Y
+      cx = u;
+      cy = -1;
+      cz = v;
+      break;
+    case 4: // +Z
+      cx = u;
+      cy = v;
+      cz = 1;
+      break;
+    default: // 5: -Z
+      cx = -u;
+      cy = v;
+      cz = -1;
+      break;
+  }
+  const invLen = 1.0 / Math.sqrt(cx * cx + cy * cy + cz * cz);
+  out[0] = cx * invLen;
+  out[1] = cy * invLen;
+  out[2] = cz * invLen;
+}
+
+function writeVec3Ts(dst: Float32Array, vIndex: number, x: number, y: number, z: number): void {
+  const base = vIndex * 3;
+  dst[base] = x;
+  dst[base + 1] = y;
+  dst[base + 2] = z;
 }
 
 export function createTsFallbackComputeKernel(): WasmComputeKernel {
@@ -710,6 +874,212 @@ export function createTsFallbackComputeKernel(): WasmComputeKernel {
           normals[vIdx] = nx * invLen;
           normals[vIdx + 1] = ny * invLen;
           normals[vIdx + 2] = nz * invLen;
+        }
+      }
+
+      return { positions, normals };
+    },
+
+    generateSphericalCdlodNode(params: SphericalCdlodNodeParams): SphericalCdlodNodeResult {
+      const safeN = Math.min(128, Math.max(2, params.gridN | 0));
+      const vertsPerSide = safeN + 3;
+      const floatCount = vertsPerSide * vertsPerSide * 3;
+      const positions = new Float32Array(floatCount);
+      const normals = new Float32Array(floatCount);
+      const face = params.face | 0;
+      const liftBias = params.liftBias ?? 0;
+
+      if (
+        face < 0 ||
+        face > 5 ||
+        !Number.isFinite(params.planetRadius) ||
+        !(params.planetRadius > 0) ||
+        !Number.isFinite(params.uMin) ||
+        !Number.isFinite(params.vMin) ||
+        !Number.isFinite(params.uMax) ||
+        !Number.isFinite(params.vMax) ||
+        !(params.uMax > params.uMin) ||
+        !(params.vMax > params.vMin) ||
+        !Number.isFinite(params.skirtDepth) ||
+        !Number.isFinite(liftBias)
+      ) {
+        return { positions, normals };
+      }
+
+      const biomeIdx = params.biomeCode | 0;
+      const body = {
+        radius: params.planetRadius,
+        biome: biomeIdx >= 0 && biomeIdx < BIOME_CODE_TO_NAME.length ? BIOME_CODE_TO_NAME[biomeIdx] : undefined,
+        seed: params.seed >>> 0,
+        procedural: true,
+      };
+
+      const uMin = params.uMin;
+      const vMin = params.vMin;
+      const uMax = params.uMax;
+      const vMax = params.vMax;
+      const du = (uMax - uMin) / safeN;
+      const dv = (vMax - vMin) / safeN;
+      const skirtDepth = params.skirtDepth > 0 ? params.skirtDepth : 0;
+      const dir = new Float64Array(3);
+      const samplePt = new Float64Array(3);
+
+      const sampleSurface = (u: number, v: number, out: Float64Array): void => {
+        cubeFaceToUnitSphereTs(face, u, v, dir);
+        const surfaceR = params.planetRadius + exoplanetRelief(body, dir[0], dir[1], dir[2]);
+        const finalR = surfaceR + liftBias;
+        out[0] = dir[0] * finalR;
+        out[1] = dir[1] * finalR;
+        out[2] = dir[2] * finalR;
+      };
+
+      // Pass 1: positions for interior/edge vertices [1..safeN+1] and radially recessed skirt vertices.
+      for (let row = 1; row <= safeN + 1; row++) {
+        const v = row === 1 ? vMin : row === safeN + 1 ? vMax : vMin + (row - 1) * dv;
+        const rowOffset = row * vertsPerSide;
+        for (let col = 1; col <= safeN + 1; col++) {
+          const u = col === 1 ? uMin : col === safeN + 1 ? uMax : uMin + (col - 1) * du;
+          cubeFaceToUnitSphereTs(face, u, v, dir);
+          const surfaceR = params.planetRadius + exoplanetRelief(body, dir[0], dir[1], dir[2]);
+          const mainR = surfaceR + liftBias;
+          writeVec3Ts(positions, rowOffset + col, dir[0] * mainR, dir[1] * mainR, dir[2] * mainR);
+
+          const isLeft = col === 1;
+          const isRight = col === safeN + 1;
+          const isBottom = row === 1;
+          const isTop = row === safeN + 1;
+          if (isLeft || isRight || isBottom || isTop) {
+            const skirtR = Math.max(1.0, mainR - skirtDepth);
+            const sx = dir[0] * skirtR;
+            const sy = dir[1] * skirtR;
+            const sz = dir[2] * skirtR;
+            if (isLeft) writeVec3Ts(positions, rowOffset, sx, sy, sz);
+            if (isRight) writeVec3Ts(positions, rowOffset + safeN + 2, sx, sy, sz);
+            if (isBottom) writeVec3Ts(positions, col, sx, sy, sz);
+            if (isTop) writeVec3Ts(positions, (safeN + 2) * vertsPerSide + col, sx, sy, sz);
+            if (isLeft && isBottom) writeVec3Ts(positions, 0, sx, sy, sz);
+            if (isRight && isBottom) writeVec3Ts(positions, safeN + 2, sx, sy, sz);
+            if (isLeft && isTop) writeVec3Ts(positions, (safeN + 2) * vertsPerSide, sx, sy, sz);
+            if (isRight && isTop) writeVec3Ts(positions, (safeN + 2) * vertsPerSide + safeN + 2, sx, sy, sz);
+          }
+        }
+      }
+
+      // Pass 2: smooth central-difference outward normals + copy edge normals to skirt vertices.
+      for (let row = 1; row <= safeN + 1; row++) {
+        const v = row === 1 ? vMin : row === safeN + 1 ? vMax : vMin + (row - 1) * dv;
+        const rowOffset = row * vertsPerSide;
+        for (let col = 1; col <= safeN + 1; col++) {
+          const u = col === 1 ? uMin : col === safeN + 1 ? uMax : uMin + (col - 1) * du;
+
+          let lx: number, ly: number, lz: number;
+          if (col > 1) {
+            const lIdx = (rowOffset + col - 1) * 3;
+            lx = positions[lIdx];
+            ly = positions[lIdx + 1];
+            lz = positions[lIdx + 2];
+          } else {
+            sampleSurface(uMin - du, v, samplePt);
+            lx = samplePt[0];
+            ly = samplePt[1];
+            lz = samplePt[2];
+          }
+
+          let rx: number, ry: number, rz: number;
+          if (col < safeN + 1) {
+            const rIdx = (rowOffset + col + 1) * 3;
+            rx = positions[rIdx];
+            ry = positions[rIdx + 1];
+            rz = positions[rIdx + 2];
+          } else {
+            sampleSurface(uMax + du, v, samplePt);
+            rx = samplePt[0];
+            ry = samplePt[1];
+            rz = samplePt[2];
+          }
+
+          let dx: number, dy: number, dz: number;
+          if (row > 1) {
+            const dIdx = ((row - 1) * vertsPerSide + col) * 3;
+            dx = positions[dIdx];
+            dy = positions[dIdx + 1];
+            dz = positions[dIdx + 2];
+          } else {
+            sampleSurface(u, vMin - dv, samplePt);
+            dx = samplePt[0];
+            dy = samplePt[1];
+            dz = samplePt[2];
+          }
+
+          let ux: number, uy: number, uz: number;
+          if (row < safeN + 1) {
+            const uIdx = ((row + 1) * vertsPerSide + col) * 3;
+            ux = positions[uIdx];
+            uy = positions[uIdx + 1];
+            uz = positions[uIdx + 2];
+          } else {
+            sampleSurface(u, vMax + dv, samplePt);
+            ux = samplePt[0];
+            uy = samplePt[1];
+            uz = samplePt[2];
+          }
+
+          const tUx = rx - lx;
+          const tUy = ry - ly;
+          const tUz = rz - lz;
+
+          const tVx = ux - dx;
+          const tVy = uy - dy;
+          const tVz = uz - dz;
+
+          cubeFaceToUnitSphereTs(face, u, v, dir);
+
+          let nx = tUy * tVz - tUz * tVy;
+          let ny = tUz * tVx - tUx * tVz;
+          let nz = tUx * tVy - tUy * tVx;
+          const lenSq = nx * nx + ny * ny + nz * nz;
+
+          if (lenSq > 1e-18) {
+            const invLen = 1.0 / Math.sqrt(lenSq);
+            nx *= invLen;
+            ny *= invLen;
+            nz *= invLen;
+            let dotOut = nx * dir[0] + ny * dir[1] + nz * dir[2];
+            if (dotOut < 0) {
+              nx = -nx;
+              ny = -ny;
+              nz = -nz;
+              dotOut = -dotOut;
+            }
+            if (dotOut <= 1e-6) {
+              nx += dir[0] * 0.05;
+              ny += dir[1] * 0.05;
+              nz += dir[2] * 0.05;
+              const rInv = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+              nx *= rInv;
+              ny *= rInv;
+              nz *= rInv;
+            }
+          } else {
+            nx = dir[0];
+            ny = dir[1];
+            nz = dir[2];
+          }
+
+          writeVec3Ts(normals, rowOffset + col, nx, ny, nz);
+
+          const isLeft = col === 1;
+          const isRight = col === safeN + 1;
+          const isBottom = row === 1;
+          const isTop = row === safeN + 1;
+          if (isLeft) writeVec3Ts(normals, rowOffset, nx, ny, nz);
+          if (isRight) writeVec3Ts(normals, rowOffset + safeN + 2, nx, ny, nz);
+          if (isBottom) writeVec3Ts(normals, col, nx, ny, nz);
+          if (isTop) writeVec3Ts(normals, (safeN + 2) * vertsPerSide + col, nx, ny, nz);
+          if (isLeft && isBottom) writeVec3Ts(normals, 0, nx, ny, nz);
+          if (isRight && isBottom) writeVec3Ts(normals, safeN + 2, nx, ny, nz);
+          if (isLeft && isTop) writeVec3Ts(normals, (safeN + 2) * vertsPerSide, nx, ny, nz);
+          if (isRight && isTop) writeVec3Ts(normals, (safeN + 2) * vertsPerSide + safeN + 2, nx, ny, nz);
         }
       }
 

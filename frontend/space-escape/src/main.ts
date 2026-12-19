@@ -1249,6 +1249,9 @@ Object.assign(window, {
       plantColony: (x?: number, z?: number) => view.plantFloraColony(x, z),
     },
     wasmBenchmark: () => view.runWasmTerrainBenchmark(),
+    cdlod: {
+      stats: () => view.interplanetary.sphericalCdlod.getStats(),
+    },
     rendering: () => ({
       frames: view.frames,
       fps: Math.round(fps),

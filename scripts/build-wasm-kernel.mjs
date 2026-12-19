@@ -30,6 +30,7 @@ const REQUIRED_EXPORTS = [
   "alloc_bytes",
   "erode_heightfield",
   "generate_cdlod_patch",
+  "generate_spherical_cdlod_node",
   "compute_sdf_field",
   "step_wind_curl_particles",
 ];
