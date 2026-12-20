@@ -58,17 +58,20 @@
     </header>
     <main id="overlay" class="overlay">
       <section id="landing" class="sheet landing-sheet" aria-label="游戏主界面">
-        <div class="title-lockup">
-          <h1>LAST LIGHT<span>余 晖</span></h1>
+        <header class="title-lockup">
+          <div class="title-meta" aria-hidden="true">
+            <span class="title-index">KEPLER / 07</span>
+            <span class="title-rule"></span>
+            <span class="title-sub">余 晖</span>
+          </div>
+          <h1>LAST LIGHT</h1>
           <p class="mission-title">修复游隼号，穿越星环余晖。</p>
-        </div>
+        </header>
+
         <div class="entry-form">
           <div class="mode" role="tablist" aria-label="游戏模式">
-            <button role="tab" id="practiceTab" aria-selected="true">
-              独自探索</button
-            ><button role="tab" id="coopTab" aria-selected="false">
-              合作远征
-            </button>
+            <button role="tab" id="practiceTab" aria-selected="true">独自探索</button
+            ><button role="tab" id="coopTab" aria-selected="false">合作远征</button>
           </div>
           <div class="entry-fields">
             <label class="field callsign-field"
@@ -117,6 +120,11 @@
           <p id="entryStatus" role="status">正在载入地形与星空…</p>
         </div>
       </section>
+      <nav class="title-shots" aria-label="星际机位">
+        <button type="button" class="shot-btn active" data-shot="pad-horizon" aria-pressed="true">01 停机坪</button>
+        <button type="button" class="shot-btn" data-shot="orbital-gate" aria-pressed="false">02 北星门</button>
+        <button type="button" class="shot-btn" data-shot="rift-citadel" aria-pressed="false">03 熔岩谷</button>
+      </nav>
       <section id="lobby" class="sheet compact" hidden>
         <p class="overline">CREW MANIFEST / 远征队</p>
         <h2>等待一起出发的人</h2>

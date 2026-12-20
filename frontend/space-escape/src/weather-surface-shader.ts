@@ -82,6 +82,44 @@ vec2 wsRainRipples( vec2 xz, float t ) {
   vec2 dir = r > 1e-4 ? f / r : vec2( 0.0 );
   return dir * ring * smoothstep( 0.48, 0.08, r );
 }
+
+float wsFbm2( vec2 p ) {
+  float v = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2( 0.8, 0.6, -0.6, 0.8 );
+  for ( int i = 0; i < 4; i++ ) {
+    v += amp * wsNoise2( p );
+    p = rot * p * 2.04 + vec2( 17.3, 9.2 );
+    amp *= 0.5;
+  }
+  return v;
+}
+
+// Sharp tectonic Voronoi crack distance (0.0 on plate seam, 1.0 inside cooled basalt plate)
+float wsVoronoiCrack( vec2 p ) {
+  vec2 n = floor( p );
+  vec2 f = fract( p );
+  float md1 = 8.0;
+  float md2 = 8.0;
+  for ( int j = -1; j <= 1; j++ ) {
+    for ( int i = -1; i <= 1; i++ ) {
+      vec2 g = vec2( float( i ), float( j ) );
+      vec2 o = vec2(
+        wsHash21( n + g ),
+        wsHash21( n + g + vec2( 31.7, 17.3 ) )
+      );
+      vec2 r = g + o - f;
+      float d = dot( r, r );
+      if ( d < md1 ) {
+        md2 = md1;
+        md1 = d;
+      } else if ( d < md2 ) {
+        md2 = d;
+      }
+    }
+  }
+  return sqrt( max( 0.0, md2 ) ) - sqrt( max( 0.0, md1 ) );
+}
 `;
 
 const VERTEX_WORLD_POS_CHUNK = /* glsl */ `
@@ -103,7 +141,18 @@ vWeatherWorldNormal = normalize( mat3( modelMatrix ) * wsWeatherNormObj );
 
 function buildColorFragmentChunk(hasRift: boolean): string {
   const riftSuppress = hasRift
-    ? "wsSnowMask *= 1.0 - smoothstep( 0.04, 0.25, vRiftGlow );"
+    ? `
+float wsRiftBasalt = smoothstep( 0.05, 0.32, vRiftGlow ) * smoothstep( 0.45, 0.78, wsN.y );
+wsSnowMask *= 1.0 - smoothstep( 0.03, 0.22, vRiftGlow + ( wsTriDetail - 0.5 ) * 0.14 );
+`
+    : "float wsRiftBasalt = 0.0;";
+  const riftBasaltTint = hasRift
+    ? `
+if ( wsRiftBasalt > 0.01 ) {
+  vec3 basaltCrust = mix( vec3( 0.035, 0.04, 0.048 ), vec3( 0.095, 0.098, 0.11 ), wsTriDetail );
+  diffuseColor.rgb = mix( diffuseColor.rgb, basaltCrust, wsRiftBasalt * 0.94 );
+}
+`
     : "";
 
   return /* glsl */ `
@@ -143,6 +192,7 @@ vec3 wsSunNorm = length( uSunDir ) > 1e-4 ? normalize( uSunDir ) : vec3( 0.0, 1.
 float wsSunGlint = max( 0.0, dot( wsN, wsSunNorm ) );
 float wsSparkle = step( 0.965, wsSparkleSeed ) * wsSnowMask * ( 0.35 + 0.65 * wsSunGlint ) * ( 1.0 - clamp( uNightFactor, 0.0, 1.0 ) * 0.65 );
 diffuseColor.rgb = mix( diffuseColor.rgb, wsSnowAlbedo + vec3( wsSparkle * 0.28 ), wsSnowMask * 0.92 );
+${riftBasaltTint}
 `;
 }
 
@@ -151,6 +201,7 @@ const ROUGHNESS_FRAGMENT_CHUNK = /* glsl */ `
 float wsWetRough = mix( roughnessFactor, 0.08, wsPuddleMask );
 wsWetRough = mix( wsWetRough, min( wsWetRough, 0.36 ), wsWet * ( 1.0 - wsPuddleMask ) * 0.65 );
 roughnessFactor = mix( wsWetRough, 0.58, wsSnowMask );
+roughnessFactor = mix( roughnessFactor, mix( 0.32, 0.72, wsTriDetail ), wsRiftBasalt * 0.85 );
 `;
 
 const NORMAL_RIPPLE_FRAGMENT_CHUNK = /* glsl */ `
@@ -167,10 +218,41 @@ if ( wsRippleAmt > 0.02 ) {
 
 const RIFT_EMISSIVE_FRAGMENT_CHUNK = /* glsl */ `
 #include <emissivemap_fragment>
-if ( vRiftGlow > 0.02 ) {
-  float pulse = 0.85 + 0.15 * sin( uRiftTime * 1.9 + vRiftGlow * 6.0 );
-  vec3 lavaEmit = mix( vec3( 1.0, 0.26, 0.04 ), vec3( 1.0, 0.72, 0.24 ), clamp( vRiftGlow, 0.0, 1.0 ) );
-  totalEmissiveRadiance += lavaEmit * vRiftGlow * pulse * 2.3;
+if ( vRiftGlow > 0.04 ) {
+  float slopeGate = smoothstep( 0.52, 0.84, wsN.y );
+  float heatZone = smoothstep( 0.06, 0.62, vRiftGlow ) * slopeGate;
+  if ( heatZone > 0.01 ) {
+    // Domain-warped tectonic magma flow across cooled pahoehoe basalt plates
+    vec2 lavaUv = vWeatherWorldPos.xz * 0.14;
+    vec2 flowDrift = vec2( uRiftTime * 0.085, -uRiftTime * 0.055 );
+    vec2 warp = vec2(
+      wsFbm2( lavaUv * 0.85 + flowDrift ),
+      wsFbm2( lavaUv * 0.85 - flowDrift * 0.7 + vec2( 5.2, 1.3 ) )
+    );
+    vec2 warpedUv = lavaUv + ( warp - 0.5 ) * 1.45;
+
+    // Crisp Voronoi basalt plate seams + secondary micro-fissures (prevents blurry vertex glow)
+    float majorSeam = wsVoronoiCrack( warpedUv * 1.15 );
+    float minorSeam = wsVoronoiCrack( warpedUv * 2.85 + vec2( 11.4, -6.2 ) );
+    float veinMask = 1.0 - smoothstep( 0.02, 0.16 + heatZone * 0.14, majorSeam );
+    float hairlineMask = ( 1.0 - smoothstep( 0.01, 0.08, minorSeam ) ) * 0.55;
+    float convection = wsFbm2( warpedUv * 2.2 - flowDrift * 1.8 );
+    float moltenRiver = smoothstep( 0.56 - heatZone * 0.24, 0.84, convection ) * heatZone * 0.75;
+
+    float magmaHeat = clamp( max( veinMask, max( hairlineMask, moltenRiver ) ) * heatZone, 0.0, 1.0 );
+    float pulse = 0.88 + 0.12 * sin( uRiftTime * 1.65 + warp.x * 6.283 );
+
+    // Physical blackbody thermal gradient: deep crimson -> molten orange -> amber core (keeps basalt crisp under bloom)
+    vec3 cDark = vec3( 0.28, 0.015, 0.002 );
+    vec3 cOrange = vec3( 1.08, 0.16, 0.01 );
+    vec3 cGold = vec3( 1.52, 0.56, 0.06 );
+    vec3 cCore = vec3( 1.82, 1.12, 0.34 );
+    vec3 lavaEmit = mix( cDark, cOrange, smoothstep( 0.10, 0.46, magmaHeat ) );
+    lavaEmit = mix( lavaEmit, cGold, smoothstep( 0.46, 0.78, magmaHeat ) );
+    lavaEmit = mix( lavaEmit, cCore, smoothstep( 0.78, 0.99, magmaHeat ) );
+
+    totalEmissiveRadiance += lavaEmit * smoothstep( 0.06, 0.96, magmaHeat ) * pulse * 1.15;
+  }
 }
 `;
 

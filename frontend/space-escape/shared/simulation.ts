@@ -1,4 +1,5 @@
 import { recallFighter } from "./fighter-recall";
+import { GameEventBus } from "./event-bus";
 import { nextPortalColor, type Portal, type PortalColor } from "./portals";
 import {
   createAdventure,
@@ -36,6 +37,7 @@ export class Simulation {
   physics = new MovementWorld();
   queues = new Map<string, Input[]>();
   latest = new Map<string, Input>();
+  readonly events = new GameEventBus();
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
   worldManifest: WorldGenManifest;
   s: Snapshot;
@@ -163,10 +165,13 @@ export class Simulation {
   emit(message: string) {
     this.s.event = message;
     this.s.eventId++;
+    this.events.emit("system:notice", { message, eventId: this.s.eventId });
   }
   start(id: string) {
     if (id !== this.s.host || this.s.phase !== "lobby") return false;
+    const from = this.s.phase;
     this.s.phase = "active";
+    this.events.emit("phase:changed", { from, to: "active" });
     this.emit("游隼号失去动力 · 调查刻石，回收坠船废料 · Tab 查看任务");
     return true;
   }
@@ -353,6 +358,11 @@ export class Simulation {
           p.combo = Math.min(12, p.combo + 1);
           p.comboUntil = s.time + 7;
           p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 34);
+          this.events.emit("crystal:collected", {
+            playerId: p.id,
+            total: p.crystals,
+            combo: p.combo,
+          });
         }
     }
     for (const b of s.beacons) {
@@ -374,6 +384,11 @@ export class Simulation {
             p.fuel = fuelCapacity(p.level);
           }
           this.emit(`${b.name} 已点亮 · ${BEACON_SITES[b.id].upgrade}`);
+          this.events.emit("beacon:activated", {
+            id: b.id,
+            name: b.name,
+            activeCount: s.beacons.filter((item) => item.active).length,
+          });
           if (b.id === 2) {
             s.completedAt = s.time;
             this.emit("星图已连接 · 修复游隼号，探索回声林地");
@@ -435,12 +450,17 @@ export class Simulation {
     this.s.discoveries = (this.s.discoveries ?? []).filter(
       (id) => !id.startsWith("exo_") && !id.startsWith("bio:exo_"),
     );
+    this.events.emit("world:seed_changed", {
+      seed: cleanSeed,
+      planetCount: this.worldManifest.proceduralBodies,
+    });
     return cleanSeed;
   }
   snapshot(): Snapshot {
     return structuredClone(this.s);
   }
   dispose() {
+    this.events.clear();
     this.physics.dispose();
   }
 }

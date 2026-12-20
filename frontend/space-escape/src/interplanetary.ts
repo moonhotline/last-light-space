@@ -196,7 +196,12 @@ export function computeChassisAlignment(
 }
 
 /** Smooth authoritative flight positions; terrain alignment is only for a resting hull. */
-export function updateShipTransform(model: THREE.Group, ship: RenderShip, dt: number) {
+export function updateShipTransform(
+  model: THREE.Group,
+  ship: RenderShip,
+  dt: number,
+  rotationDt?: number,
+) {
   const spawn = SPAWN_FLEET[ship.kind ?? "light_fighter"];
   const position = new THREE.Vector3(ship.x, ship.y, ship.z);
   const alignment = computeCelestialAlignment(position, ship.yaw, ship.bank, undefined, ship.pitch ?? 0);
@@ -220,9 +225,14 @@ export function updateShipTransform(model: THREE.Group, ship: RenderShip, dt: nu
   }
   const shipSpeed = Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0);
   const snapThreshold = Math.max(600, shipSpeed * (Number.isFinite(dt) ? dt : 0) * 4);
+  const quatDt = rotationDt ?? dt;
   if (dt === Infinity || model.position.distanceTo(position) > snapThreshold) {
     model.position.copy(position);
-    model.quaternion.copy(quaternion);
+    if (quatDt === Infinity || !Number.isFinite(quatDt)) {
+      model.quaternion.copy(quaternion);
+    } else {
+      model.quaternion.slerp(quaternion, 1 - Math.exp(-quatDt * 12));
+    }
   } else {
     if (!ship.grounded && Number.isFinite(dt)) {
       model.position.x += (ship.vx ?? 0) * dt;
@@ -230,7 +240,7 @@ export function updateShipTransform(model: THREE.Group, ship: RenderShip, dt: nu
       model.position.z += (ship.vz ?? 0) * dt;
     }
     model.position.lerp(position, 1 - Math.exp(-dt * 16));
-    model.quaternion.slerp(quaternion, 1 - Math.exp(-dt * 12));
+    model.quaternion.slerp(quaternion, 1 - Math.exp(-quatDt * 12));
   }
 }
 
@@ -536,6 +546,7 @@ export class InterplanetarySystem {
         metalness: 0.1,
         emissive: 0x0c4a6e,
         emissiveIntensity: 0.25,
+        fog: false,
       });
     } else if (id === "mercury") {
       mat = new THREE.MeshStandardMaterial({
@@ -544,6 +555,7 @@ export class InterplanetarySystem {
         metalness: 0.2,
         emissive: 0x475569,
         emissiveIntensity: 0.25,
+        fog: false,
       });
     } else if (id === "stylized") {
       mat = new THREE.MeshStandardMaterial({
@@ -552,26 +564,31 @@ export class InterplanetarySystem {
         metalness: 0.1,
         emissive: 0x065f46,
         emissiveIntensity: 0.3,
+        fog: false,
       });
     } else if (id === "venus") {
       mat = new THREE.MeshStandardMaterial({
         color: 0xd9a441, roughness: 0.52, metalness: 0.02,
         emissive: 0x8a4f16, emissiveIntensity: 0.18,
+        fog: false,
       });
     } else if (id === "mars") {
       mat = new THREE.MeshStandardMaterial({
         color: 0xb74f30, roughness: 0.94, metalness: 0.03,
         emissive: 0x4a160d, emissiveIntensity: 0.22,
+        fog: false,
       });
     } else if (id === "jupiter") {
       mat = new THREE.MeshStandardMaterial({
         color: 0xd8ac83, roughness: 0.7, metalness: 0,
         emissive: 0x6c3f2c, emissiveIntensity: 0.16,
+        fog: false,
       });
     } else if (id === "saturn") {
       mat = new THREE.MeshStandardMaterial({
         color: 0xdcca96, roughness: 0.62, metalness: 0,
         emissive: 0x725d2d, emissiveIntensity: 0.14,
+        fog: false,
       });
     } else {
       // Kepler home planet
@@ -583,7 +600,7 @@ export class InterplanetarySystem {
         emissiveIntensity: 0.32,
         transparent: id !== "kepler",
         opacity: id === "kepler" ? 1 : 0.38,
-        fog: id !== "kepler",
+        fog: false,
       });
     }
 
@@ -733,14 +750,19 @@ export class InterplanetarySystem {
       spawn.halfWidth, spawn.halfLength, spawn.clearance);
   }
 
-  setShipState(ship: RenderShip | null, dt = Infinity) {
+  setShipState(ship: RenderShip | null, dt = Infinity, rotationDt?: number) {
     const changed = this.activeShip !== (ship?.kind ?? "light_fighter");
     this.shipState = ship;
     this.activeShip = ship?.kind ?? "light_fighter";
     for (const [kind, model] of this.shipMeshes) {
       if (model === this.adventureShip) continue;
       if (ship && kind === this.activeShip) {
-        updateShipTransform(model, ship, changed ? Infinity : dt);
+        updateShipTransform(
+          model,
+          ship,
+          changed ? Infinity : dt,
+          changed ? Infinity : rotationDt,
+        );
       } else {
         this.parkShip(kind, model);
       }

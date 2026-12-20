@@ -59,6 +59,7 @@ import { DT, MAX_PLAYERS, type Input, type Player, type Snapshot } from "../shar
 import type { Simulation } from "../shared/simulation";
 import type { MovementWorld } from "../shared/physics";
 import type { PortalAction } from "../shared/portals";
+import type { TitleCameraShotId } from "../shared/event-bus";
 import { GameView, type Equipment } from "./scene";
 import {
   downloadAsset,
@@ -749,6 +750,22 @@ function frame(now: number) {
 
 $("practiceTab").onclick = () => chooseMode("practice");
 $("coopTab").onclick = () => chooseMode("coop");
+// Event-driven title screen camera director bindings
+const shotButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".shot-btn"));
+for (const btn of shotButtons) {
+  btn.onclick = () => {
+    const shot = btn.dataset.shot as TitleCameraShotId | undefined;
+    if (shot) view.setTitleCameraShot(shot);
+  };
+}
+view.events.on("camera:shot_changed", ({ shotId, label }) => {
+  for (const btn of shotButtons) {
+    const active = btn.dataset.shot === shotId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (panel === "landing") text("entryStatus", label);
+});
 $("randomizeSeed") &&
   ($("randomizeSeed").onclick = () => {
     const input = $("cosmosSeed") as HTMLInputElement | null;
@@ -1279,6 +1296,14 @@ Object.assign(window, {
     wasmBenchmark: () => view.runWasmTerrainBenchmark(),
     cdlod: {
       stats: () => view.interplanetary.sphericalCdlod.getStats(),
+    },
+    events: {
+      setTitleShot: (shot: TitleCameraShotId) => view.setTitleCameraShot(shot),
+      getTitleShot: () => view.titleCameraShot,
+      recent: (limit = 20) => ({
+        view: view.events.recent(limit),
+        sim: sim ? sim.events.recent(limit) : [],
+      }),
     },
     rendering: () => ({
       frames: view.frames,
