@@ -28,7 +28,8 @@ import {
 import { PLAYER_COLORS, type Snapshot, type Player } from "../shared/types";
 import type { MovementWorld } from "../shared/physics";
 import { PortalView } from "./portal-view";
-import { SPAWN_FLEET, SHIP_VFX_SPEED_REF } from "../shared/adventure-data";
+import { SPAWN_FLEET, SHIP_VFX_SPEED_REF, FIGHTER_POS } from "../shared/adventure-data";
+import { GameEventBus, type TitleCameraShotId } from "../shared/event-bus";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
 import { detailRifle } from "./equipment-detail";
@@ -103,6 +104,11 @@ export class GameView {
   moon = new THREE.Group();
   private flightPosition: THREE.Vector3 | null = null;
   private flightShipKind: string | null = null;
+  readonly events = new GameEventBus();
+  titleCameraShot: TitleCameraShotId = "pad-horizon";
+  private titleCamPos = new THREE.Vector3();
+  private titleCamTarget = new THREE.Vector3();
+  private titleCamInitialized = false;
   sun = new THREE.DirectionalLight(0xffe2b3, 3.1);
   hemiLight = new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.8);
   atmosphereState: AtmosphereDirectorState = { ...DEFAULT_ATMOSPHERE_DIRECTOR_STATE };
@@ -388,6 +394,17 @@ export class GameView {
       this.weatherSystem.lastWeather ?? undefined,
     );
     return { ...this.atmosphereState };
+  }
+
+  setTitleCameraShot(shot: TitleCameraShotId) {
+    if (this.titleCameraShot === shot) return;
+    this.titleCameraShot = shot;
+    const labels: Record<TitleCameraShotId, string> = {
+      "pad-horizon": "停机坪 · 双星地平线",
+      "orbital-gate": "北星门 · 轨道远眺",
+      "rift-citadel": "熔岩裂谷 · 地热深渊",
+    };
+    this.events.emit("camera:shot_changed", { shotId: shot, label: labels[shot] });
   }
 
   getAtmosphereState(): AtmosphereDirectorState {
@@ -963,30 +980,32 @@ export class GameView {
     physics?: MovementWorld | null,
     pilotFlight?: PilotFlightFlags,
   ) {
-    this.adventure.update(s, me, dt, t, pilotFlight);
-    this.interplanetary.setShipState(s?.adventure.ship || null, dt);
-
-    let cameraShip = s?.adventure.ship;
-    if (cameraShip && me && me.seat >= 0) {
-      const kind = cameraShip.kind ?? "light_fighter";
-      const shipSpeed = Math.hypot(cameraShip.vx ?? 0, cameraShip.vy ?? 0, cameraShip.vz ?? 0);
+    // Compute a single velocity-extrapolated authoritative target shared by both the ship hull
+    // and the chase camera so they never drift apart or double-smooth into stutter/ghosting.
+    let smoothedShip = s?.adventure.ship;
+    if (smoothedShip && me && me.seat >= 0) {
+      const kind = smoothedShip.kind ?? "light_fighter";
+      const shipSpeed = Math.hypot(smoothedShip.vx ?? 0, smoothedShip.vy ?? 0, smoothedShip.vz ?? 0);
       const snapThreshold = Math.max(600, shipSpeed * dt * 4);
+      const targetPos = v3(smoothedShip);
       if (
         !this.flightPosition ||
         this.flightShipKind !== kind ||
-        this.flightPosition.distanceTo(v3(cameraShip)) > snapThreshold
+        this.flightPosition.distanceTo(targetPos) > snapThreshold
       ) {
-        this.flightPosition = v3(cameraShip);
-      } else if (!cameraShip.grounded && Number.isFinite(dt)) {
-        // Velocity feed-forward prevents steady-state camera lag during hypersonic vacuum flight
-        this.flightPosition.x += (cameraShip.vx ?? 0) * dt;
-        this.flightPosition.y += (cameraShip.vy ?? 0) * dt;
-        this.flightPosition.z += (cameraShip.vz ?? 0) * dt;
+        this.flightPosition = targetPos;
+      } else if (!smoothedShip.grounded && Number.isFinite(dt)) {
+        // Pure velocity extrapolation toward target with gentle error correction eliminates 30Hz step jitter
+        this.flightPosition.x += (smoothedShip.vx ?? 0) * dt;
+        this.flightPosition.y += (smoothedShip.vy ?? 0) * dt;
+        this.flightPosition.z += (smoothedShip.vz ?? 0) * dt;
+        this.flightPosition.lerp(targetPos, 1 - Math.exp(-dt * 24));
+      } else {
+        this.flightPosition.lerp(targetPos, 1 - Math.exp(-dt * 24));
       }
       this.flightShipKind = kind;
-      this.flightPosition.lerp(v3(cameraShip), 1 - Math.exp(-dt * 16));
-      cameraShip = {
-        ...cameraShip,
+      smoothedShip = {
+        ...smoothedShip,
         x: this.flightPosition.x,
         y: this.flightPosition.y,
         z: this.flightPosition.z,
@@ -995,6 +1014,15 @@ export class GameView {
       this.flightPosition = null;
       this.flightShipKind = null;
     }
+
+    const renderSnapshot = s && smoothedShip && me && me.seat >= 0
+      ? { ...s, adventure: { ...s.adventure, ship: smoothedShip } }
+      : s;
+    const rotDt = me && me.seat >= 0 ? dt : undefined;
+    const posDt = me && me.seat >= 0 ? Infinity : dt;
+    this.adventure.update(renderSnapshot, me, dt, t, pilotFlight, posDt, rotDt);
+    this.interplanetary.setShipState(smoothedShip || null, posDt, rotDt);
+    const cameraShip = smoothedShip;
 
     this.toolModel.visible = !!me && !this.thirdPerson && me.seat < 0 && this.activeWeapon !== "none";
     this.rifleFill.visible = this.toolModel.visible && this.activeWeapon === "rifle";
@@ -1027,11 +1055,55 @@ export class GameView {
     const level = s?.beacons.filter((b) => b.active).length || 0;
 
     if (!me) {
-      this.camera.position.set(40, 130, 140);
-      this.camera.lookAt(0, 170, -400);
-      this.camera.fov = 62;
+      const padY = FIGHTER_POS.y;
+      let goalPos: THREE.Vector3;
+      let goalTarget: THREE.Vector3;
+      let goalFov = 58;
+      if (this.titleCameraShot === "orbital-gate") {
+        // High orbital vantage looking through the Ancient North Warp Gate toward Kepler & Saturn
+        goalPos = new THREE.Vector3(
+          -360 + Math.sin(t * 0.14) * 52,
+          3680 + Math.cos(t * 0.18) * 24,
+          -7540 + Math.sin(t * 0.1) * 35,
+        );
+        goalTarget = new THREE.Vector3(1650, 4180, -9150);
+        goalFov = 58;
+      } else if (this.titleCameraShot === "rift-citadel") {
+        // Elevated overlook directly framing the geothermal lava rift valley (-150, -210..-240)
+        // with Voronoi basalt cracks & magma veins beneath the ringed horizon
+        const rx = -112 + Math.sin(t * 0.12) * 8;
+        const rz = -126 + Math.cos(t * 0.1) * 6;
+        const ry = Math.max(132, groundAt(rx, rz) + 46) + Math.cos(t * 0.16) * 2.5;
+        goalPos = new THREE.Vector3(rx, ry, rz);
+        goalTarget = new THREE.Vector3(-156, 86, -245);
+        goalFov = 54;
+      } else {
+        // Default interstellar establishing shot: Fighter + Intergalactic Cruiser on launch pad
+        // framed beneath North Warp Gate, Kepler rings, Earth, and Saturn in twilight sky
+        const px = -12 + Math.sin(t * 0.11) * 2.8;
+        const pz = 382 + Math.cos(t * 0.09) * 2.2;
+        const py = Math.max(padY + 12, groundAt(px, pz) + 12) + Math.sin(t * 0.16) * 0.6;
+        goalPos = new THREE.Vector3(px, py, pz);
+        goalTarget = new THREE.Vector3(18, padY + 52, 120);
+        goalFov = 58;
+      }
+
+      if (!this.titleCamInitialized || this.titleCamPos.distanceTo(goalPos) > 900) {
+        this.titleCamPos.copy(goalPos);
+        this.titleCamTarget.copy(goalTarget);
+        this.titleCamInitialized = true;
+      } else {
+        const dampAlpha = 1 - Math.exp(-dt * 3.2);
+        this.titleCamPos.lerp(goalPos, dampAlpha);
+        this.titleCamTarget.lerp(goalTarget, dampAlpha);
+      }
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(this.titleCamPos);
+      this.camera.lookAt(this.titleCamTarget);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, goalFov, 5, dt);
       this.camera.updateProjectionMatrix();
     } else {
+      this.titleCamInitialized = false;
       if (this.lastMe !== me.id || me.crystals < this.lastCollected) {
         this.lastCollected = me.crystals;
         this.lastLanding = me.landingId;
@@ -1112,10 +1184,13 @@ export class GameView {
         const targetPitch =
           clamp(radialVelocity / 28, -0.3, 0.3) * 0.18 + (ship.pitch ?? 0) * 0.18;
 
-        const armSnapThreshold = Math.max(600, shipSpeed * dt * 4);
+        // Lock chase camera directly to the already-smoothed shipPos + damped local offset
+        // so camera and hull never oscillate out-of-phase (eliminates double-damping stutter & ghosting).
+        const idealOffset = idealCamPos.clone().sub(shipPos);
+        const focusOffset = idealFocus.clone().sub(shipPos);
         if (
           !this.flightSpringArm.initialized ||
-          this.flightSpringArm.position.distanceTo(idealCamPos) > armSnapThreshold
+          this.flightSpringArm.position.distanceTo(idealCamPos) > Math.max(600, shipSpeed * dt * 4)
         ) {
           this.flightSpringArm.focus.copy(idealFocus);
           this.flightSpringArm.position.copy(idealCamPos);
@@ -1123,20 +1198,12 @@ export class GameView {
           this.flightSpringArm.pitch = targetPitch;
           this.flightSpringArm.initialized = true;
         } else {
-          // Velocity feed-forward keeps the chase arm locked cleanly at hypersonic vacuum velocities
-          if (!ship.grounded && Number.isFinite(dt)) {
-            const dx = (ship.vx ?? 0) * dt;
-            const dy = (ship.vy ?? 0) * dt;
-            const dz = (ship.vz ?? 0) * dt;
-            this.flightSpringArm.focus.x += dx;
-            this.flightSpringArm.focus.y += dy;
-            this.flightSpringArm.focus.z += dz;
-            this.flightSpringArm.position.x += dx;
-            this.flightSpringArm.position.y += dy;
-            this.flightSpringArm.position.z += dz;
-          }
-          this.flightSpringArm.focus.lerp(idealFocus, 1 - Math.exp(-dt * 13.5));
-          this.flightSpringArm.position.lerp(idealCamPos, 1 - Math.exp(-dt * 10.5));
+          const prevCamOffset = this.flightSpringArm.position.clone().sub(shipPos);
+          const prevFocusOffset = this.flightSpringArm.focus.clone().sub(shipPos);
+          prevCamOffset.lerp(idealOffset, 1 - Math.exp(-dt * 12));
+          prevFocusOffset.lerp(focusOffset, 1 - Math.exp(-dt * 16));
+          this.flightSpringArm.position.copy(shipPos).add(prevCamOffset);
+          this.flightSpringArm.focus.copy(shipPos).add(prevFocusOffset);
           this.flightSpringArm.roll = THREE.MathUtils.damp(
             this.flightSpringArm.roll,
             targetRoll,
@@ -1495,7 +1562,24 @@ export class GameView {
     }
 
     let atm: EvaluatedAtmosphere;
-    if (this.atmosphereState.preset === "auto") {
+    if (!me) {
+      // Astronomical twilight ("Last Light / 余晖") on the title screen so starlight,
+      // aurora, ringed planets, warp gate, and starships read with cinematic contrast.
+      const titleAtmosphere: AtmosphereDirectorState = {
+        ...this.atmosphereState,
+        timeOfDay: 19.35,
+        preset: "aurora",
+        fogDensity: 0.42,
+      };
+      atm = evaluateAtmosphereLighting(titleAtmosphere);
+      this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed, {
+        precipIntensity: 0,
+        windDirX: 0.85,
+        windDirZ: -0.52,
+        auroraIntensity: atm.auroraIntensity,
+        tintHex: atm.fogColorHex,
+      });
+    } else if (this.atmosphereState.preset === "auto") {
       const baseWeather = this.weatherSystem.update(
         viewerPos,
         capturedBody,

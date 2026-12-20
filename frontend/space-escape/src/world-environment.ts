@@ -68,8 +68,7 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
   const snow = new THREE.Color(0xe6f1fa);
   const redRock = new THREE.Color(0x8d4d3d);
   const blueIce = new THREE.Color(0x9fc4cf);
-  const lavaHot = new THREE.Color(0xff5216);
-  const lavaCore = new THREE.Color(0xffbe4f);
+  const obsidianBasalt = new THREE.Color(0x12161d);
   const oceanDeep = new THREE.Color(0x114972);
   const oceanShoal = new THREE.Color(0x2884a8);
   const goldCoast = new THREE.Color(0xb88b52);
@@ -106,13 +105,13 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     } else if (rift.depth > 3) {
       temp.lerp(ice, clamp(rift.depth / 28, 0, 1) * 0.38);
     }
-    if (rift.intensity > 0.08) {
-      const crack = 1 - Math.abs(noise(x * 0.085 + 7, z * 0.085 - 3) * 2 - 1);
-      const lavaAmt = smooth((crack - 0.42) / 0.46) * rift.intensity;
-      temp.lerp(dark, rift.intensity * 0.65);
-      temp.lerp(lavaHot, lavaAmt * 0.92);
-      if (lavaAmt > 0.55) temp.lerp(lavaCore, (lavaAmt - 0.55) * 1.9);
-      riftGlow[i] = lavaAmt;
+    if (rift.intensity > 0.06) {
+      // Keep rift vertex albedo dark charred basalt; crisp flowing magma fissures are rendered
+      // procedurally per-fragment in weather-surface-shader.ts so coarse terrain vertices never smear orange.
+      const valleyPool = smooth((flat - 0.56) / 0.34);
+      const heatMask = clamp(rift.intensity * valleyPool, 0, 1);
+      temp.lerp(obsidianBasalt, clamp(rift.intensity * 0.78, 0, 0.88));
+      riftGlow[i] = heatMask;
     }
 
     // Beyond the playable basin, smoothly transition the outer spherical collar into golden continents & sapphire seas

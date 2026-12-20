@@ -240,6 +240,11 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         const q = surfaceOrientation(p);
         p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
         sim.physics.reset(p.id, p);
+        sim.events?.emit("ship:disembarked", {
+          playerId: p.id,
+          kind: ship.kind ?? "light_fighter",
+          planet: body.id,
+        });
         sim.emit(`已离舱 · ${body.name}地表已捕获`);
         return;
       }
@@ -269,6 +274,11 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         const q = surfaceOrientation(p);
         p.surfaceRotation = { x: q.x, y: q.y, z: q.z, w: q.w };
         sim.physics.reset(p.id, p);
+        sim.events?.emit("ship:disembarked", {
+          playerId: p.id,
+          kind: ship.kind ?? "light_fighter",
+          planet: HOME_GLOBE_ID,
+        });
         sim.emit("已离舱 · 母星地表探索中");
         return;
       }
@@ -306,6 +316,11 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         grounded: true,
       });
       sim.physics.reset(p.id, p);
+      sim.events?.emit("ship:disembarked", {
+        playerId: p.id,
+        kind: ship.kind ?? "light_fighter",
+        planet: null,
+      });
       sim.emit("已离舱 · 飞船在此等待");
     }
     return;
@@ -358,6 +373,11 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
         // Direct boarding ready for flight ignition
         ship.repaired = true;
         ship.progress = 1;
+        sim.events?.emit("ship:boarded", {
+          playerId: p.id,
+          kind: boarding.kind,
+          seat,
+        });
         sim.emit(
           seat === 0
             ? `${boarding.name}已点火 · WASD 推进 / 空格升空 / C 下降 / X 刹停下降 / Shift 加力`
@@ -398,6 +418,13 @@ export function interactAdventure(sim: SimulationHost, p: Player, i: Input) {
     discoveries.push(poiHit.poi.id);
     p.fuel = Math.min(fuelCapacity(p.level), p.fuel + 20);
     const stats = planetDiscoveryStats(p.planet, sim.s.seed, discoveries);
+    sim.events?.emit("poi:discovered", {
+      poiId: poiHit.poi.id,
+      name: poiHit.poi.name,
+      planet: p.planet,
+      found: stats.found,
+      total: stats.total,
+    });
     sim.emit(`已扫描 ${poiHit.poi.name} · ${poiHit.poi.summary} (${stats.found}/${stats.total})`);
     return;
   }
@@ -488,6 +515,11 @@ function tickWarpGates(sim: SimulationHost, previous: Vec, inputs: Map<string, I
       }
       sim.queues.get(player.id)?.splice(0);
     }
+    sim.events?.emit("ship:warp_transit", {
+      fromGate: source.id,
+      toGate: target.id,
+      kind: ship.kind ?? "light_fighter",
+    });
     sim.emit(`星门跃迁 · ${source.name} → ${target.name}`);
     return;
   }
@@ -559,6 +591,10 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
     // Afterburner ignition transient pulse & smooth throttle staging
     if (boosting && !wasBoosting && !s.grounded) {
       s.boostPulse = 1.0;
+      sim.events?.emit("ship:boost_ignited", {
+        kind,
+        speed: velocity.length(),
+      });
     } else {
       s.boostPulse = (s.boostPulse ?? 0) * Math.exp(-5.2 * DT);
       if (s.boostPulse < 0.005) s.boostPulse = 0;
@@ -842,6 +878,10 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
         if (impactSpeed > 6 && !landingSurface) {
           s.collisionId = (s.collisionId ?? 0) + 1;
           s.collisionIntensity = clamp(impactSpeed / 85, 0.15, 1);
+          sim.events?.emit("ship:collision", {
+            kind,
+            intensity: s.collisionIntensity,
+          });
         }
       }
     }
@@ -850,6 +890,7 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       s.vx *= collisionDrag;
       s.vz *= collisionDrag;
     }
+    const wasGrounded = s.grounded;
     const capture = celestialCapture(proposed);
     if (capture) {
       const body = capture.body;
@@ -924,6 +965,15 @@ export function tickShip(sim: SimulationHost, inputs: Map<string, Input>) {
       const landedOnStructure = Boolean(proposed.collided && proposed.normal && proposed.normal.y > 0.65 && s.vy <= 0.5);
       s.grounded = s.y <= floor + 0.15 || landedOnStructure;
       if (s.grounded && (s.vy < 0 || landedOnStructure)) s.vy = 0;
+    }
+    if (wasGrounded && !s.grounded && pilot) {
+      sim.events?.emit("ship:liftoff", { kind, altitude: surfaceAlt });
+    } else if (!wasGrounded && s.grounded && pilot) {
+      sim.events?.emit("ship:touchdown", {
+        kind,
+        planet: capture?.body.id ?? null,
+        impactSpeed: Math.abs(velocity.dot(frame.up)),
+      });
     }
     s.thrust =
       Math.abs(forward) + Math.abs(side) + (isClimbing ? 1.5 : 0) + (isDescending ? 1.0 : 0);

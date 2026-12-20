@@ -961,11 +961,12 @@ export function buildPlanetaryRings(body: CelestialBody) {
     roughness: 0.88,
     metalness: 0.05,
     emissive: body.ringColor,
-    emissiveIntensity: 0.14,
+    emissiveIntensity: 0.18,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     side: THREE.DoubleSide,
     depthWrite: false,
+    fog: false,
   });
 
   // In browser runtime, enrich Saturn's ring with shipped Ring_baseColor.webp if available
@@ -1051,6 +1052,7 @@ export function buildWarpGate(body: CelestialBody) {
     emissive: 0x38bdf8,
     emissiveMap: hullEmissive,
     emissiveIntensity: 0.65,
+    fog: false,
   });
 
   const darkArmor = new THREE.MeshStandardMaterial({
@@ -1062,10 +1064,11 @@ export function buildWarpGate(body: CelestialBody) {
     metalness: 0.84,
     emissive: 0x0c2438,
     emissiveIntensity: 0.25,
+    fog: false,
   });
 
-  const plasmaGlow = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
-  const hotCoreGlow = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const plasmaGlow = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, fog: false });
+  const hotCoreGlow = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, fog: false });
 
   // Primary octagonal load-bearing frame (high 24-segment tube cross-section, 8 octagonal sides)
   const frame = new THREE.Mesh(new THREE.TorusGeometry(body.radius * 0.93, 25, 24, 8), titanium);

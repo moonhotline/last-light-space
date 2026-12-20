@@ -2,6 +2,7 @@ import type { Vec } from "./map";
 import type { Inventory, ItemId } from "./adventure-data";
 import type { SpaceshipKind } from "./celestial";
 import type { PortalAction, PortalColor, PortalPair } from "./portals";
+import type { GameEventBus } from "./event-bus";
 export const DT = 1 / 30;
 export const MAX_PLAYERS = 4;
 export const PLAYER_COLORS = [
@@ -46,6 +47,7 @@ export interface SimulationHost {
   s: Snapshot;
   physics: PhysicsQueries;
   queues: Map<string, Input[]>;
+  events?: GameEventBus;
   player(id: string): Player | undefined;
   emit(message: string): void;
   respawn(p: Player): void;

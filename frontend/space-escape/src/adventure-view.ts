@@ -424,6 +424,8 @@ export class AdventureView {
     dt: number,
     t: number,
     pilotFlight?: PilotFlightFlags,
+    transformDt?: number,
+    rotationDt?: number,
   ) {
     if (!s) return;
     const a = s.adventure,
@@ -436,7 +438,7 @@ export class AdventureView {
     updateShipTransform(this.ship, isFighter ? ship : {
       ...FIGHTER_POS, kind: "light_fighter", yaw: spawn.yaw, bank: 0,
       vx: 0, vy: 0, vz: 0, grounded: true, seats: [],
-    }, switched ? Infinity : dt);
+    }, switched ? Infinity : (transformDt ?? dt), switched ? Infinity : rotationDt);
     this.ship.visible = true;
     for (const side of [-1, 1]) {
       const gear = this.ship.getObjectByName("gear_" + side);
