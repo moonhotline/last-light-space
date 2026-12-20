@@ -93,3 +93,4 @@
 | 2026-12-19 16:59 | Commit f28841c | moonhotline | 全库/配置同步 | feat(ui): AAA zero-scrollbar live-canvas title screen (#66) |
 | 2026-12-19 17:16 | PR #67 (b0f4b17) | moonhotline | 渲染管线与 LOD | feat(flight): 3D nose-vector thrust, layered damping, VTOL VFX, and relativistic |
 | 2026-12-19 17:17 | Commit f7ed1ad | moonhotline | 渲染管线与 LOD | feat(flight): 3D nose-vector thrust, layered damping, VTOL VFX, and relativistic |
+| 2026-12-20 14:58 | Commit de5f955 | moonhotline | 权威多人仿真, 渲染管线与 LOD | feat(title,lava,flight): interstellar camera director, ui-taste redesign, Vorono |
