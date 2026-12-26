@@ -229,6 +229,42 @@ export const BASE_SOLAR_SYSTEM: Record<string, CelestialBody> = {
       { id: "gilded-eye-storm", name: "Gilded Eye", kind: "storm", latitude: 22, longitude: -34, size: 112, color: 0x2ea89c },
     ],
   },
+  diamond_dust: {
+    id: "diamond_dust",
+    name: "流麻星",
+    subtitle: "DIAMOND DUST / MINERAL GLINT WORLD",
+    radius: 520,
+    atmosphereRadius: 720,
+    gravity: 6.4,
+    position: { x: 3400, y: 2400, z: 3800 },
+    color: 0x0d3f3c,
+    accentColor: 0xe6a83c,
+    atmosphereColor: 0x56f0c8,
+    unlocked: true,
+    landable: true,
+    procedural: true,
+    seed: 7077,
+    biome: "diamond_dust",
+    matterState: "solid",
+    hasClouds: false,
+    rotationSpeed: 0.025,
+    landingSite: {
+      x: 3400,
+      y:
+        2400 +
+        celestialSurfaceRadiusAt(
+          { radius: 520, biome: "diamond_dust", seed: 7077, procedural: true },
+          0,
+          1,
+          0,
+        ) +
+        5,
+      z: 3800,
+    },
+    landmarks: [
+      { id: "jade-swirl-basin", name: "Jade Swirl Basin", kind: "basin", latitude: 18, longitude: -22, size: 84, color: 0x20a888 },
+    ],
+  },
 };
 
 /** Live solar system catalog: authored core bodies + deterministic seeded procedural exoplanets. */

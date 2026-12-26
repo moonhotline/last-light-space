@@ -603,6 +603,11 @@ inline double exoplanet_relief_d(
       const double billow = fast_sin_d(ny * 3.4 - nx * 1.9 + s) * 0.011;
       return r * clamp_d(swell * 0.042 + billow, -0.038, 0.038);
     }
+    case 11: {  // diamond_dust: sleek broad-wavelength liquid-glass swells (matches cosmos-genesis.ts)
+      const double orbSwell = fbm3_d(nx * 0.92 + s, ny * 0.92 - s * 0.61, nz * 0.92 + s * 0.37, 2);
+      const double gentleBand = fast_sin_d(ny * 2.6 + nx * 1.4 + s) * 0.012;
+      return r * clamp_d(orbSwell * 0.046 + gentleBand, kExoplanetMinReliefFrac, kExoplanetMaxReliefFrac);
+    }
     default: {
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
       break;

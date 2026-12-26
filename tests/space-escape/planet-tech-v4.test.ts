@@ -32,7 +32,7 @@ import { idleInput } from "../../frontend/space-escape/shared/types";
 
 await initPhysics();
 
-test("seeded cosmos covers all 6 matter states and 11 procedural biomes and reshapes on seed switch", () => {
+test("seeded cosmos covers all 6 matter states and 12 procedural biomes and reshapes on seed switch", () => {
   const base = Object.values(BASE_SOLAR_SYSTEM);
   const s2026 = Object.values(generateSeededPlanets(2026, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
   const s4096 = Object.values(generateSeededPlanets(4096, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
@@ -54,11 +54,12 @@ test("seeded cosmos covers all 6 matter states and 11 procedural biomes and resh
   }
 
   const biomes = new Set(s2026.map((b) => b.biome));
-  assert.equal(biomes.size, 11, `expected all 11 procedural biomes, got ${biomes.size}`);
+  assert.equal(biomes.size, 12, `expected all 12 procedural biomes, got ${biomes.size}`);
   assert.ok(biomes.has("verdant_meadow"), "expected dedicated verdant_meadow biome");
   assert.ok(biomes.has("sulfuric_geyser"), "expected Pyro sulfuric_geyser biome");
   assert.ok(biomes.has("cryo_ice"), "expected MicroTech cryo_ice biome");
   assert.ok(biomes.has("cloud_sea"), "expected dedicated cloud_sea planetary cloud sea biome");
+  assert.ok(biomes.has("diamond_dust"), "expected dedicated diamond_dust mineral glint biome");
 
   // Switching seed from 2026 to 4096 reshapes world distribution, biome assignments & harmonic palettes
   const changedPositions = s2026.filter(
@@ -72,7 +73,7 @@ test("seeded cosmos covers all 6 matter states and 11 procedural biomes and resh
 });
 
 test("exoplanetRelief produces bounded ground-scale topography across meadow, Pyro sulfur, and MicroTech glacial biomes", () => {
-  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon", "cloud_sea"] as const) {
+  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon", "cloud_sea", "diamond_dust"] as const) {
     const body = { procedural: true, radius: 520, seed: 4096, biome };
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -120,12 +121,31 @@ test("buildProceduralPlanetMaterial wires Triplanar PBR detail, radar scan unifo
   }
   assert.equal(mat.fragmentShader.includes("pow(abs("), false, "triplanar weights must avoid pow(abs(0), 4) NaN hazard");
   assert.ok(mat.fragmentShader.includes("triplanarBumpDelta"), "must project tangent-space (rg) bumps without +Z world bias");
+  assert.equal(
+    mat.fragmentShader.includes("#include <tonemapping_fragment>"),
+    false,
+    "procedural planet shader must output linear HDR for EffectComposer + OutputPass",
+  );
+  assert.equal(
+    mat.fragmentShader.includes("#include <colorspace_fragment>"),
+    false,
+    "procedural planet shader must leave sRGB encoding to OutputPass",
+  );
   mat.dispose();
 
-  // Verify fixed cloud_sea hero world persists across syncCosmosSeed and exposes biome 10 shader
+  // Verify fixed cloud_sea (biome 10) and diamond_dust (biome 11) hero worlds persist across syncCosmosSeed
   syncCosmosSeed(4096);
   assert.ok(SOLAR_SYSTEM.cloud_sea, "cloud_sea hero world must persist across syncCosmosSeed");
+  assert.ok(SOLAR_SYSTEM.diamond_dust, "diamond_dust hero world must persist across syncCosmosSeed");
   syncCosmosSeed(DEFAULT_COSMOS_SEED);
+  const ddHero = SOLAR_SYSTEM.diamond_dust;
+  assert.ok(ddHero && ddHero.procedural && ddHero.biome === "diamond_dust");
+  const ddMat = buildProceduralPlanetMaterial(ddHero);
+  assert.equal(ddMat.uniforms.biome.value, 11);
+  assert.ok(ddMat.fragmentShader.includes("ddEvalPackedFlakeBed"));
+  assert.ok(ddMat.fragmentShader.includes("ddMineralPigment"));
+  assert.equal(ddMat.fragmentShader.includes("pow(abs("), false);
+  ddMat.dispose();
   const cloudHero = SOLAR_SYSTEM.cloud_sea;
   assert.ok(cloudHero && cloudHero.procedural && cloudHero.biome === "cloud_sea" && cloudHero.hasClouds);
   const csMat = buildProceduralPlanetMaterial(cloudHero);

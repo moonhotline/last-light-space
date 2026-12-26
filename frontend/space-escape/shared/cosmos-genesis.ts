@@ -261,6 +261,13 @@ export function exoplanetRelief(
       const billow = Math.sin(ny * 3.4 - nx * 1.9 + s) * 0.011;
       return r * clamp(swell * 0.042 + billow, -0.038, 0.038);
     }
+    case "diamond_dust": {
+      // Sleek broad-wavelength liquid-glass orb swells (low-order harmonics keep silhouette smooth
+      // while preserving >0.04*R total planetary relief span)
+      const orbSwell = fbm3(nx * 0.92 + s, ny * 0.92 - s * 0.61, nz * 0.92 + s * 0.37, 2);
+      const gentleBand = Math.sin(ny * 2.6 + nx * 1.4 + s) * 0.012;
+      return r * clamp(orbSwell * 0.046 + gentleBand, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);
+    }
     default:
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
   }
