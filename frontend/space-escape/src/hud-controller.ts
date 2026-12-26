@@ -14,6 +14,7 @@ import {
   planetDiscoveryStats,
 } from "../shared/planet-topology";
 import type { MovementWorld } from "../shared/physics";
+import { GAME_CONFIG } from "../shared/game-config";
 import { nextPortalColor } from "../shared/portals";
 import { MAX_PLAYERS, PLAYER_COLORS, type Player, type Snapshot } from "../shared/types";
 import type { GameView } from "./scene";
@@ -306,7 +307,12 @@ export class HudController {
       view.setPortalColor(color);
     }
 
-    setText("weaponAmmo", playerReloadTime > 0 ? "换弹中... (R)" : `${playerAmmo} / 24`);
+    setText(
+      "weaponAmmo",
+      playerReloadTime > 0
+        ? "换弹中... (R)"
+        : `${playerAmmo} / ${GAME_CONFIG.weapon.rifleMagSize}`,
+    );
     const anchor = p.seat < 0 ? physics?.aim(p, 85) : null;
     const reticleEl = document.querySelector(".reticle");
     reticleEl?.classList.toggle("grapple-ready", !!anchor);

@@ -65,6 +65,7 @@ export interface Input {
   interact: boolean;
   grapple: boolean;
   fire: boolean;
+  reload?: boolean;
   brake: boolean;
   descend?: boolean;
   skate?: boolean;
@@ -116,6 +117,8 @@ export interface Player extends Vec {
   health: number;
   damageId: number;
   toolCooldown: number;
+  ammo?: number;
+  reloadTime?: number;
   shotId: number;
   shotEnd: Vec;
   shotOrigin?: Vec;
@@ -213,6 +216,7 @@ export const idleInput = (seq = 0): Input => ({
   interact: false,
   grapple: false,
   fire: false,
+  reload: false,
   brake: false,
   descend: false,
   skate: false,
@@ -245,6 +249,7 @@ export function parseInput(raw: unknown): Input | null {
     interact: v.interact === true,
     grapple: v.grapple === true,
     fire: v.fire === true,
+    reload: v.reload === true,
     brake: v.brake === true,
     descend: v.descend === true,
     skate: v.skate === true,

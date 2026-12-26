@@ -165,10 +165,22 @@ interface MusicStemRig {
 }
 
 export class PlanetarySoundscapeEngine {
+  private static readonly MUSIC_BUS_TRIM = 0.26;
+  private static readonly OPUS_MUSIC_URLS = [
+    "/assets/planet-ambient.opus",
+    "/assets/planet-awake.opus",
+    "/assets/planet-finale.opus",
+  ] as const;
+
   private ctx: AudioContext | null = null;
   private ownsContext = false;
   private initialized = false;
   private disposed = false;
+  private duckBoost = 1.0;
+  private duckTimer: ReturnType<typeof setTimeout> | null = null;
+  private opusMusicSources: AudioBufferSourceNode[] = [];
+  private opusMusicGains: GainNode[] = [];
+  private opusMusicActive = false;
 
   private masterGain: GainNode | null = null;
   private vacuumFilter: BiquadFilterNode | null = null;
@@ -208,6 +220,7 @@ export class PlanetarySoundscapeEngine {
 
   async init(existingCtx?: AudioContext, destination?: AudioNode): Promise<void> {
     this.disposed = false;
+    this.duckBoost = 1.0;
     if (this.initPromise) {
       await this.initPromise;
     }
@@ -400,7 +413,7 @@ export class PlanetarySoundscapeEngine {
     if (!this.ctx || !this.masterGain) return;
 
     this.musicBus = this.ctx.createGain();
-    this.musicBus.gain.setValueAtTime(0.26, now);
+    this.musicBus.gain.setValueAtTime(PlanetarySoundscapeEngine.MUSIC_BUS_TRIM, now);
     this.musicBus.connect(this.masterGain);
 
     // 4 vertical remixing stems: [ambientPad, pulseRhythm, harmonicBass, soaringLead]
@@ -439,6 +452,55 @@ export class PlanetarySoundscapeEngine {
       gain.connect(this.musicBus!);
       return { gain, oscillators, filter };
     });
+
+    // Load authored Opus stems into the same musicBus (procedural oscillators act as fallback).
+    void this.loadOpusMusicStems();
+  }
+
+  private async loadOpusMusicStems(): Promise<void> {
+    if (
+      this.disposed ||
+      !this.ctx ||
+      !this.musicBus ||
+      typeof fetch !== "function" ||
+      typeof this.ctx.decodeAudioData !== "function"
+    ) {
+      return;
+    }
+    const decoded: AudioBuffer[] = [];
+    for (const url of PlanetarySoundscapeEngine.OPUS_MUSIC_URLS) {
+      try {
+        if (this.disposed || !this.ctx) return;
+        const resp = await fetch(url);
+        if (!resp.ok || this.disposed || !this.ctx) return;
+        const buf = await resp.arrayBuffer();
+        if (this.disposed || !this.ctx) return;
+        decoded.push(await this.ctx.decodeAudioData(buf));
+      } catch {
+        return;
+      }
+    }
+    if (this.disposed || !this.ctx || !this.musicBus || decoded.length === 0) return;
+    const now = this.ctx.currentTime;
+    this.opusMusicSources = [];
+    this.opusMusicGains = [];
+    decoded.forEach((audioBuffer, idx) => {
+      const src = this.ctx!.createBufferSource();
+      src.buffer = audioBuffer;
+      src.loop = true;
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(idx === 0 ? 0.52 : 0, now);
+      src.connect(g);
+      g.connect(this.musicBus!);
+      src.start(now);
+      this.opusMusicSources.push(src);
+      this.opusMusicGains.push(g);
+    });
+    this.opusMusicActive = true;
+    // Fade out procedural fallback oscillators now that authored Opus stems are live.
+    for (const stem of this.musicStems) {
+      stem.gain.gain.setTargetAtTime(0, now, 0.3);
+    }
   }
 
   /**
@@ -471,9 +533,17 @@ export class PlanetarySoundscapeEngine {
     this.dryBus?.gain.setTargetAtTime(1 - targets.reverbWet * 0.42, now, 0.12);
     this.wetBus?.gain.setTargetAtTime(targets.reverbWet, now, 0.12);
 
-    for (let i = 0; i < this.musicStems.length; i++) {
-      const stemGain = targets.musicLayerGains[i] * targets.duckingGain;
-      this.musicStems[i].gain.gain.setTargetAtTime(stemGain, now, 0.22);
+    if (this.opusMusicActive) {
+      for (let i = 0; i < this.opusMusicGains.length; i++) {
+        const idx = Math.min(i, targets.musicLayerGains.length - 1);
+        const stemGain = targets.musicLayerGains[idx] * targets.duckingGain * 0.72;
+        this.opusMusicGains[i].gain.setTargetAtTime(stemGain, now, 0.25);
+      }
+    } else {
+      for (let i = 0; i < this.musicStems.length; i++) {
+        const stemGain = targets.musicLayerGains[i] * targets.duckingGain;
+        this.musicStems[i].gain.gain.setTargetAtTime(stemGain, now, 0.22);
+      }
     }
 
     // Procedural visor raindrop micro-impulses
@@ -729,6 +799,34 @@ export class PlanetarySoundscapeEngine {
     );
   }
 
+  /**
+   * Temporarily duck music stems for high-impact events (collision, beacon, warp).
+   */
+  duckMusic(intensity = 0.55, durationMs = 1100): void {
+    if (this.disposed) return;
+    const safeIntensity = Number.isFinite(intensity) ? Math.max(0, Math.min(0.85, intensity)) : 0.5;
+    this.duckBoost = Math.min(this.duckBoost, 1 - safeIntensity);
+    if (this.duckTimer) clearTimeout(this.duckTimer);
+    if (this.ctx && this.musicBus) {
+      this.musicBus.gain.setTargetAtTime(
+        PlanetarySoundscapeEngine.MUSIC_BUS_TRIM * this.duckBoost,
+        this.ctx.currentTime,
+        0.04,
+      );
+    }
+    this.duckTimer = setTimeout(() => {
+      this.duckTimer = null;
+      this.duckBoost = 1.0;
+      if (this.ctx && this.musicBus && !this.disposed) {
+        this.musicBus.gain.setTargetAtTime(
+          PlanetarySoundscapeEngine.MUSIC_BUS_TRIM,
+          this.ctx.currentTime,
+          0.25,
+        );
+      }
+    }, Math.max(120, durationMs));
+  }
+
   getLastMixTargets(): AcousticMixTargets | null {
     return this.lastTargets;
   }
@@ -739,6 +837,11 @@ export class PlanetarySoundscapeEngine {
 
   dispose(): void {
     this.disposed = true;
+    if (this.duckTimer) {
+      clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    this.duckBoost = 1.0;
     for (const src of this.bedSources) {
       try {
         src.stop();
@@ -758,6 +861,25 @@ export class PlanetarySoundscapeEngine {
       }
       this.windLfo = null;
     }
+
+    for (const src of this.opusMusicSources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already-stopped source errors
+      }
+    }
+    for (const g of this.opusMusicGains) {
+      try {
+        g.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    this.opusMusicSources = [];
+    this.opusMusicGains = [];
+    this.opusMusicActive = false;
 
     for (const stem of this.musicStems) {
       for (const osc of stem.oscillators) {

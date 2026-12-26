@@ -53,8 +53,9 @@ Strict acyclic dependency direction (enforced by `npm run space:check` / `script
 | `expedition.ts` | 118 | Multi-planetary companion expedition state | Unwired; tested (pending product decision) |
 | `interplanetary-nav.ts` | 195 | Hohmann transfer & autopilot waypoints | Unwired; tested & OKF-tracked (pending product decision) |
 | `lod-culling.ts` | 209 | Frustum culling & lazy asset scheduler | Unwired; tested & OKF-tracked (pending product decision) |
+| `game-config.ts` | 211 | `ROOM_PROTOCOL_VERSION`, `GAME_CONFIG`, `ACTION_BINDINGS` SSOT, `auditActionBindings()`, versioned `UserSettings` | Leaf SSOT |
 | `mineral-system.ts` | 101 | Geological mineral resonance scanner | Unwired; tested (pending product decision) |
-| `npc-ai.ts` | 304 | Reynolds steering & tactical NPC agent | Unwired; tested & OKF-tracked (pending product decision) |
+| `npc-ai.ts` | — | Reynolds steering & tactical NPC agent | Removed from repository |
 | `perf-benchmark.ts` | 95 | Microsecond latency benchmark harness | Unwired; tested & OKF-tracked (pending product decision) |
 | `tick-engine.ts` | 116 | Hermite spline `SnapshotInterpolator` | Unwired; tested (pending product decision) |
 
