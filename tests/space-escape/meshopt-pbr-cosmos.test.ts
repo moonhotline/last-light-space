@@ -306,6 +306,7 @@ test("cosmos seed switching disposes procedural ring textures, safely recalls st
   syncCosmosSeed(2026);
   const exoA = SOLAR_SYSTEM.exo_1;
   pilotA.planet = exoA.id;
+  pilotA.skate = true;
   pilotA.x = exoA.position.x;
   pilotA.y = exoA.position.y + exoA.radius + 1;
   pilotA.z = exoA.position.z;

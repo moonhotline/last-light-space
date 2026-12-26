@@ -32,8 +32,8 @@ export class StuntTracker {
   }
 
   recordTrick(title: string, points: number, cb: StuntCallbacks): void {
+    // Non-authoritative local style telemetry only; never emit client-supplied scores to server.
     this.localTrickScore += points;
-    cb.command(`trick:${points}`);
     this.stuntText = `[STUNT] ${title} +${points}`;
     this.stuntUntil = performance.now() + 2200;
     cb.playSound("trick", 1.25);
@@ -77,10 +77,6 @@ export class StuntTracker {
         this.recordTrick("弧光飞跃", 250, cb);
       }
     } else if (this.lastGrapplePos) {
-      if (this.swingAirTime > 0.4 && this.swingTickScore > 10) {
-        const finalScore = Math.min(1000, Math.round(this.swingTickScore));
-        cb.command(`trick:${finalScore}`);
-      }
       if (this.swingMaxSpeed > 17 && player.vy > 3) {
         this.recordTrick("超空弹射", 350, cb);
       }

@@ -57,18 +57,21 @@
 
 ---
 
-## 4. 为什么自动跟踪与飞船航线算法未启用？(Navigation & AI Inactivity Root Cause)
+## 4. 导航、伴随与未接线原型模块真实状态 (2026-12-26 核对修正)
 
-1. **未启用的代码根因**：
-   - 原 `interplanetary.ts` 中虽然定义了 `SOLAR_SYSTEM` 和行星经纬度，但仅在 `render` 时对行星组做了自转（`group.rotation.y += dt`）。
-   - 飞船位置完全由单一局域物理或键盘输入驱动，未挂接自动航线控制器；原代码缺乏将目标行星坐标投影为三维引导样条线的算法。
-   - NPC 逻辑仅在 `guideModel` 距离玩家大于 4 米时做简单的直线平移，没有使用转向力（Steering Force）与路径路标（Waypoints），遇到山体障碍物时会卡死或悬空。
-2. **现在的闭环改造与启用**：
-   - **NPC 自动跟踪与避障**：在 `shared/npc-ai.ts` 中基于 Reynolds 转向力算法实现了 `seek`、`arrive`、`avoidObstacles` 与 `leaderFollow`，NPC 能够智能绕过岩石障碍物，在靠近玩家时平滑减速入列。
-   - **飞船航线算法**：在 `shared/interplanetary-nav.ts` 中实现了 `InterplanetaryNavigator.generateFlightPath()`，从开普勒母星起飞，自动生成包含大气层上升段、深空曲率跃迁弧线（Warp Cruise）、目标引力井捕获降落段的平滑 3D 样条路标。`ShipAutopilot` 自动调整航向偏航角（Yaw）与俯仰角（Pitch），无需玩家手动校准即可自动巡航至水星/地球。
-   - **带 NPC 跨星球探险**：在 `shared/expedition.ts` 中实现了 `MultiPlanetaryExpedition`：
-     - NPC（如 Blerk）可响应召集并入座飞船副驾/乘客席（`boardCompanion`）。
-     - 飞船跃迁穿越星系到达目标星球后，自动在目标星球地表着陆点登出 NPC（`disembarkCompanion`），展开跨星球联合作业。
+1. **已接入主循环的能力**：
+   - `shared/fighter-recall.ts`：飞船自主召回状态机，已接入 `shared/simulation.ts`。
+   - `shared/celestial-flight.ts`：球面飞行参考系与座舱姿态，已接入 `shared/adventure.ts` 与 `src/scene.ts`。
+   - `shared/event-bus.ts`：统一事件总线，已打通 `sim.events` -> `view.events`（单机）与 `view.events` 快照边沿事件（多人）至音效、粒子、震屏与音乐闪避。
+   - `shared/game-config.ts`：集中管理输入动作映射（含无头冲突审计 `auditActionBindings()`）、武器/特技/重连参数及版本化用户设置。
+2. **尚未接入运行时主循环的独立原型模块（仅被离线测试引用，按 `/cut` 保留测试覆盖并显式标注）**：
+   - `shared/entity-system.ts`（ECS Lite 原型）
+   - `shared/expedition.ts`（跨星球同伴状态机原型）
+   - `shared/interplanetary-nav.ts`（霍曼转移与航路规划原型）
+   - `shared/mineral-system.ts`（地质矿物共振算法原型）
+   - `shared/perf-benchmark.ts`（高频微秒基准压测工具）
+   - `shared/tick-engine.ts`（Hermite 快照插值原型）
+   - 说明：旧文档提及的 `shared/npc-ai.ts` 已不在当前仓库中。
 
 ---
 

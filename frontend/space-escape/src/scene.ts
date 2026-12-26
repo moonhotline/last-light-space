@@ -30,6 +30,7 @@ import type { MovementWorld } from "../shared/physics";
 import { PortalView } from "./portal-view";
 import { SPAWN_FLEET, SHIP_VFX_SPEED_REF, FIGHTER_POS } from "../shared/adventure-data";
 import { GameEventBus, type TitleCameraShotId } from "../shared/event-bus";
+import { GAME_CONFIG } from "../shared/game-config";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
 import { detailRifle } from "./equipment-detail";
@@ -80,6 +81,23 @@ const _scratchSkyColor = new THREE.Color();
 const _scratchSunDir = new THREE.Vector3(-0.65, 0.45, -0.52).normalize();
 const _scratchKeyDir = new THREE.Vector3(-0.65, 0.45, -0.52).normalize();
 const _scratchProject = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+const _shipTargetPos = new THREE.Vector3();
+const _shipPos = new THREE.Vector3();
+const _localUp = new THREE.Vector3();
+const _shipForward = new THREE.Vector3();
+const _idealFocus = new THREE.Vector3();
+const _idealCamPos = new THREE.Vector3();
+const _idealOffset = new THREE.Vector3();
+const _focusOffset = new THREE.Vector3();
+const _prevCamOffset = new THREE.Vector3();
+const _prevFocusOffset = new THREE.Vector3();
+const _camOffset = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _camProbe = new THREE.Vector3();
+const _titleGoalPos = new THREE.Vector3();
+const _titleGoalTarget = new THREE.Vector3();
+const MAX_PARTICLES = 240;
 
 interface Particle {
   p: THREE.Vector3;
@@ -98,7 +116,16 @@ export class GameView {
   camera = new THREE.PerspectiveCamera(66, 1, 0.1, 30000);
   renderer: THREE.WebGLRenderer;
   composer: EffectComposer;
+  private msaaTarget: THREE.WebGLRenderTarget | null = null;
   bloom: UnrealBloomPass;
+  private readonly onResize = () => this.resize();
+  private eventUnsubs: Array<() => void> = [];
+  private disposed = false;
+  private particleCursor = 0;
+  private readonly markerRingGeo = new THREE.TorusGeometry(2, 0.06, 8, 48);
+  private readonly markerRingMat = glowMaterial(0xffce90, 0.8);
+  private readonly markerRayGeo = new THREE.CylinderGeometry(0.045, 0.045, 18, 6);
+  private readonly markerRayMat = glowMaterial(0xffce90, 0.6);
   sky = new THREE.Group();
   earth = new THREE.Group();
   moon = new THREE.Group();
@@ -121,15 +148,17 @@ export class GameView {
   private skySunHalo: THREE.Sprite | null = null;
   private compileDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   ready = false;
+  externalEvents = false;
   frames = 0;
   thirdPerson = true;
   cameraOverride: { position: THREE.Vector3; lookAt: THREE.Vector3 } | null = null;
-  effects = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 0.55;
+  effects = matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? 0
+    : GAME_CONFIG.camera.defaultEffects;
   listener: THREE.AudioListener | null = null;
-  music: THREE.Audio | null = null;
-  musicLayers: THREE.Audio[] = [];
   jetGain: GainNode | null = null;
   jetFilter: BiquadFilterNode | null = null;
+  private jetSource: AudioBufferSourceNode | null = null;
   astronaut = new THREE.Group();
   astronautAnimations: THREE.AnimationClip[] = [];
   hoverboardAsset: THREE.Group | null = null;
@@ -188,6 +217,8 @@ export class GameView {
     uNightFactor: { value: number };
   } | null = null;
   private lastShipCollisionId = 0;
+  private lastBoosting = false;
+  private lastWarpUntil = 0;
   private flightShake = 0;
   private compiling = false;
   private avatarSystem: AvatarSystem;
@@ -206,10 +237,17 @@ export class GameView {
   raycaster = new THREE.Raycaster();
   terrain!: THREE.Mesh;
   particlePoints: THREE.Points;
-  particles: Particle[] = [];
-  particlePositions = new Float32Array(240 * 3);
-  particleColors = new Float32Array(240 * 3);
-  particleSizes = new Float32Array(240);
+  particles: Particle[] = Array.from({ length: MAX_PARTICLES }, () => ({
+    p: new THREE.Vector3(),
+    v: new THREE.Vector3(),
+    life: 0,
+    max: 1,
+    size: 0,
+    color: new THREE.Color(),
+  }));
+  particlePositions = new Float32Array(MAX_PARTICLES * 3);
+  particleColors = new Float32Array(MAX_PARTICLES * 3);
+  particleSizes = new Float32Array(MAX_PARTICLES);
   lastCollected = 0;
   lastLanding = 0;
   lastDash = 0;
@@ -353,7 +391,22 @@ export class GameView {
     this.scene.add(this.particlePoints);
 
     this.renderer.info.autoReset = false;
-    this.composer = new EffectComposer(this.renderer);
+    const isWebGL2 = Boolean(this.renderer.capabilities?.isWebGL2);
+    if (isWebGL2) {
+      try {
+        this.msaaTarget = new THREE.WebGLRenderTarget(800, 600, {
+          samples: 4,
+          type: THREE.HalfFloatType,
+        });
+        this.composer = new EffectComposer(this.renderer, this.msaaTarget);
+      } catch {
+        this.msaaTarget?.dispose();
+        this.msaaTarget = null;
+        this.composer = new EffectComposer(this.renderer);
+      }
+    } else {
+      this.composer = new EffectComposer(this.renderer);
+    }
     this.composer.addPass(new RenderPass(this.skyScene, this.skyCamera));
     const worldPass = new RenderPass(this.scene, this.camera);
     worldPass.clear = false;
@@ -373,8 +426,42 @@ export class GameView {
     });
     this.composer.addPass(this.cinematic);
     this.composer.addPass(new OutputPass());
+    this.wireEventFeedback();
     this.resize();
-    addEventListener("resize", () => this.resize());
+    addEventListener("resize", this.onResize);
+  }
+
+  private lastEventPlayerPos: Vec | null = null;
+  private lastEventBodyId: string | null = null;
+
+  private wireEventFeedback() {
+    for (const off of this.eventUnsubs) off();
+    this.eventUnsubs = [
+      this.events.on("crystal:collected", ({ combo }) => {
+        this.sound("pickup", 1 + Math.min(combo, 8) * 0.09);
+        if (this.lastEventPlayerPos) this.burst(this.lastEventPlayerPos, 18, 0x94eeff, 10);
+      }),
+      this.events.on("beacon:activated", () => {
+        this.sound("beacon");
+        planetarySoundscape.duckMusic(0.5, 1400);
+      }),
+      this.events.on("ship:collision", ({ intensity }) => {
+        this.flightShake = Math.max(this.flightShake, 0.45 + intensity * 0.75);
+        planetarySoundscape.duckMusic(Math.min(0.7, 0.3 + intensity * 0.35), 900);
+      }),
+      this.events.on("ship:boost_ignited", () => {
+        planetarySoundscape.duckMusic(0.22, 480);
+      }),
+      this.events.on("ship:warp_transit", () => {
+        this.sound("portal-transit");
+        planetarySoundscape.duckMusic(0.65, 1300);
+      }),
+      this.events.on("poi:discovered", () => {
+        if (this.lastEventPlayerPos) {
+          this.interplanetary.triggerScanPulse(this.lastEventPlayerPos, this.lastEventBodyId);
+        }
+      }),
+    ];
   }
 
   scheduleCompilePipeline(delayMs = 220) {
@@ -474,7 +561,6 @@ export class GameView {
     this.weaponSwitchTime = 0.25;
     if (w !== "none") this.sound("tool", 1.35);
     if (w === "none") this.avatarSystem.resetUnarmedPose();
-    void this.compilePipeline();
   }
 
   private brightenRifle(root: THREE.Object3D) {
@@ -807,6 +893,7 @@ export class GameView {
     });
 
     this.ready = true;
+    this.events.emit("world:ready", { seed: getActiveCosmosSeed() });
     this.interplanetary.onModelLoaded = () => this.scheduleCompilePipeline(260);
     void this.compilePipeline();
   }
@@ -847,23 +934,8 @@ export class GameView {
     this.jetFilter.connect(this.jetGain);
     this.jetGain.connect(this.listener.getInput());
     jet.start();
-
-    const audioLoader = new THREE.AudioLoader();
-    const buffers = await Promise.all(
-      ["planet-ambient", "planet-awake", "planet-finale"].map((n) =>
-        audioLoader.loadAsync(`/assets/${n}.opus`).catch(() => null),
-      ),
-    );
-    buffers.forEach((b, i) => {
-      if (!b) return;
-      const audio = new THREE.Audio(this.listener!);
-      audio.setBuffer(b);
-      audio.setLoop(true);
-      audio.setVolume(i === 0 ? 0.5 : 0);
-      audio.play();
-      this.musicLayers.push(audio);
-    });
-    this.music = this.musicLayers[0];
+    this.jetSource = jet;
+    // Music stems and sidechain ducking are owned solely by PlanetarySoundscapeEngine.
   }
 
   sound(name: string, pitch = 1) {
@@ -949,26 +1021,45 @@ export class GameView {
 
   toggleCamera() {
     this.thirdPerson = !this.thirdPerson;
-    void this.compilePipeline();
   }
 
   burst(pos: Vec, count: number, color: number, power = 3) {
+    // Fixed ring-buffer particle pool: zero per-particle Vector3/Color/Array allocations.
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= 240) this.particles.shift();
+      const slot = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
       const life = 0.35 + Math.random() * 0.55;
-      this.particles.push({
-        p: v3(pos),
-        v: new THREE.Vector3(
-          (Math.random() - 0.5) * power,
-          Math.random() * power * 0.5,
-          (Math.random() - 0.5) * power,
-        ),
-        life,
-        max: life,
-        size: 0.4 + Math.random() * 0.9,
-        color: new THREE.Color(color),
-      });
+      slot.p.set(pos.x, pos.y, pos.z);
+      slot.v.set(
+        (Math.random() - 0.5) * power,
+        Math.random() * power * 0.5,
+        (Math.random() - 0.5) * power,
+      );
+      slot.life = life;
+      slot.max = life;
+      slot.size = 0.4 + Math.random() * 0.9;
+      slot.color.setHex(color);
     }
+  }
+
+  resetSessionState() {
+    this.lastMe = "";
+    this.lastCollected = 0;
+    this.lastLanding = 0;
+    this.lastDash = 0;
+    this.lastLevel = 0;
+    this.lastY = 0;
+    this.lastShipCollisionId = 0;
+    this.lastDiscoveryCount = 0;
+    this.lastBoosting = false;
+    this.lastWarpUntil = 0;
+    this.lastEventPlayerPos = null;
+    this.lastEventBodyId = null;
+    this.flightPosition = null;
+    this.flightShipKind = null;
+    this.flightSpringArm.initialized = false;
+    this.flightShake = 0;
+    this.shake = 0;
   }
 
   render(
@@ -987,13 +1078,14 @@ export class GameView {
       const kind = smoothedShip.kind ?? "light_fighter";
       const shipSpeed = Math.hypot(smoothedShip.vx ?? 0, smoothedShip.vy ?? 0, smoothedShip.vz ?? 0);
       const snapThreshold = Math.max(600, shipSpeed * dt * 4);
-      const targetPos = v3(smoothedShip);
+      const targetPos = _shipTargetPos.set(smoothedShip.x, smoothedShip.y, smoothedShip.z);
       if (
         !this.flightPosition ||
         this.flightShipKind !== kind ||
         this.flightPosition.distanceTo(targetPos) > snapThreshold
       ) {
-        this.flightPosition = targetPos;
+        this.flightPosition = this.flightPosition ?? new THREE.Vector3();
+        this.flightPosition.copy(targetPos);
       } else if (!smoothedShip.grounded && Number.isFinite(dt)) {
         // Pure velocity extrapolation toward target with gentle error correction eliminates 30Hz step jitter
         this.flightPosition.x += (smoothedShip.vx ?? 0) * dt;
@@ -1056,17 +1148,15 @@ export class GameView {
 
     if (!me) {
       const padY = FIGHTER_POS.y;
-      let goalPos: THREE.Vector3;
-      let goalTarget: THREE.Vector3;
       let goalFov = 58;
       if (this.titleCameraShot === "orbital-gate") {
         // High orbital vantage looking through the Ancient North Warp Gate toward Kepler & Saturn
-        goalPos = new THREE.Vector3(
+        _titleGoalPos.set(
           -360 + Math.sin(t * 0.14) * 52,
           3680 + Math.cos(t * 0.18) * 24,
           -7540 + Math.sin(t * 0.1) * 35,
         );
-        goalTarget = new THREE.Vector3(1650, 4180, -9150);
+        _titleGoalTarget.set(1650, 4180, -9150);
         goalFov = 58;
       } else if (this.titleCameraShot === "rift-citadel") {
         // Elevated overlook directly framing the geothermal lava rift valley (-150, -210..-240)
@@ -1074,8 +1164,8 @@ export class GameView {
         const rx = -112 + Math.sin(t * 0.12) * 8;
         const rz = -126 + Math.cos(t * 0.1) * 6;
         const ry = Math.max(132, groundAt(rx, rz) + 46) + Math.cos(t * 0.16) * 2.5;
-        goalPos = new THREE.Vector3(rx, ry, rz);
-        goalTarget = new THREE.Vector3(-156, 86, -245);
+        _titleGoalPos.set(rx, ry, rz);
+        _titleGoalTarget.set(-156, 86, -245);
         goalFov = 54;
       } else {
         // Default interstellar establishing shot: Fighter + Intergalactic Cruiser on launch pad
@@ -1083,19 +1173,19 @@ export class GameView {
         const px = -12 + Math.sin(t * 0.11) * 2.8;
         const pz = 382 + Math.cos(t * 0.09) * 2.2;
         const py = Math.max(padY + 12, groundAt(px, pz) + 12) + Math.sin(t * 0.16) * 0.6;
-        goalPos = new THREE.Vector3(px, py, pz);
-        goalTarget = new THREE.Vector3(18, padY + 52, 120);
+        _titleGoalPos.set(px, py, pz);
+        _titleGoalTarget.set(18, padY + 52, 120);
         goalFov = 58;
       }
 
-      if (!this.titleCamInitialized || this.titleCamPos.distanceTo(goalPos) > 900) {
-        this.titleCamPos.copy(goalPos);
-        this.titleCamTarget.copy(goalTarget);
+      if (!this.titleCamInitialized || this.titleCamPos.distanceTo(_titleGoalPos) > 900) {
+        this.titleCamPos.copy(_titleGoalPos);
+        this.titleCamTarget.copy(_titleGoalTarget);
         this.titleCamInitialized = true;
       } else {
-        const dampAlpha = 1 - Math.exp(-dt * 3.2);
-        this.titleCamPos.lerp(goalPos, dampAlpha);
-        this.titleCamTarget.lerp(goalTarget, dampAlpha);
+        const dampAlpha = 1 - Math.exp(-dt * GAME_CONFIG.camera.titleDampRate);
+        this.titleCamPos.lerp(_titleGoalPos, dampAlpha);
+        this.titleCamTarget.lerp(_titleGoalTarget, dampAlpha);
       }
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.titleCamPos);
@@ -1108,6 +1198,10 @@ export class GameView {
         this.lastCollected = me.crystals;
         this.lastLanding = me.landingId;
         this.lastLevel = me.level;
+        this.lastShipCollisionId = s?.adventure.ship.collisionId ?? 0;
+        this.lastDiscoveryCount = s?.discoveries.length ?? 0;
+        this.lastBoosting = Boolean(s?.adventure.ship.boosting);
+        this.lastWarpUntil = s?.adventure.ship.warpUntil ?? 0;
         this.lastMe = me.id;
       }
       const speed = Math.hypot(me.vx, me.vz);
@@ -1117,6 +1211,24 @@ export class GameView {
         const speedRatio = clamp(shipSpeed / SHIP_VFX_SPEED_REF, 0, 1.0);
         const isBoostNow = pilotFlight ? pilotFlight.boosting : Boolean(ship.boosting);
         const isBrakeNow = pilotFlight ? pilotFlight.braking : Boolean(ship.braking);
+        if (!this.externalEvents) {
+          if (isBoostNow && !this.lastBoosting) {
+            this.events.emit("ship:boost_ignited", {
+              kind: ship.kind ?? "light_fighter",
+              speed: Math.hypot(ship.vx ?? 0, ship.vy ?? 0, ship.vz ?? 0),
+            });
+          }
+          const warpUntil = ship.warpUntil ?? 0;
+          if (warpUntil > this.lastWarpUntil) {
+            this.events.emit("ship:warp_transit", {
+              fromGate: "",
+              toGate: "",
+              kind: ship.kind ?? "light_fighter",
+            });
+          }
+          this.lastWarpUntil = warpUntil;
+        }
+        this.lastBoosting = isBoostNow;
         const pulseKick = (ship.boostPulse ?? 0) * 5.2 * this.effects;
         const brakeDip = isBrakeNow ? 2.2 * this.effects : 0;
         let fov = 62 + speedRatio * 15 + (isBoostNow ? 3.5 : 0) + pulseKick - brakeDip;
@@ -1133,6 +1245,8 @@ export class GameView {
       const target = eyePosition(me);
       const up = playerUp(me);
       const orientation = viewOrientation(me);
+      this.lastEventPlayerPos = me;
+      this.lastEventBodyId = me.planet ?? null;
       this.camera.up.copy(up);
       this.camera.quaternion.copy(orientation);
       this.cameraObstructed = false;
@@ -1146,18 +1260,25 @@ export class GameView {
           undefined,
           ship.pitch ?? 0,
         );
-        const localUp =
-          celestialAlign.captureWeight > 0.05 ? celestialAlign.up.clone() : new THREE.Vector3(0, 1, 0);
+        if (celestialAlign.captureWeight > 0.05) {
+          _localUp.copy(celestialAlign.up);
+        } else {
+          _localUp.copy(_worldUp);
+        }
 
         const hullModel = this.interplanetary.shipMeshes?.get(ship.kind ?? "light_fighter");
-        const shipPos = hullModel ? hullModel.position.clone() : v3(ship);
-        const shipForward = celestialFlightFrame(ship, ship.yaw).forward;
+        if (hullModel) {
+          _shipPos.copy(hullModel.position);
+        } else {
+          _shipPos.set(ship.x, ship.y, ship.z);
+        }
+        _shipForward.copy(celestialFlightFrame(ship, ship.yaw).forward);
 
         const verticalTrim = clamp((me.pitch ?? 0) * 0.45 + (ship.pitch ?? 0) * 1.1, -0.6, 0.6);
-        const idealFocus = shipPos
-          .clone()
-          .addScaledVector(localUp, 1.8 + verticalTrim * 4.5)
-          .addScaledVector(shipForward, 4.5);
+        _idealFocus
+          .copy(_shipPos)
+          .addScaledVector(_localUp, 1.8 + verticalTrim * 4.5)
+          .addScaledVector(_shipForward, 4.5);
 
         const hull = SPAWN_FLEET[ship.kind ?? "light_fighter"];
         const baseDist = Math.max(22, hull.halfLength * 3);
@@ -1175,35 +1296,35 @@ export class GameView {
         );
         const lagDist = clamp(shipSpeed * 0.09, 0, 8.5) + this.flightSpringArm.boostLag;
 
-        const idealCamPos = shipPos
-          .clone()
-          .addScaledVector(localUp, baseH - verticalTrim * 3.2)
-          .addScaledVector(shipForward, -(baseDist + lagDist));
+        _idealCamPos
+          .copy(_shipPos)
+          .addScaledVector(_localUp, baseH - verticalTrim * 3.2)
+          .addScaledVector(_shipForward, -(baseDist + lagDist));
         const targetRoll = -ship.bank * 0.65;
-        const radialVelocity = new THREE.Vector3(ship.vx, ship.vy, ship.vz).dot(localUp);
+        const radialVelocity = _scratchVel.set(ship.vx, ship.vy, ship.vz).dot(_localUp);
         const targetPitch =
           clamp(radialVelocity / 28, -0.3, 0.3) * 0.18 + (ship.pitch ?? 0) * 0.18;
 
-        // Lock chase camera directly to the already-smoothed shipPos + damped local offset
+        // Lock chase camera directly to the already-smoothed _shipPos + damped local offset
         // so camera and hull never oscillate out-of-phase (eliminates double-damping stutter & ghosting).
-        const idealOffset = idealCamPos.clone().sub(shipPos);
-        const focusOffset = idealFocus.clone().sub(shipPos);
+        _idealOffset.copy(_idealCamPos).sub(_shipPos);
+        _focusOffset.copy(_idealFocus).sub(_shipPos);
         if (
           !this.flightSpringArm.initialized ||
-          this.flightSpringArm.position.distanceTo(idealCamPos) > Math.max(600, shipSpeed * dt * 4)
+          this.flightSpringArm.position.distanceTo(_idealCamPos) > Math.max(600, shipSpeed * dt * 4)
         ) {
-          this.flightSpringArm.focus.copy(idealFocus);
-          this.flightSpringArm.position.copy(idealCamPos);
+          this.flightSpringArm.focus.copy(_idealFocus);
+          this.flightSpringArm.position.copy(_idealCamPos);
           this.flightSpringArm.roll = targetRoll;
           this.flightSpringArm.pitch = targetPitch;
           this.flightSpringArm.initialized = true;
         } else {
-          const prevCamOffset = this.flightSpringArm.position.clone().sub(shipPos);
-          const prevFocusOffset = this.flightSpringArm.focus.clone().sub(shipPos);
-          prevCamOffset.lerp(idealOffset, 1 - Math.exp(-dt * 12));
-          prevFocusOffset.lerp(focusOffset, 1 - Math.exp(-dt * 16));
-          this.flightSpringArm.position.copy(shipPos).add(prevCamOffset);
-          this.flightSpringArm.focus.copy(shipPos).add(prevFocusOffset);
+          _prevCamOffset.copy(this.flightSpringArm.position).sub(_shipPos);
+          _prevFocusOffset.copy(this.flightSpringArm.focus).sub(_shipPos);
+          _prevCamOffset.lerp(_idealOffset, 1 - Math.exp(-dt * 12));
+          _prevFocusOffset.lerp(_focusOffset, 1 - Math.exp(-dt * 16));
+          this.flightSpringArm.position.copy(_shipPos).add(_prevCamOffset);
+          this.flightSpringArm.focus.copy(_shipPos).add(_prevFocusOffset);
           this.flightSpringArm.roll = THREE.MathUtils.damp(
             this.flightSpringArm.roll,
             targetRoll,
@@ -1219,31 +1340,30 @@ export class GameView {
         }
 
         this.camera.position.copy(this.flightSpringArm.position);
-        this.camera.up.copy(localUp);
+        this.camera.up.copy(_localUp);
         this.camera.lookAt(this.flightSpringArm.focus);
         this.camera.rotateZ(this.flightSpringArm.roll);
         this.camera.rotateX(this.flightSpringArm.pitch);
       } else {
         this.flightSpringArm.initialized = false;
         if (this.thirdPerson) {
-          const offset = new THREE.Vector3(
-            0,
-            me.seat >= 0 ? 6 : 0,
-            me.seat >= 0 ? 23 : 8,
-          ).applyQuaternion(orientation);
-          const desired = target.clone().add(offset);
-          let range = offset.length();
-          if (physics) range = Math.min(range, physics.cameraDistance(target, desired));
+          _camOffset
+            .set(0, me.seat >= 0 ? 6 : 0, me.seat >= 0 ? 23 : 8)
+            .applyQuaternion(orientation);
+          _camDesired.copy(target).add(_camOffset);
+          const offsetLen = _camOffset.length();
+          let range = offsetLen;
+          if (physics) range = Math.min(range, physics.cameraDistance(target, _camDesired));
           for (let f = 0.08; f <= 1; f += 0.035) {
-            const q = target.clone().addScaledVector(offset, f);
-            if (!me.planet && q.y < groundAt(q.x, q.z) + 0.55) {
-              range = Math.min(range, offset.length() * Math.max(0.06, f - 0.04));
+            _camProbe.copy(target).addScaledVector(_camOffset, f);
+            if (!me.planet && _camProbe.y < groundAt(_camProbe.x, _camProbe.z) + 0.55) {
+              range = Math.min(range, offsetLen * Math.max(0.06, f - 0.04));
               break;
             }
           }
-          this.cameraObstructed = range < offset.length() - 0.2;
+          this.cameraObstructed = range < offsetLen - 0.2;
           this.cameraRange = range;
-          this.camera.position.copy(target).addScaledVector(offset, range / offset.length());
+          this.camera.position.copy(target).addScaledVector(_camOffset, range / offsetLen);
         } else {
           this.cameraRange = 0;
           this.camera.position.copy(target);
@@ -1284,10 +1404,12 @@ export class GameView {
         const colId = ship.collisionId ?? 0;
         if (colId > this.lastShipCollisionId) {
           this.lastShipCollisionId = colId;
-          this.flightShake = Math.max(
-            this.flightShake,
-            0.45 + (ship.collisionIntensity ?? 0.5) * 0.75,
-          );
+          if (!this.externalEvents) {
+            this.events.emit("ship:collision", {
+              kind: ship.kind ?? "light_fighter",
+              intensity: ship.collisionIntensity ?? 0.5,
+            });
+          }
         }
         const isBoostNow = pilotFlight ? pilotFlight.boosting : Boolean(ship.boosting);
         const isBrakeNow = pilotFlight ? pilotFlight.braking : Boolean(ship.braking);
@@ -1296,10 +1418,10 @@ export class GameView {
           : isBrakeNow
             ? 0.14
             : 0;
-        this.flightShake = Math.max(engineRumble, this.flightShake * Math.exp(-dt * 10));
+        this.flightShake = Math.max(engineRumble, this.flightShake * Math.exp(-dt * GAME_CONFIG.camera.shakeDecayFlight));
       } else {
         this.flightShake = 0;
-        this.shake *= Math.exp(-dt * 12);
+        this.shake *= Math.exp(-dt * GAME_CONFIG.camera.shakeDecayOnFoot);
       }
 
       if (!isDriving && playing && this.effects > 0 && this.shake > 0.001) {
@@ -1314,9 +1436,14 @@ export class GameView {
       }
 
       if (me.crystals > this.lastCollected) {
-        this.sound("pickup", 1 + Math.min(me.combo, 8) * 0.09);
-        this.burst(me, 18, 0x94eeff, 10);
         this.lastCollected = me.crystals;
+        if (!this.externalEvents) {
+          this.events.emit("crystal:collected", {
+            playerId: me.id,
+            total: me.crystals,
+            combo: me.combo,
+          });
+        }
       }
       if (me.landingId > this.lastLanding) {
         this.sound("land");
@@ -1337,8 +1464,14 @@ export class GameView {
       if (me.vy > 8 && this.lastY <= 0 && !me.jetting) this.sound("jump");
       this.lastY = me.vy;
       if (me.level > this.lastLevel) {
-        this.sound("beacon");
         this.lastLevel = me.level;
+        if (!this.externalEvents) {
+          this.events.emit("beacon:activated", {
+            id: Math.max(0, me.level - 1),
+            name: "",
+            activeCount: me.level,
+          });
+        }
       }
       this.jetTimer += dt;
       if (me.jetting && this.jetTimer > 0.045) {
@@ -1453,11 +1586,6 @@ export class GameView {
     }
 
     this.syncSkyCamera();
-    this.musicLayers.forEach((a, i) => {
-      const goal =
-        i === 0 ? 0.48 : i === 1 && level >= 1 ? 0.4 : i === 2 && level >= 3 ? 0.45 : 0;
-      a.setVolume(THREE.MathUtils.damp(a.getVolume(), goal, 1, dt));
-    });
 
     for (const [index, b] of this.beacons.entries()) {
       const data = s?.beacons[index];
@@ -1710,9 +1838,17 @@ export class GameView {
     );
     const discoveryCount = s?.discoveries.length ?? 0;
     if (discoveryCount > this.lastDiscoveryCount) {
-      this.interplanetary.triggerScanPulse(viewerPos, capturedBody?.id ?? me?.planet ?? null);
+      this.lastDiscoveryCount = discoveryCount;
+      if (!this.externalEvents) {
+        this.events.emit("poi:discovered", {
+          poiId: s?.discoveries[discoveryCount - 1] ?? "",
+          name: "",
+          planet: capturedBody?.id ?? me?.planet ?? null,
+          found: discoveryCount,
+          total: discoveryCount,
+        });
+      }
     }
-    this.lastDiscoveryCount = discoveryCount;
 
     for (const [id, g] of this.markers) {
       if (!s?.markers.some((m) => m.owner === id)) {
@@ -1724,50 +1860,43 @@ export class GameView {
       let g = this.markers.get(m.owner);
       if (!g) {
         g = new THREE.Group();
-        const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(2, 0.06, 8, 48),
-          glowMaterial(0xffce90, 0.8),
-        );
+        const ring = new THREE.Mesh(this.markerRingGeo, this.markerRingMat);
         ring.rotation.x = Math.PI / 2;
         g.add(ring);
-        const ray = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.045, 0.045, 18, 6),
-          glowMaterial(0xffce90, 0.6),
-        );
+        const ray = new THREE.Mesh(this.markerRayGeo, this.markerRayMat);
         ray.position.y = 9;
         g.add(ray);
         this.markers.set(m.owner, g);
         this.scene.add(g);
       }
-      g.position.copy(v3(m));
+      g.position.set(m.x, m.y, m.z);
       g.children[0].rotation.z = worldTime;
     }
 
-    // Zero-GC in-place particle update (no per-frame Array.filter or THREE.Color.clone)
-    let writeIdx = 0;
-    for (let i = 0; i < this.particles.length; i++) {
+    // True zero-GC fixed-pool particle update
+    for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
+      if (p.life <= 0) {
+        this.particleSizes[i] = 0;
+        continue;
+      }
       p.life -= dt;
-      if (p.life <= 0) continue;
+      if (p.life <= 0) {
+        p.life = 0;
+        this.particleSizes[i] = 0;
+        continue;
+      }
       p.p.addScaledVector(p.v, dt);
       p.v.y -= dt * 1.5;
       const ratio = p.life / p.max;
-      const o = writeIdx * 3;
+      const o = i * 3;
       this.particlePositions[o] = p.p.x;
       this.particlePositions[o + 1] = p.p.y;
       this.particlePositions[o + 2] = p.p.z;
       this.particleColors[o] = p.color.r * ratio;
       this.particleColors[o + 1] = p.color.g * ratio;
       this.particleColors[o + 2] = p.color.b * ratio;
-      this.particleSizes[writeIdx] = p.size * ratio;
-      this.particles[writeIdx] = p;
-      writeIdx++;
-    }
-    if (writeIdx < this.particles.length) {
-      this.particles.length = writeIdx;
-    }
-    for (let i = writeIdx; i < 240; i++) {
-      this.particleSizes[i] = 0;
+      this.particleSizes[i] = p.size * ratio;
     }
     this.particlePoints.geometry.getAttribute("position").needsUpdate = true;
     this.particlePoints.geometry.getAttribute("color").needsUpdate = true;
@@ -1873,5 +2002,53 @@ export class GameView {
     ctx.moveTo(px(me.x), pz(me.z));
     ctx.lineTo(px(me.x) - Math.sin(me.yaw) * 11, pz(me.z) - Math.cos(me.yaw) * 11);
     ctx.stroke();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    removeEventListener("resize", this.onResize);
+    if (this.compileDebounceTimer !== null) {
+      clearTimeout(this.compileDebounceTimer);
+      this.compileDebounceTimer = null;
+    }
+    for (const off of this.eventUnsubs) off();
+    this.eventUnsubs = [];
+    this.events.clear();
+    for (const g of this.markers.values()) this.scene.remove(g);
+    this.markers.clear();
+    this.markerRingGeo.dispose();
+    this.markerRingMat.dispose();
+    this.markerRayGeo.dispose();
+    this.markerRayMat.dispose();
+    this.crystals.geometry.dispose();
+    (this.crystals.material as THREE.Material).dispose();
+    this.crystalHalo.geometry.dispose();
+    (this.crystalHalo.material as THREE.Material).dispose();
+    this.particlePoints.geometry.dispose();
+    (this.particlePoints.material as THREE.Material).dispose();
+    this.rifleEnvironment?.dispose();
+    this.rifleEnvironment = null;
+    this.livingWorld.dispose();
+    this.weatherSystem.dispose();
+    this.nightCamp.dispose();
+    this.computeClient.dispose();
+    try {
+      this.jetSource?.stop();
+      this.jetSource?.disconnect();
+    } catch {}
+    this.jetSource = null;
+    try {
+      this.jetFilter?.disconnect();
+      this.jetGain?.disconnect();
+    } catch {}
+    this.jetFilter = null;
+    this.jetGain = null;
+    this.rifleNoise = null;
+    this.msaaTarget = null;
+    this.composer.dispose();
+    cosmicAudio.dispose();
+    planetarySoundscape.dispose();
+    this.renderer.dispose();
   }
 }

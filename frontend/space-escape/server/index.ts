@@ -11,6 +11,7 @@ import {
   RoomSession,
   roomHealthPayload,
 } from "../shared/room-session";
+import { GAME_CONFIG } from "../shared/game-config";
 import { DT } from "../shared/types";
 
 await initPhysics();
@@ -48,7 +49,17 @@ class EscapeRoom extends Room {
     );
   }
 
-  onLeave(client: Client) {
+  async onLeave(client: Client, code?: number) {
+    const consented = code === 1000 || code === 4000;
+    if (!consented && this.session.sim.s.phase === "active" && this.session.sim.player(client.sessionId)) {
+      try {
+        await this.allowReconnection(client, GAME_CONFIG.multiplayer.reconnectGraceSec);
+        this.session.sendSnapshot(client.sessionId);
+        return;
+      } catch {
+        // Reconnection window expired or client aborted.
+      }
+    }
     this.session.leave(client.sessionId);
   }
 

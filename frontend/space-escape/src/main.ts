@@ -60,6 +60,15 @@ import type { Simulation } from "../shared/simulation";
 import type { MovementWorld } from "../shared/physics";
 import type { PortalAction } from "../shared/portals";
 import type { TitleCameraShotId } from "../shared/event-bus";
+import {
+  GAME_CONFIG,
+  ROOM_PROTOCOL_VERSION,
+  USER_SETTINGS_STORAGE_KEY,
+  defaultUserSettings,
+  isActionActive,
+  parseUserSettings,
+  type UserSettings,
+} from "../shared/game-config";
 import { GameView, type Equipment } from "./scene";
 import {
   downloadAsset,
@@ -100,11 +109,24 @@ let pending: Input[] = [];
 let sequence = 0;
 let yaw = 0;
 let pitch = 0;
-let playerAmmo = 24;
+let playerAmmo: number = GAME_CONFIG.weapon.rifleMagSize;
 let playerReloadTime = 0;
+let virtualFireHeld = false;
+let virtualGrappleHeld = false;
 let accumulator = 0;
-let lastFrame = performance.now();
+const frameTimer = new THREE.Timer();
+frameTimer.connect(document);
 let spaceAt = 0;
+let simEventUnsub: (() => void) | null = null;
+let reconnectTimer: number | null = null;
+let reconnectAttempt = 0;
+let reconnectToken: string | undefined;
+let lastRoomId: string | null = null;
+let intentionalLeave = false;
+let sessionEpoch = 0;
+let settings: UserSettings = defaultUserSettings(
+  matchMedia("(prefers-reduced-motion: reduce)").matches,
+);
 let panel:
   | "landing"
   | "lobby"
@@ -194,23 +216,55 @@ function show(next: typeof panel) {
   document.body.dataset.panel = next ?? "";
   keys.clear();
   pulses.clear();
+  virtualFireHeld = false;
+  virtualGrappleHeld = false;
   spaceAt = 0;
-  if (next) document.exitPointerLock();
+  if (next) {
+    accumulator = 0;
+    document.exitPointerLock();
+  }
 }
 
-function unlockAudio() {
-  const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
+function persistSettings() {
+  try {
+    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {}
+}
+
+function loadSettings() {
+  const fallback = defaultUserSettings(
+    matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  try {
+    const raw = localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      settings = parseUserSettings(JSON.parse(raw), fallback);
+      return;
+    }
+    const legacyCallsign = localStorage.getItem("last_light_callsign");
+    settings = legacyCallsign
+      ? { ...fallback, callsign: legacyCallsign.trim().slice(0, 16) || fallback.callsign }
+      : fallback;
+  } catch {
+    settings = fallback;
+  }
+}
+
+function applyAudioVolume() {
+  const vol = muted ? 0 : settings.volume;
+  view.listener?.setMasterVolume(vol);
   cosmicAudio.setVolume(vol);
   planetarySoundscape.setVolume(vol);
   planetarySoundscape.setMuted(muted);
+}
+
+function unlockAudio() {
+  applyAudioVolume();
+  const vol = muted ? 0 : settings.volume;
   void view
     .audio(vol)
     .then(() => {
-      const currentVol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
-      view.listener?.setMasterVolume(currentVol);
-      cosmicAudio.setVolume(currentVol);
-      planetarySoundscape.setVolume(currentVol);
-      planetarySoundscape.setMuted(muted);
+      applyAudioVolume();
     })
     .catch(() => notice("音频暂时不可用"));
 }
@@ -251,14 +305,37 @@ function selectedSoloSeed(): number {
 const callsign = () => {
   const val = $<HTMLInputElement>("callsign").value.trim().slice(0, 16);
   if (val) {
-    try {
-      localStorage.setItem("last_light_callsign", val);
-    } catch {}
+    settings.callsign = val;
+    persistSettings();
   }
   return val || "探索员";
 };
 
+function clearReconnectState() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  reconnectAttempt = 0;
+  reconnecting = false;
+  const el = document.getElementById("reconnectStatus");
+  if (el) {
+    el.hidden = true;
+    el.textContent = "";
+  }
+}
+
 function releaseSession() {
+  sessionEpoch++;
+  intentionalLeave = true;
+  clearReconnectState();
+  reconnectToken = undefined;
+  lastRoomId = null;
+  if (simEventUnsub) {
+    simEventUnsub();
+    simEventUnsub = null;
+  }
+  view.externalEvents = false;
   const old = room;
   room = null;
   if (old) void old.leave();
@@ -269,7 +346,10 @@ function releaseSession() {
   state = me = predicted = null;
   portalActions.length = 0;
   pending = [];
-  reconnecting = false;
+  virtualFireHeld = false;
+  virtualGrappleHeld = false;
+  playerAmmo = GAME_CONFIG.weapon.rifleMagSize;
+  playerReloadTime = 0;
   sequence = 0;
   yaw = 0;
   pitch = 0;
@@ -282,9 +362,9 @@ function releaseSession() {
   const savePhotoBtn = $("savePhoto") as HTMLButtonElement | null;
   if (savePhotoBtn) savePhotoBtn.disabled = true;
   const skateBtn = $("toggleSkate");
-  if (skateBtn) skateBtn.textContent = "装备滑板 (K)";
+  if (skateBtn) skateBtn.textContent = "装备滑板 (Z)";
   hudController.reset();
-  view.lastMe = "";
+  view.resetSessionState();
   delete document.body.dataset.phase;
   $("journal").hidden = true;
   document.exitPointerLock();
@@ -326,6 +406,10 @@ function receive(next: Snapshot) {
   const previousTransit = me?.portalTransit ?? 0;
   state = next;
   me = state.players.find((p) => p.id === (room?.sessionId || "local")) || null;
+  if (me) {
+    playerAmmo = me.ammo ?? GAME_CONFIG.weapon.rifleMagSize;
+    playerReloadTime = me.reloadTime ?? 0;
+  }
   if (me && me.seat >= 0 && (next.adventure.ship.warpUntil ?? 0) > previousWarp) {
     yaw = me.yaw;
     pending = [];
@@ -368,7 +452,7 @@ function receive(next: Snapshot) {
     text("linkState", `房间 ${room.roomId} · ${next.players.length}/${MAX_PLAYERS} 人`);
   }
   if (reconnecting) {
-    reconnecting = false;
+    clearReconnectState();
     text("pauseTitle", "片刻，仰望星空");
   }
   if (next.phase === "active" && panel === "lobby") {
@@ -428,6 +512,11 @@ async function practice(requestedSeed?: number) {
     const seedInput = $("cosmosSeed") as HTMLInputElement | null;
     if (seedInput) seedInput.value = String(seed);
     sim = new SimulationCtor!(seed);
+    if (simEventUnsub) simEventUnsub();
+    view.externalEvents = true;
+    simEventUnsub = sim.events.onAny((env) => {
+      view.events.emit(env.type, env.payload as never);
+    });
     sim.add("local", callsign());
     sim.start("local");
     receive(sim.snapshot());
@@ -482,6 +571,116 @@ setupFeedbackPanel({
   notice,
 });
 
+function wireRoomHandlers(joined: MultiplayerRoom) {
+  if (joined.reconnectionToken) {
+    reconnectToken = joined.reconnectionToken;
+  }
+  joined.onMessage("snapshot", receive);
+  joined.onMessage("welcome", (data: any) => {
+    if (data && data.ok === false) {
+      intentionalLeave = true;
+      clearReconnectState();
+      notice(`协议版本不兼容：服务端 ${data.protocolVersion ?? "unknown"}`);
+      return;
+    }
+    if (!joined.reconnectionToken && typeof data?.reconnectToken === "string" && data.reconnectToken) {
+      reconnectToken = data.reconnectToken;
+    }
+  });
+  joined.onMessage("chat", (data: any) => chatConsole.addMessage(data));
+  joined.onError(() => notice("通讯异常，正在尝试保持连接"));
+  joined.onLeave((info) => {
+    if (room !== joined || intentionalLeave || state?.phase === "lobby") return;
+    if (info?.code === 1000 || info?.code === 4000 || info?.code === 4001 || info?.code === 4003) {
+      reconnecting = true;
+      show("paused");
+      text("pauseTitle", "通讯已断开");
+      const el = document.getElementById("reconnectStatus");
+      if (el) {
+        el.hidden = false;
+        el.textContent = info.code === 4003 ? "会话已过期，请返回主界面重新加入。" : "房间已拒绝连接，请返回主界面重试。";
+      }
+      return;
+    }
+    scheduleAutoReconnect();
+  });
+}
+
+function scheduleAutoReconnect() {
+  if (!endpoint || !lastRoomId || intentionalLeave) return;
+  if (reconnectAttempt >= GAME_CONFIG.multiplayer.reconnectMaxAttempts) {
+    reconnecting = true;
+    show("paused");
+    text("pauseTitle", "通讯已断开");
+    const el = document.getElementById("reconnectStatus");
+    if (el) {
+      el.hidden = false;
+      el.textContent = "多次重连失败，请返回主界面重新加入。";
+    }
+    return;
+  }
+  const epoch = sessionEpoch;
+  reconnecting = true;
+  show("paused");
+  text("pauseTitle", "正在恢复通讯");
+  const attempt = ++reconnectAttempt;
+  const delayMs = Math.min(
+    GAME_CONFIG.multiplayer.reconnectMaxDelayMs,
+    GAME_CONFIG.multiplayer.reconnectBaseDelayMs * Math.pow(2, attempt - 1),
+  );
+  const el = document.getElementById("reconnectStatus");
+  if (el) {
+    el.hidden = false;
+    el.textContent = `连接中断，正在尝试第 ${attempt}/${GAME_CONFIG.multiplayer.reconnectMaxAttempts} 次重连…`;
+  }
+  if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+  reconnectTimer = window.setTimeout(async () => {
+    reconnectTimer = null;
+    if (epoch !== sessionEpoch || !endpoint || !lastRoomId || intentionalLeave) return;
+    try {
+      const prevSessionId = room?.sessionId;
+      const rejoined = await connectPartyRoom(
+        endpoint,
+        lastRoomId,
+        callsign(),
+        false,
+        reconnectToken,
+      );
+      if (epoch !== sessionEpoch || intentionalLeave) {
+        void rejoined.leave();
+        return;
+      }
+      correction = { x: 0, y: 0, z: 0 };
+      if (prevSessionId && rejoined.sessionId !== prevSessionId) {
+        pending = [];
+      }
+      room = rejoined;
+      wireRoomHandlers(rejoined);
+      rejoined.send("hello", { version: ROOM_PROTOCOL_VERSION });
+      rejoined.send("sync");
+      clearReconnectState();
+      show(null);
+      lock();
+      notice("已重新连接至房间");
+    } catch (err) {
+      if (epoch !== sessionEpoch || intentionalLeave) return;
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (msg.includes("expired") || msg.includes("full") || msg.includes("4001") || msg.includes("4003")) {
+        reconnecting = true;
+        show("paused");
+        text("pauseTitle", "通讯已断开");
+        const statusEl = document.getElementById("reconnectStatus");
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = "会话已失效或房间已满，请返回主界面重新加入。";
+        }
+        return;
+      }
+      scheduleAutoReconnect();
+    }
+  }, delayMs);
+}
+
 async function connect(create: boolean) {
   if (!endpoint) {
     text("entryStatus", "通讯频道暂未接通");
@@ -492,6 +691,9 @@ async function connect(create: boolean) {
     text("entryStatus", "请输入六位房间编号");
     return;
   }
+  sessionEpoch++;
+  intentionalLeave = false;
+  clearReconnectState();
   $<HTMLButtonElement>("launch").disabled = $<HTMLButtonElement>("join").disabled = true;
   text("entryStatus", "正在建立通讯…");
   unlockAudio();
@@ -503,18 +705,11 @@ async function connect(create: boolean) {
       create,
     );
     room = joined;
-    joined.onMessage("snapshot", receive);
-    joined.onMessage("chat", (data: any) => chatConsole.addMessage(data));
-    joined.onError(() => notice("通讯异常，请稍后重试"));
-    joined.onLeave(() => {
-      if (room === joined && state?.phase !== "lobby") {
-        reconnecting = true;
-        show("paused");
-        text("pauseTitle", "通讯已断开");
-      }
-    });
+    lastRoomId = joined.roomId;
+    wireRoomHandlers(joined);
     text("roomLabel", joined.roomId);
     text("linkState", `房间 ${joined.roomId}`);
+    joined.send("hello", { version: ROOM_PROTOCOL_VERSION });
     joined.send("sync");
     show("lobby");
     // Prediction is only needed after the expedition starts. Warm it while the
@@ -543,9 +738,9 @@ function toggleHoverboard() {
   if (panel || !state || state.phase === "lobby" || !me) return;
   stunts.isSkating = !stunts.isSkating;
   view.sound(stunts.isSkating ? "jump" : "dash", 1.2);
-  notice(stunts.isSkating ? "反重力滑板已装备 (按 K 收起)" : "反重力滑板已收起");
+  notice(stunts.isSkating ? "反重力滑板已装备 (按 Z 收起)" : "反重力滑板已收起");
   const btn = $("toggleSkate");
-  if (btn) btn.textContent = stunts.isSkating ? "收起滑板 (K)" : "装备滑板 (K)";
+  if (btn) btn.textContent = stunts.isSkating ? "收起滑板 (Z)" : "装备滑板 (Z)";
 }
 
 function makeInput(): Input {
@@ -557,28 +752,37 @@ function makeInput(): Input {
     portalTransit: me?.portalTransit ?? 0,
     warpUntil: state?.adventure.ship.warpUntil ?? 0,
     forward: active
-      ? Number(keys.has("KeyW") || (!aboard && keys.has("ArrowUp"))) -
-        Number(keys.has("KeyS") || (!aboard && keys.has("ArrowDown")))
+      ? Number(isActionActive(keys, aboard ? "ship_forward" : "move_forward")) -
+        Number(isActionActive(keys, aboard ? "ship_back" : "move_back"))
       : 0,
-    side: active ? Number(keys.has("KeyD")) - Number(keys.has("KeyA")) : 0,
+    side: active
+      ? Number(isActionActive(keys, aboard ? "ship_right" : "move_right")) -
+        Number(isActionActive(keys, aboard ? "ship_left" : "move_left"))
+      : 0,
     yaw,
     pitch,
-    sprint: active && (keys.has("ShiftLeft") || keys.has("ShiftRight")),
-    jump: active && (keys.has("Space") || pulses.has("Space")),
+    sprint: active && isActionActive(keys, aboard ? "ship_boost" : "sprint"),
+    jump: active && isActionActive(keys, aboard ? "ship_climb" : "jump_jet", pulses),
     jet:
       active &&
-      (keys.has("KeyJ") ||
-        ((keys.has("Space") || pulses.has("Space")) && performance.now() - spaceAt > 220)),
-    dash: active && (keys.has("KeyC") || pulses.has("KeyC")),
+      !aboard &&
+      isActionActive(keys, "jump_jet", pulses) &&
+      performance.now() - spaceAt > GAME_CONFIG.controls.jetHoldDelayMs,
+    dash: active && !aboard && isActionActive(keys, "dash", pulses),
     grapple:
       active &&
-      (keys.has("KeyQ") ||
-        pulses.has("KeyQ") ||
+      !aboard &&
+      (isActionActive(keys, "grapple_hold", pulses) ||
+        virtualGrappleHeld ||
         (view.activeWeapon === "grapple" && keys.has("Mouse0"))),
-    fire: active && view.activeWeapon !== "portal" && (keys.has("Mouse0") || keys.has("KeyT")),
-    brake: active && keys.has("KeyX"),
-    descend: active && aboard && (keys.has("ControlLeft") || keys.has("ControlRight") || keys.has("KeyC")),
-    interact: active && (keys.has("KeyE") || pulses.has("KeyE")),
+    fire:
+      active &&
+      view.activeWeapon !== "portal" &&
+      (keys.has("Mouse0") || virtualFireHeld),
+    reload: active && !aboard && isActionActive(keys, "reload", pulses),
+    brake: active && isActionActive(keys, "ship_brake"),
+    descend: active && aboard && isActionActive(keys, "ship_descend"),
+    interact: active && isActionActive(keys, "interact", pulses),
     skate: active && stunts.isSkating,
   };
   pulses.clear();
@@ -591,33 +795,26 @@ function step() {
   if (!panel) {
     const aboard = me.seat >= 0;
     yaw +=
-      (Number(keys.has("ArrowLeft") || keys.has("KeyJ")) -
-        Number(keys.has("ArrowRight") || keys.has("KeyL"))) *
+      (Number(isActionActive(keys, aboard ? "ship_yaw_left" : "look_left")) -
+        Number(isActionActive(keys, aboard ? "ship_yaw_right" : "look_right"))) *
       DT *
-      1.5;
+      GAME_CONFIG.controls.keyTurnRate;
     const arrowPitch = aboard
-      ? (Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"))) * 1.4
+      ? (Number(isActionActive(keys, "ship_pitch_up")) -
+          Number(isActionActive(keys, "ship_pitch_down"))) *
+        GAME_CONFIG.controls.keyPitchRate
       : 0;
     const pitchDelta =
       (arrowPitch +
-        (!aboard ? Number(keys.has("KeyI")) - (keys.has("KeyK") ? 3.0 : 0) : 0)) *
+        (!aboard
+          ? Number(isActionActive(keys, "look_up")) -
+            (isActionActive(keys, "look_down") ? GAME_CONFIG.controls.keyPitchDownRate : 0)
+          : 0)) *
       DT;
-    const maxPitchLimit = aboard ? 1.18 : 1.3;
+    const maxPitchLimit = aboard
+      ? GAME_CONFIG.controls.pitchLimitAboard
+      : GAME_CONFIG.controls.pitchLimitOnFootKey;
     pitch = Math.max(-maxPitchLimit, Math.min(maxPitchLimit, pitch + pitchDelta));
-  }
-  if (playerReloadTime > 0) {
-    playerReloadTime = Math.max(0, playerReloadTime - DT);
-    if (playerReloadTime === 0) playerAmmo = 24;
-  }
-  if (
-    view.activeWeapon === "rifle" &&
-    (keys.has("Mouse0") || keys.has("KeyT")) &&
-    playerReloadTime <= 0
-  ) {
-    if (playerAmmo > 0) {
-      playerAmmo = Math.max(0, playerAmmo - 1);
-      if (playerAmmo === 0) playerReloadTime = 2.0;
-    }
   }
   if (sim) {
     if (panel) return;
@@ -629,7 +826,7 @@ function step() {
     const i = makeInput();
     room.send("input", i);
     pending.push(i);
-    if (pending.length > 120) {
+    if (pending.length > GAME_CONFIG.multiplayer.maxPendingInputs) {
       pending = [];
       show("paused");
       notice("网络延迟过高，请等待同步");
@@ -662,13 +859,17 @@ let measureSeconds = 0;
 let fps = 60;
 
 function frame(now: number) {
-  const elapsed = (now - lastFrame) / 1000;
-  const dt = Math.min(0.15, elapsed);
-  lastFrame = now;
-  accumulator += dt;
-  while (accumulator >= DT) {
-    accumulator -= DT;
-    step();
+  frameTimer.update();
+  const elapsed = Math.max(0, frameTimer.getDelta());
+  const dt = Math.min(GAME_CONFIG.camera.maxFrameDeltaSec, elapsed);
+  if (panel || reconnecting) {
+    accumulator = 0;
+  } else {
+    accumulator += dt;
+    while (accumulator >= DT) {
+      accumulator -= DT;
+      step();
+    }
   }
   for (const axis of ["x", "y", "z"] as const) {
     correction[axis] *= Math.exp(-dt * 18);
@@ -690,17 +891,14 @@ function frame(now: number) {
   const pilotFlight = state?.adventure.ship
     ? isPilot && controlsActive
       ? {
-          boosting: (keys.has("ShiftLeft") || keys.has("ShiftRight")) && !keys.has("KeyX"),
-          braking: keys.has("KeyX"),
-          climbing: (keys.has("Space") || keys.has("KeyJ")) && !keys.has("KeyX"),
+          boosting: isActionActive(keys, "ship_boost") && !isActionActive(keys, "ship_brake"),
+          braking: isActionActive(keys, "ship_brake"),
+          climbing: isActionActive(keys, "ship_climb") && !isActionActive(keys, "ship_brake"),
           descending:
-            keys.has("KeyX") ||
-            keys.has("KeyC") ||
-            keys.has("ControlLeft") ||
-            keys.has("ControlRight"),
+            isActionActive(keys, "ship_brake") || isActionActive(keys, "ship_descend"),
           forwardThrust:
-            !keys.has("KeyX") &&
-            (keys.has("KeyW") || keys.has("ShiftLeft") || keys.has("ShiftRight")),
+            !isActionActive(keys, "ship_brake") &&
+            (isActionActive(keys, "ship_forward") || isActionActive(keys, "ship_boost")),
         }
       : {
           boosting: Boolean(state.adventure.ship.boosting),
@@ -845,23 +1043,26 @@ $("fullscreen").onclick = () => {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen().catch(() => notice("全屏不可用"));
 };
-$("volume").oninput = () => {
-  const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
-  view.listener?.setMasterVolume(vol);
-  cosmicAudio.setVolume(vol);
-  planetarySoundscape.setVolume(vol);
+$("sensitivity").oninput = () => {
+  settings.sensitivity = Number($<HTMLInputElement>("sensitivity").value);
+  persistSettings();
 };
-$<HTMLInputElement>("effects").value = String(view.effects);
+$("volume").oninput = () => {
+  settings.volume = Number($<HTMLInputElement>("volume").value);
+  persistSettings();
+  applyAudioVolume();
+};
 $("effects").oninput = () => {
-  view.effects = Number($<HTMLInputElement>("effects").value);
+  settings.effects = Number($<HTMLInputElement>("effects").value);
+  view.effects = settings.effects;
+  persistSettings();
 };
 $("sound").onclick = () => {
   muted = !muted;
+  settings.muted = muted;
+  persistSettings();
   unlockAudio();
-  const vol = muted ? 0 : Number($<HTMLInputElement>("volume").value);
-  cosmicAudio.setVolume(vol);
-  planetarySoundscape.setVolume(vol);
-  planetarySoundscape.setMuted(muted);
+  applyAudioVolume();
   const icon = document.createElement("i");
   icon.dataset.lucide = muted ? "volume-x" : "volume-2";
   $("sound").replaceChildren(icon);
@@ -892,9 +1093,8 @@ function keyDown(key: string) {
   }
   if (key === "Space" && !keys.has(key)) {
     const now = performance.now();
-    if (stunts.isSkating && now - lastSpaceTime < 350) {
+    if (stunts.isSkating && me?.grounded && now - lastSpaceTime < GAME_CONFIG.controls.doubleTapOllieMs) {
       command("ollie");
-      stunts.recordTrick("OLLIE 360°", 300, stuntCallbacks);
       view.sound("jet", 1.4);
     }
     lastSpaceTime = now;
@@ -1006,14 +1206,12 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyF") togglePortalGun();
   if (e.code === "KeyY") command("recall-fighter");
   if (e.code === "Digit0" || e.code === "Backquote") selectWeapon("none");
-  if (e.code === "KeyQ") selectWeapon(view.activeWeapon === "grapple" ? "none" : "grapple");
   if (e.code === "KeyT") command("mark");
   if (e.code === "KeyV") camera();
   if (e.code === "KeyP") capturePhoto();
-  if (e.code === "KeyK") toggleHoverboard();
+  if (e.code === "KeyZ") toggleHoverboard();
   if (e.code === "KeyR") {
-    if (view.activeWeapon === "rifle" || playerAmmo < 24) playerReloadTime = 2.0;
-    else command("mark");
+    command("reload");
   }
   if (e.code === "KeyB") command("respawn");
   if (e.code === "KeyG") command("heal");
@@ -1023,6 +1221,8 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => keys.delete(e.code));
 addEventListener("blur", () => {
   keys.clear();
+  virtualFireHeld = false;
+  virtualGrappleHeld = false;
   if (sim && state?.phase === "active") show("paused");
 });
 addEventListener(
@@ -1030,8 +1230,11 @@ addEventListener(
   (e) => {
     if (document.pointerLockElement !== canvas || panel) return;
     if (view.activeWeapon === "camera") {
-      const delta = e.deltaY > 0 ? -0.2 : 0.2;
-      view.cameraZoom = Math.max(1.0, Math.min(4.5, view.cameraZoom + delta));
+      const delta = e.deltaY > 0 ? -GAME_CONFIG.weapon.cameraZoomStep : GAME_CONFIG.weapon.cameraZoomStep;
+      view.cameraZoom = Math.max(
+        GAME_CONFIG.weapon.cameraMinZoom,
+        Math.min(GAME_CONFIG.weapon.cameraMaxZoom, view.cameraZoom + delta),
+      );
       return;
     }
     const weapons: Equipment[] = [
@@ -1057,9 +1260,12 @@ addEventListener(
 
 document.addEventListener("mousemove", (e) => {
   if (document.pointerLockElement !== canvas || panel) return;
-  const s = Number($<HTMLInputElement>("sensitivity").value) * 0.0022;
+  const s = settings.sensitivity * GAME_CONFIG.controls.mouseSensitivityScale;
   yaw -= e.movementX * s;
-  pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * s));
+  pitch = Math.max(
+    -GAME_CONFIG.controls.pitchLimitThirdPerson,
+    Math.min(GAME_CONFIG.controls.pitchLimitThirdPerson, pitch - e.movementY * s),
+  );
 });
 canvas.addEventListener("contextmenu", (e) => {
   if (!panel && view.activeWeapon === "portal") e.preventDefault();
@@ -1111,11 +1317,24 @@ document.querySelectorAll<HTMLElement>("[data-move]").forEach((b) =>
     )[b.dataset.move!],
   ),
 );
+function holdVirtual(el: HTMLElement, onChange: (active: boolean) => void) {
+  el.onpointerdown = (e) => {
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    onChange(true);
+  };
+  el.onpointerup = el.onpointercancel = () => onChange(false);
+}
+
 holdKey($("touchInteract"), "KeyE");
 holdKey($("touchJet"), "Space");
-holdKey($("touchDash"), "KeyQ");
+holdVirtual($("touchDash"), (active) => {
+  virtualGrappleHeld = active;
+});
 $("touchMark").onclick = () => command("mark");
-holdKey($("touchFire"), "KeyT");
+holdVirtual($("touchFire"), (active) => {
+  virtualFireHeld = active;
+});
 holdKey($("touchDown"), "KeyX");
 holdKey($("touchBrake"), "ShiftLeft");
 $("inventoryButton").onclick = inventory;
@@ -1170,8 +1389,14 @@ canvas.onpointerdown = (e) => {
 };
 canvas.onpointermove = (e) => {
   if (touch?.id === e.pointerId) {
-    yaw -= (e.clientX - touch.x) * 0.005;
-    pitch = Math.max(-1.35, Math.min(1.35, pitch - (e.clientY - touch.y) * 0.005));
+    yaw -= (e.clientX - touch.x) * GAME_CONFIG.controls.touchLookScale;
+    pitch = Math.max(
+      -GAME_CONFIG.controls.pitchLimitThirdPerson,
+      Math.min(
+        GAME_CONFIG.controls.pitchLimitThirdPerson,
+        pitch - (e.clientY - touch.y) * GAME_CONFIG.controls.touchLookScale,
+      ),
+    );
     touch.x = e.clientX;
     touch.y = e.clientY;
   }
@@ -1202,6 +1427,20 @@ const atmospherePanel = setupAtmospherePanel({
   },
 });
 
+loadSettings();
+$<HTMLInputElement>("callsign").value = settings.callsign;
+$<HTMLInputElement>("sensitivity").value = String(settings.sensitivity);
+$<HTMLInputElement>("volume").value = String(settings.volume);
+$<HTMLInputElement>("effects").value = String(settings.effects);
+view.effects = settings.effects;
+muted = settings.muted;
+if (muted) {
+  const icon = document.createElement("i");
+  icon.dataset.lucide = "volume-x";
+  $("sound").replaceChildren(icon);
+  $("sound").setAttribute("aria-label", "开启声音");
+}
+
 paintIcons();
 show("landing");
 requestAnimationFrame(frame);
@@ -1225,14 +1464,9 @@ void Promise.all([
     if (seedInput && Number.isFinite(urlSeed) && urlSeed > 0) {
       seedInput.value = String(normalizeCosmosSeed(urlSeed));
     }
-    try {
-      const savedCallsign = localStorage.getItem("last_light_callsign");
-      if (savedCallsign) $<HTMLInputElement>("callsign").value = savedCallsign;
-    } catch {}
     $<HTMLInputElement>("callsign").addEventListener("input", (e) => {
-      try {
-        localStorage.setItem("last_light_callsign", (e.target as HTMLInputElement).value);
-      } catch {}
+      settings.callsign = (e.target as HTMLInputElement).value.trim().slice(0, 16) || "探索员";
+      persistSettings();
     });
     const code = new URLSearchParams(location.search).get("room");
     if (code) {

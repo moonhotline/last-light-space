@@ -1,5 +1,6 @@
 import { recallFighter } from "./fighter-recall";
 import { GameEventBus } from "./event-bus";
+import { GAME_CONFIG } from "./game-config";
 import { nextPortalColor, type Portal, type PortalColor } from "./portals";
 import {
   createAdventure,
@@ -39,6 +40,7 @@ export class Simulation {
   latest = new Map<string, Input>();
   readonly events = new GameEventBus();
   private portalHistory: { color: PortalColor; previous?: Portal; previousColor?: PortalColor }[] = [];
+  private ollieCooldowns = new Map<string, number>();
   worldManifest: WorldGenManifest;
   s: Snapshot;
   constructor(seed = Math.floor(Math.random() * 100000) + 1) {
@@ -121,6 +123,8 @@ export class Simulation {
       skate: false,
       trickScore: 0,
       ollieUntil: 0,
+      ammo: GAME_CONFIG.weapon.rifleMagSize,
+      reloadTime: 0,
       ...adventurePlayer(),
     };
     p.y = groundAt(p.x, p.z) + 0.85;
@@ -149,6 +153,7 @@ export class Simulation {
     this.physics.remove(id);
     this.queues.delete(id);
     this.latest.delete(id);
+    this.ollieCooldowns.delete(id);
     this.s.markers = this.s.markers.filter((m) => m.owner !== id);
     if (this.s.host === id) this.s.host = this.s.players[0]?.id || "";
     if (this.s.players.length === 0) {
@@ -220,24 +225,30 @@ export class Simulation {
       this.emit("修复凝胶已使用 · 护盾恢复");
     }
     if (command === "close-lore") p.lore = -1;
+    if (command === "reload") {
+      this.startReload(p);
+    }
     if (command === "ollie") {
+      const nextAllowed = this.ollieCooldowns.get(id) ?? 0;
+      if (p.seat >= 0 || !p.skate || !p.grounded || this.s.time < nextAllowed) return;
       const up = playerUp(p);
       const radial = p.vx * up.x + p.vy * up.y + p.vz * up.z;
-      const impulse = Math.max(radial + 8.5, 14) - radial;
+      const impulse =
+        Math.max(radial + GAME_CONFIG.stunts.ollieBoostDelta, GAME_CONFIG.stunts.ollieMinSpeed) -
+        radial;
       p.vx += up.x * impulse;
       p.vy += up.y * impulse;
       p.vz += up.z * impulse;
       p.grounded = false;
-      p.ollieUntil = this.s.time + 0.8;
-      p.trickScore = (p.trickScore || 0) + 300;
-      this.emit(`${p.name} 完成了 OLLIE 360 特技 (+300)`);
+      p.ollieUntil = this.s.time + GAME_CONFIG.stunts.ollieAirDurationSec;
+      p.trickScore = (p.trickScore || 0) + GAME_CONFIG.stunts.ollieScore;
+      this.ollieCooldowns.set(id, this.s.time + GAME_CONFIG.stunts.ollieCooldownSec);
+      this.emit(`${p.name} 完成了 OLLIE 360 特技 (+${GAME_CONFIG.stunts.ollieScore})`);
       this.physics.reset(p.id, p);
     }
+    // Reject client-supplied trick scores: scoring must stay server-authoritative.
     if (typeof command === "string" && command.startsWith("trick:")) {
-      const pts = parseInt(command.slice(6), 10);
-      if (Number.isFinite(pts) && pts > 0 && pts <= 1000) {
-        p.trickScore = (p.trickScore || 0) + pts;
-      }
+      return;
     }
     if (command === "mark") {
       const x = p.x - Math.sin(p.yaw) * 65,
@@ -322,6 +333,11 @@ export class Simulation {
       }
       interactAdventure(this, p, i);
       if (p.toolCooldown > 0) p.toolCooldown = Math.max(0, p.toolCooldown - DT);
+      if ((p.reloadTime ?? 0) > 0) {
+        p.reloadTime = Math.max(0, (p.reloadTime ?? 0) - DT);
+        if (p.reloadTime === 0) p.ammo = GAME_CONFIG.weapon.rifleMagSize;
+      }
+      if (i.reload) this.startReload(p);
       if (i.fire) tool(this, p);
       if (i.interact && p.seat < 0) interactions.add(p.id);
     }
@@ -459,8 +475,24 @@ export class Simulation {
   snapshot(): Snapshot {
     return structuredClone(this.s);
   }
+  private startReload(p: Player) {
+    if (p.seat >= 0) return;
+    if ((p.reloadTime ?? 0) > 0) return;
+    const ammo = p.ammo ?? GAME_CONFIG.weapon.rifleMagSize;
+    if (ammo >= GAME_CONFIG.weapon.rifleMagSize) return;
+    p.reloadTime = GAME_CONFIG.weapon.rifleReloadSec;
+  }
+  renamePlayerAuxiliaryState(oldId: string, newId: string) {
+    if (oldId === newId) return;
+    const cd = this.ollieCooldowns.get(oldId);
+    if (cd !== undefined) {
+      this.ollieCooldowns.delete(oldId);
+      this.ollieCooldowns.set(newId, cd);
+    }
+  }
   dispose() {
     this.events.clear();
+    this.ollieCooldowns.clear();
     this.physics.dispose();
   }
 }

@@ -50,12 +50,10 @@ export class CosmicAudioEngine {
   // Warp Gate Resonance
   private portalGain: GainNode | null = null;
   private portalOscs: OscillatorNode[] = [];
+  private portalPartialGains: GainNode[] = [];
 
-  // Cosmic Generative Music
-  private musicGain: GainNode | null = null;
-  private musicActive = false;
-  private musicTimer: number | null = null;
-  private chordIndex = 0;
+  // Cosmic Audio Engine handles ship propulsion, warp resonance, and UI clicks.
+  // Music playback and sidechain ducking are unified in PlanetarySoundscapeEngine.
 
   // State
   private initialized = false;
@@ -92,7 +90,7 @@ export class CosmicAudioEngine {
 
       this.setupPropulsionBus();
       this.setupPortalResonance();
-      this.setupGenerativeCosmicMusic();
+      // Music playback and ducking are consolidated in PlanetarySoundscapeEngine.
       void this.loadPropulsionSamples();
 
       this.initialized = true;
@@ -239,6 +237,7 @@ export class CosmicAudioEngine {
     this.portalGain.gain.setValueAtTime(0, now);
 
     const freqs = [220, 329.63, 440, 659.25];
+    this.portalPartialGains = [];
     this.portalOscs = freqs.map((f, idx) => {
       const osc = this.ctx!.createOscillator();
       osc.type = "sine";
@@ -248,95 +247,11 @@ export class CosmicAudioEngine {
       osc.connect(g);
       g.connect(this.portalGain!);
       osc.start(now);
+      this.portalPartialGains.push(g);
       return osc;
     });
 
     this.portalGain.connect(this.masterGain);
-  }
-
-  private setupGenerativeCosmicMusic() {
-    if (!this.ctx || !this.masterGain) return;
-    this.musicGain = this.ctx.createGain();
-    this.musicGain.gain.setValueAtTime(0.24, this.ctx.currentTime);
-    this.musicGain.connect(this.masterGain);
-    this.startAmbientProgression();
-  }
-
-  private startAmbientProgression() {
-    if (this.musicActive) return;
-    this.musicActive = true;
-
-    const chords = [
-      [130.81, 155.56, 196.0, 293.66],
-      [155.56, 196.0, 233.08, 293.66],
-      [103.83, 155.56, 207.65, 311.13],
-      [116.54, 174.61, 233.08, 349.23],
-    ];
-
-    const playNextChord = () => {
-      if (!this.ctx || !this.musicActive) return;
-      const now = this.ctx.currentTime;
-      const chord = chords[this.chordIndex % chords.length];
-      this.chordIndex++;
-
-      chord.forEach((freq, idx) => {
-        const osc = this.ctx!.createOscillator();
-        const noteGain = this.ctx!.createGain();
-        const filter = this.ctx!.createBiquadFilter();
-
-        osc.type = idx === 0 ? "triangle" : "sine";
-        osc.frequency.setValueAtTime(freq, now);
-
-        filter.type = "lowpass";
-        filter.frequency.setValueAtTime(450, now);
-        filter.frequency.exponentialRampToValueAtTime(800, now + 3);
-        filter.frequency.exponentialRampToValueAtTime(350, now + 8);
-
-        noteGain.gain.setValueAtTime(0, now);
-        noteGain.gain.linearRampToValueAtTime(0.04, now + 2.5);
-        noteGain.gain.linearRampToValueAtTime(0.025, now + 5);
-        noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 8.5);
-
-        osc.connect(filter);
-        filter.connect(noteGain);
-        noteGain.connect(this.musicGain!);
-
-        osc.start(now);
-        osc.stop(now + 9);
-        osc.onended = () => {
-          osc.disconnect();
-          filter.disconnect();
-          noteGain.disconnect();
-        };
-      });
-
-      const bells = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
-      for (let i = 0; i < 3; i++) {
-        const bellTime = now + 1.2 + i * 2.1 + Math.random() * 0.8;
-        const bellFreq = bells[Math.floor(Math.random() * bells.length)];
-        const bellOsc = this.ctx.createOscillator();
-        const bellGain = this.ctx.createGain();
-        bellOsc.type = "sine";
-        bellOsc.frequency.setValueAtTime(bellFreq, bellTime);
-
-        bellGain.gain.setValueAtTime(0, bellTime);
-        bellGain.gain.linearRampToValueAtTime(0.018, bellTime + 0.04);
-        bellGain.gain.exponentialRampToValueAtTime(0.0001, bellTime + 2.2);
-
-        bellOsc.connect(bellGain);
-        bellGain.connect(this.musicGain!);
-        bellOsc.start(bellTime);
-        bellOsc.stop(bellTime + 2.3);
-        bellOsc.onended = () => {
-          bellOsc.disconnect();
-          bellGain.disconnect();
-        };
-      }
-
-      this.musicTimer = window.setTimeout(playNextChord, 7500);
-    };
-
-    playNextChord();
   }
 
   /**
@@ -470,6 +385,10 @@ export class CosmicAudioEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.025);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
   }
 
   playUIHover() {
@@ -485,6 +404,10 @@ export class CosmicAudioEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.015);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
   }
 
   playUISelect() {
@@ -501,21 +424,43 @@ export class CosmicAudioEngine {
       g.connect(this.masterGain!);
       osc.start(now + idx * 0.02);
       osc.stop(now + idx * 0.02 + 0.07);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+      };
     });
   }
 
   dispose() {
     this.disposed = true;
-    if (this.musicTimer) clearTimeout(this.musicTimer);
-    this.musicTimer = null;
-    this.musicActive = false;
     for (const node of this.loopNodes.values()) {
       try {
         node.source.stop();
         node.source.disconnect();
+        node.filter.disconnect();
+        node.gain.disconnect();
       } catch {}
     }
     this.loopNodes.clear();
+    for (const osc of this.portalOscs) {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {}
+    }
+    this.portalOscs = [];
+    for (const g of this.portalPartialGains) {
+      try {
+        g.disconnect();
+      } catch {}
+    }
+    this.portalPartialGains = [];
+    for (const bus of [this.propulsionFilter, this.propulsionBus, this.portalGain, this.masterGain]) {
+      try {
+        bus?.disconnect();
+      } catch {}
+    }
+    this.buffers.clear();
     if (this.ownsContext) {
       try {
         this.ctx?.close();
@@ -526,7 +471,6 @@ export class CosmicAudioEngine {
     this.propulsionBus = null;
     this.propulsionFilter = null;
     this.portalGain = null;
-    this.musicGain = null;
     this.initialized = false;
     this.samplesReady = false;
   }

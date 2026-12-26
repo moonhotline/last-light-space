@@ -3,11 +3,12 @@
  * Single Source of Truth shared by the Colyseus Node server, PartyKit worker,
  * and Cloudflare PartyServer Durable Object.
  */
+import { GAME_CONFIG, ROOM_PROTOCOL_VERSION } from "./game-config";
 import { Simulation } from "./simulation";
 import { MAX_PLAYERS, type Player } from "./types";
 
+export { ROOM_PROTOCOL_VERSION };
 export const ROOM_GAME_ID = "last-light";
-export const ROOM_PROTOCOL_VERSION = "0.3.0";
 export const ROOM_CAPACITY = MAX_PLAYERS;
 export const ACTION_COOLDOWN_MS = 100;
 export const CHAT_COOLDOWN_MS = 400;
@@ -15,6 +16,7 @@ export const MAX_CHAT_LENGTH = 150;
 export const SNAPSHOT_BROADCAST_STRIDE = 2;
 
 export const ROOM_MESSAGE_TYPES = [
+  "hello",
   "input",
   "sync",
   "start",
@@ -55,10 +57,35 @@ export function roomHealthPayload(options?: {
   };
 }
 
+export interface PlayerDiagnostics {
+  receivedInputs: number;
+  droppedInputs: number;
+  lastAck: number;
+  reconnectedCount: number;
+}
+
+interface PendingReconnect {
+  playerId: string;
+  token: string;
+  expiresAt: number;
+}
+
+function generateReconnectToken(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export class RoomSession {
   sim: Simulation;
   private commands = new Map<string, number>();
   private chatTimes = new Map<string, number>();
+  private diagnostics = new Map<string, PlayerDiagnostics>();
+  private reconnectTokens = new Map<string, PendingReconnect>();
+  private playerTokens = new Map<string, string>();
 
   constructor(
     private readonly transport: RoomTransport,
@@ -77,9 +104,127 @@ export class RoomSession {
 
   join(id: string, name?: string, sendInitialToJoiner = false): Player {
     const player = this.sim.add(id, name);
+    if (!this.diagnostics.has(id)) {
+      this.diagnostics.set(id, {
+        receivedInputs: 0,
+        droppedInputs: 0,
+        lastAck: player.ack,
+        reconnectedCount: 0,
+      });
+    }
     if (sendInitialToJoiner) this.sendSnapshot(id);
     this.broadcastSnapshot();
     return player;
+  }
+
+  /**
+   * Reserve a disconnected player's state (position, inventory, ship seat) so a
+   * brief network drop can reclaim the slot without forfeiting expedition progress.
+   */
+  reserveReconnect(
+    playerId: string,
+    token: string,
+    ttlMs = GAME_CONFIG.multiplayer.reconnectGraceMs,
+  ): boolean {
+    if (!token || !this.sim.player(playerId)) return false;
+    this.pruneExpiredReconnects();
+    this.reconnectTokens.set(token, {
+      playerId,
+      token,
+      expiresAt: this.now() + Math.max(1000, ttlMs),
+    });
+    this.playerTokens.set(playerId, token);
+    return true;
+  }
+
+  reclaimReconnect(newConnectionId: string, token: string): Player | null {
+    this.pruneExpiredReconnects();
+    const record = this.reconnectTokens.get(token);
+    if (!record) return null;
+    const player = this.sim.player(record.playerId);
+    if (!player) {
+      this.reconnectTokens.delete(token);
+      return null;
+    }
+    this.reconnectTokens.delete(token);
+    const oldId = player.id;
+    if (oldId !== newConnectionId) {
+      player.id = newConnectionId;
+      const ship = this.sim.s.adventure.ship;
+      ship.seats = ship.seats.map((seatId) => (seatId === oldId ? newConnectionId : seatId));
+      if (this.sim.s.host === oldId) this.sim.s.host = newConnectionId;
+      for (const marker of this.sim.s.markers) {
+        if (marker.owner === oldId) marker.owner = newConnectionId;
+      }
+      const oldQueue = this.sim.queues.get(oldId);
+      if (oldQueue) {
+        this.sim.queues.delete(oldId);
+        this.sim.queues.set(newConnectionId, oldQueue);
+      }
+      const oldLatest = this.sim.latest.get(oldId);
+      if (oldLatest) {
+        this.sim.latest.delete(oldId);
+        this.sim.latest.set(newConnectionId, oldLatest);
+      }
+      this.sim.physics.remove(oldId);
+      this.sim.physics.add(newConnectionId, player);
+      this.sim.renamePlayerAuxiliaryState(oldId, newConnectionId);
+      const oldDiag = this.diagnostics.get(oldId);
+      this.diagnostics.delete(oldId);
+      this.diagnostics.set(newConnectionId, {
+        receivedInputs: oldDiag?.receivedInputs ?? 0,
+        droppedInputs: oldDiag?.droppedInputs ?? 0,
+        lastAck: player.ack,
+        reconnectedCount: (oldDiag?.reconnectedCount ?? 0) + 1,
+      });
+      const oldCmd = this.commands.get(oldId);
+      if (oldCmd !== undefined) {
+        this.commands.delete(oldId);
+        this.commands.set(newConnectionId, oldCmd);
+      }
+      const oldChat = this.chatTimes.get(oldId);
+      if (oldChat !== undefined) {
+        this.chatTimes.delete(oldId);
+        this.chatTimes.set(newConnectionId, oldChat);
+      }
+      this.playerTokens.delete(oldId);
+    } else {
+      const diag = this.diagnostics.get(oldId);
+      if (diag) diag.reconnectedCount++;
+    }
+    // Rotate reconnect token on every successful reclaim to prevent replay.
+    const rotatedToken = generateReconnectToken();
+    this.playerTokens.set(newConnectionId, rotatedToken);
+    this.transport.send(newConnectionId, "welcome", {
+      ok: true,
+      protocolVersion: ROOM_PROTOCOL_VERSION,
+      reconnectToken: rotatedToken,
+      reconnectGraceMs: GAME_CONFIG.multiplayer.reconnectGraceMs,
+    });
+    this.sendSnapshot(newConnectionId);
+    this.broadcastSnapshot();
+    return player;
+  }
+
+  pruneExpiredReconnects(): string[] {
+    const now = this.now();
+    const expired: string[] = [];
+    for (const [token, rec] of this.reconnectTokens) {
+      if (rec.expiresAt <= now) {
+        this.reconnectTokens.delete(token);
+        expired.push(rec.playerId);
+      }
+    }
+    return expired;
+  }
+
+  getReconnectToken(playerId: string): string | null {
+    return this.playerTokens.get(playerId) ?? null;
+  }
+
+  getDiagnostics(playerId: string): PlayerDiagnostics | null {
+    const d = this.diagnostics.get(playerId);
+    return d ? { ...d } : null;
   }
 
   leave(id: string): boolean {
@@ -87,14 +232,23 @@ export class RoomSession {
     this.sim.remove(id);
     this.commands.delete(id);
     this.chatTimes.delete(id);
+    this.diagnostics.delete(id);
+    const token = this.playerTokens.get(id);
+    if (token) {
+      this.playerTokens.delete(id);
+      this.reconnectTokens.delete(token);
+    }
     this.broadcastSnapshot();
     return true;
   }
 
   handleMessage(senderId: string, type: string | undefined, data: unknown): void {
     switch (type) {
+      case "hello":
+        this.handleHello(senderId, data);
+        return;
       case "input":
-        this.sim.input(senderId, data);
+        this.handleInput(senderId, data);
         return;
       case "sync":
         this.sendSnapshot(senderId);
@@ -142,6 +296,44 @@ export class RoomSession {
     this.sim.dispose();
     this.commands.clear();
     this.chatTimes.clear();
+    this.diagnostics.clear();
+    this.reconnectTokens.clear();
+    this.playerTokens.clear();
+  }
+
+  private handleHello(senderId: string, data: unknown): void {
+    const player = this.sim.player(senderId);
+    if (!player) return;
+    const clientVersion =
+      data && typeof data === "object" && typeof (data as { version?: unknown }).version === "string"
+        ? (data as { version: string }).version
+        : "";
+    const serverMajor = ROOM_PROTOCOL_VERSION.split(".")[0];
+    const clientMajor = clientVersion.split(".")[0];
+    const compatible = !clientVersion || clientMajor === serverMajor;
+    const token = this.playerTokens.get(senderId) ?? generateReconnectToken();
+    if (!this.playerTokens.has(senderId)) {
+      this.playerTokens.set(senderId, token);
+    }
+    this.transport.send(senderId, "welcome", {
+      ok: compatible,
+      protocolVersion: ROOM_PROTOCOL_VERSION,
+      reconnectToken: compatible ? token : undefined,
+      reconnectGraceMs: GAME_CONFIG.multiplayer.reconnectGraceMs,
+    });
+  }
+
+  private handleInput(senderId: string, data: unknown): void {
+    const player = this.sim.player(senderId);
+    const diag = this.diagnostics.get(senderId);
+    const prevQueueLen = this.sim.queues.get(senderId)?.length ?? 0;
+    this.sim.input(senderId, data);
+    const nextQueueLen = this.sim.queues.get(senderId)?.length ?? 0;
+    if (diag) {
+      diag.receivedInputs++;
+      if (nextQueueLen === prevQueueLen) diag.droppedInputs++;
+      diag.lastAck = player?.ack ?? diag.lastAck;
+    }
   }
 
   private handleAction(senderId: string, data: unknown): void {

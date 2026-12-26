@@ -1,4 +1,5 @@
 import { tickFighterRecall } from "./fighter-recall";
+import { GAME_CONFIG } from "./game-config";
 import {
   DT,
   fuelCapacity,
@@ -119,8 +120,19 @@ const towards = (p: Player, target: Vec) => {
   );
 };
 export function tool(sim: SimulationHost, p: Player) {
-  if (p.seat >= 0 || p.toolCooldown > 0) return;
-  p.toolCooldown = 0.28;
+  if (p.seat >= 0 || p.toolCooldown > 0 || (p.reloadTime ?? 0) > 0) return;
+  const magSize = GAME_CONFIG.weapon.rifleMagSize;
+  const currentAmmo = p.ammo ?? magSize;
+  if (currentAmmo <= 0) {
+    p.ammo = 0;
+    p.reloadTime = GAME_CONFIG.weapon.rifleReloadSec;
+    return;
+  }
+  p.toolCooldown = GAME_CONFIG.weapon.rifleFireIntervalSec;
+  p.ammo = Math.max(0, currentAmmo - 1);
+  if (p.ammo === 0) {
+    p.reloadTime = GAME_CONFIG.weapon.rifleReloadSec;
+  }
   p.shotId++;
   p.hitKind = "";
   const a = sim.s.adventure,

@@ -148,24 +148,33 @@
         <button id="resume" class="primary">
           <i data-lucide="play"></i>继续探索
         </button>
+        <p id="reconnectStatus" class="helper" role="status" aria-live="polite" hidden></p>
         <div class="key-guide">
-          <span>W A S D <b>移动</b></span
-          ><span>空格 <b>跳跃 / 长按喷射</b></span
-          ><span>Shift <b>奔跑</b></span
-          ><span>1 / 2 / 3 <b>换枪 (步枪/钩索/相机)</b></span
-          ><span>滚轮 <b>循环武器</b></span
-          ><span>Q <b>钩索 / 松开</b></span
-          ><span>C <b>冲刺</b></span
-          ><span>左键 / T <b>切割 / 射击</b></span
+          <span>W A S D <b>移动 / 飞船推力</b></span
+          ><span>方向键 <b>移动 / 飞船俯仰与偏航</b></span
+          ><span>I / J / K / L <b>键盘视角转动</b></span
+          ><span>空格 <b>跳跃 / 长按喷射 / 爬升</b></span
+          ><span>Shift <b>奔跑 / 飞船后燃加力</b></span
+          ><span>0 / ` / 1 / 2 / 3 <b>收起 / 步枪 / 钩索 / 相机</b></span
+          ><span>F <b>传送枪</b></span
+          ><span>滚轮 <b>循环武器 / 变焦</b></span
+          ><span>Q <b>发射 / 保持钩索</b></span
+          ><span>C <b>冲刺 / 飞船纯下降</b></span
+          ><span>Ctrl <b>飞船纯下降</b></span
+          ><span>X <b>飞船刹停下降</b></span
+          ><span>左键 <b>切割 / 射击</b></span
+          ><span>R <b>步枪换弹</b></span
+          ><span>T <b>标记路线</b></span
           ><span>Tab <b>物品栏 / 记录</b></span
           ><span>G <b>修复护盾</b></span
-          ><span>C / Ctrl <b>飞船纯下降</b></span
-          ><span>X / Shift <b>飞船刹停下降 / 加力</b></span
           ><span>V <b>切换视角</b></span
-          ><span>K <b>反重力滑板</b></span
+          ><span>Z <b>反重力滑板</b></span
           ><span>P <b>拍照快照</b></span
-          ><span>E <b>阅读 / 修复 / 登船</b></span
-          ><span>R <b>标记路线</b></span
+          ><span>E <b>阅读 / 修复 / 登船 / 离舱</b></span
+          ><span>B <b>返回最近信标</b></span
+          ><span>Y <b>召回游隼号</b></span
+          ><span>Enter <b>打开聊天</b></span
+          ><span>Esc <b>暂停 / 返回</b></span
           ><span>H <b>隐藏界面</b></span>
         </div>
         <label class="field range-label"
@@ -222,7 +231,7 @@
                   <small>极速冲浪 · 减小摩擦阻力 · 双击空格 Ollie 360 翻板特技</small>
                 </div>
                 <div class="prop-btns">
-                  <button id="toggleSkate" class="secondary">装备 / 收起 <kbd>K</kbd></button>
+                  <button id="toggleSkate" class="secondary">装备 / 收起 <kbd>Z</kbd></button>
                   <button id="downloadBoard" class="secondary"><i data-lucide="download"></i>下载滑板 GLB</button>
                 </div>
               </div>
@@ -448,7 +457,7 @@
           <button id="touchPortal" class="wep-slot" type="button" hidden>传送枪</button>
           <button id="touchPortalFire" class="wep-slot" type="button" hidden>放门</button>
           <button id="touchPortalUndo" class="wep-slot" type="button" hidden>撤回</button>
-          <button id="touchRecallFighter" class="wep-slot" type="button" hidden>召回游枭号</button>
+          <button id="touchRecallFighter" class="wep-slot" type="button" hidden>召回游隼号</button>
         </div>
         <button id="touchFire" class="touch-action" aria-label="切割与射击">
           射击

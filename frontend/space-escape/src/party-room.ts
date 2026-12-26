@@ -3,13 +3,15 @@ import { Client } from "@colyseus/sdk";
 class PartySocket {
   readonly id: string;
   private ws: WebSocket;
-  constructor(endpoint: string, roomId: string, name: string) {
+  constructor(endpoint: string, roomId: string, name: string, reconnectToken?: string) {
     this.id = "p_" + Math.random().toString(36).slice(2, 10);
     const url = new URL(endpoint);
     url.protocol =
       url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
     url.pathname = `/parties/main/${roomId}`;
-    url.search = new URLSearchParams({ name, _pk: this.id }).toString();
+    const params: Record<string, string> = { name, _pk: this.id };
+    if (reconnectToken) params.reconnect = reconnectToken;
+    url.search = new URLSearchParams(params).toString();
     url.hash = "";
     this.ws = new WebSocket(url);
   }
@@ -83,6 +85,7 @@ export function resolveRoomEndpoint(
 export interface MultiplayerRoom {
   roomId: string;
   sessionId: string;
+  reconnectionToken?: string;
   send(type: string, data?: unknown): void;
   onMessage<T>(type: string, handler: Handler<T>): void;
   onError(handler: Handler<Error>): void;
@@ -90,9 +93,9 @@ export interface MultiplayerRoom {
   leave(): Promise<void>;
 }
 
-function openRoom(endpoint: string, roomId: string, name: string) {
+function openRoom(endpoint: string, roomId: string, name: string, reconnectToken?: string) {
   return new Promise<MultiplayerRoom>((resolve, reject) => {
-    const socket = new PartySocket(endpoint, roomId, name);
+    const socket = new PartySocket(endpoint, roomId, name, reconnectToken);
     const handlers = new Map<string, Set<Handler>>();
     const errors = new Set<Handler<Error>>();
     const leaves = new Set<Handler<{ code: number; reason: string }>>();
@@ -150,15 +153,19 @@ async function openColyseusRoom(
   roomId: string,
   name: string,
   create: boolean,
+  reconnectToken?: string,
 ): Promise<MultiplayerRoom> {
   const client = new Client(endpoint);
-  const room = create
-    ? await client.create("escape", { name })
-    : await client.joinById(roomId, { name });
+  const room = reconnectToken
+    ? await client.reconnect(reconnectToken)
+    : create
+      ? await client.create("escape", { name })
+      : await client.joinById(roomId, { name });
 
   return {
     roomId: room.roomId,
     sessionId: room.sessionId,
+    reconnectionToken: room.reconnectionToken,
     send(type: string, data?: unknown) {
       room.send(type, data);
     },
@@ -190,13 +197,14 @@ export const connectPartyRoom = (
   roomId: string,
   name: string,
   create = false,
+  reconnectToken?: string,
 ) => {
   if (
     transport === "partyserver" ||
     url.includes("partykit") ||
     url.includes("/parties/")
   ) {
-    return openRoom(url, roomId, name);
+    return openRoom(url, roomId, name, reconnectToken);
   }
-  return openColyseusRoom(url, roomId, name, create);
+  return openColyseusRoom(url, roomId, name, create, reconnectToken);
 };
