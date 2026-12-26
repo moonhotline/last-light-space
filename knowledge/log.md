@@ -97,3 +97,4 @@
 | 2026-12-26 15:01 | PR #69 (3deb92a) | moonhotline | 网络架构与服务, 权威多人仿真, 渲染管线与 LOD | fix(core): resolve P0/P1 audit findings across input, authority, audio, renderin |
 | 2026-12-26 15:03 | Commit ebfd040 | moonhotline | 网络架构与服务, 权威多人仿真, 渲染管线与 LOD | fix(core): resolve P0/P1 audit findings across input, authority, audio, renderin |
 | 2026-12-26 17:00 | PR #70 (84c6a70) | moonhotline | 天体物理与大气 | feat(cosmos): add cloud_sea planet with 3D domain-warped shader and gilded conto |
+| 2026-12-26 17:04 | Commit 85f68fe | moonhotline | 天体物理与大气 | feat(cosmos): add cloud_sea planet with 3D domain-warped shader and gilded conto |
