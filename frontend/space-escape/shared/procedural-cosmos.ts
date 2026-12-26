@@ -35,7 +35,8 @@ export type ProceduralBiome =
   | "crystalline_tundra"
   | "sulfuric_geyser"
   | "verdant_meadow"
-  | "cloud_sea";
+  | "cloud_sea"
+  | "diamond_dust";
 
 /** Physical dominant phase / landform archetype of a procedural world. */
 export type PlanetMatterState =
@@ -287,6 +288,23 @@ const BIOME_PRESETS: readonly BiomePreset[] = [
     albedo: 0.46,
     greenhouse: 38,
   },
+  {
+    biome: "diamond_dust",
+    matterState: "solid",
+    labelZh: "流麻星",
+    subtitle: "DIAMOND DUST MINERAL WORLD",
+    radiusRange: [440, 580],
+    gravityRange: [5.4, 7.6],
+    color: 0x0d3f3c,
+    accentColor: 0xe6a83c,
+    atmosphereColor: 0x56f0c8,
+    hasClouds: false,
+    ringChance: 0.0,
+    ringColor: 0xa6f0dc,
+    landmarkKinds: ["basin", "plateau"],
+    albedo: 0.36,
+    greenhouse: 16,
+  },
 ];
 
 const MOON_BIOMES: readonly ProceduralBiome[] = [
@@ -529,14 +547,14 @@ export function generateSeededPlanets(
   const rng = createSeededRng(cleanSeed);
   const clampedCount = Math.max(0, Math.min(24, Math.floor(count)));
 
-  // Reserve natural moons when generating a full star system while guaranteeing all 11 primary biomes for count >= 11
+  // Reserve natural moons when generating a full star system while guaranteeing all 12 primary biomes for count >= 12
   const moonCount =
     clampedCount > BIOME_PRESETS.length
       ? Math.min(6, Math.max(0, clampedCount - BIOME_PRESETS.length), Math.floor((clampedCount - 6) / 2))
       : 0;
   const primaryCount = clampedCount - moonCount;
 
-  // Shuffle biome order deterministically so the first 11 primary worlds cover all 11 archetypes across all 6 matter states
+  // Shuffle biome order deterministically so the first 12 primary worlds cover all 12 archetypes across all 6 matter states
   const biomeOrder = [...BIOME_PRESETS];
   for (let i = biomeOrder.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));

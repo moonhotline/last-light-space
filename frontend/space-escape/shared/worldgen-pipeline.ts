@@ -203,6 +203,7 @@ function classifySubBiome(
   if (biome === "crystalline_tundra" && erosion > 0.48) return "crystalline_spire";
   if (biome === "sulfuric_geyser" && geothermalFlux > 0.35) return "sulfur_caldera";
   if (biome === "cloud_sea") return "glacial_shelf";
+  if (biome === "diamond_dust") return "crystalline_spire";
   if (biome === "arid_canyon" && erosion > 0.5) return "sedimentary_canyon";
   return "basalt_highlands";
 }
@@ -302,10 +303,20 @@ export function evaluatePlanetWeather(
       labelZh = "地热硫雾喷发";
       fogTintHex = 0x9b8236;
       auroraIntensity = 0.22;
-    } else if (biome === "bioluminescent_jungle" || biome === "crystalline_tundra" || biome === "cloud_sea") {
+    } else if (biome === "bioluminescent_jungle" || biome === "crystalline_tundra" || biome === "cloud_sea" || biome === "diamond_dust") {
       regime = "aurora_geomagnetic";
-      labelZh = biome === "cloud_sea" ? "云海金汐" : "地磁极光暴";
-      fogTintHex = biome === "cloud_sea" ? 0x17444b : 0x1e4d5e;
+      labelZh =
+        biome === "cloud_sea"
+          ? "云海金汐"
+          : biome === "diamond_dust"
+            ? "流光微尘潮汐"
+            : "地磁极光暴";
+      fogTintHex =
+        biome === "cloud_sea"
+          ? 0x17444b
+          : biome === "diamond_dust"
+            ? 0x163d44
+            : 0x1e4d5e;
       auroraIntensity = 0.92;
     } else {
       regime = "ice_crystal_squall";

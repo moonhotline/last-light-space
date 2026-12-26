@@ -629,7 +629,7 @@ export function getProceduralDetailMaps(onHydrated?: () => void) {
 
 /**
  * GPU-evaluated Planet Tech v4 3D spherical biome material for seeded procedural exoplanets.
- * Combines triplanar PBR terrain detail, slope-angle cliff rock blending, 11 biomes across 6 matter states,
+ * Combines triplanar PBR terrain detail, slope-angle cliff rock blending, 12 biomes across 6 matter states,
  * and Star Citizen-style holographic radar scan pulses (manual E-scan + seeded survey sweeps).
  */
 export function buildProceduralPlanetMaterial(body: CelestialBody) {
@@ -645,6 +645,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     sulfuric_geyser: 8,
     verdant_meadow: 9,
     cloud_sea: CLOUD_SEA_BIOME_INDEX,
+    diamond_dust: 11,
   };
   const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
   const landing = body.landingSite;
@@ -674,10 +675,12 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       varying float vRelief;
       void main() {
         float r = length(position);
         vUnit = position / max(1e-5, r);
+        vLocalPos = position;
         vRelief = (r - baseRadius) / max(1.0, baseRadius);
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
@@ -699,12 +702,14 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uniform vec3 uScanOrigin;
       uniform vec3 uScanColor;
       uniform vec3 uAmbientOrigin;
+      uniform float baseRadius;
       uniform sampler2D uDetailAlbedo;
       uniform sampler2D uDetailNormal;
       uniform float uCloudSeaPaletteMix;
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       varying float vRelief;
 
       float h3(vec3 p) {
@@ -758,11 +763,284 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
 
       ${CLOUD_SEA_GLSL_HELPERS}
 
+      // ---- Diamond Dust (Mineral Glint World) helpers (WebGL2 uniform-branch derivatives, zero NaN) ----
+      vec2 ddHash22(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.xx + p3.yz) * p3.zy);
+      }
+
+      float ddHash21(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      float ddGgxD(float ndh, float alpha) {
+        float a2 = max(alpha * alpha, 0.0008);
+        float d = ndh * ndh * (a2 - 1.0) + 1.0;
+        return a2 / (3.14159265 * d * d + 1e-5);
+      }
+
+      float ddSchlickFresnel(float cosTheta, float f0) {
+        float x = clamp(1.0 - cosTheta, 0.0, 1.0);
+        float x2 = x * x;
+        return f0 + (1.0 - f0) * x2 * x2 * x;
+      }
+
+      // Smooth analytic fit to GGX single-scattering directional albedo for Kulla-Conty compensation
+      float ddBrdfEnergy(float ndv, float rough) {
+        float omv = clamp(1.0 - ndv, 0.0, 1.0);
+        float lowR = 0.968 - 0.14 * omv + 0.11 * omv * omv;
+        float highR = mix(0.318, 0.936, omv * (0.25 + 0.75 * omv));
+        float roughMix = clamp((rough * rough - 0.1538) / 0.8462, 0.0, 1.0);
+        return mix(clamp(lowR, 0.86, 0.97), clamp(highR, 0.31, 0.94), roughMix);
+      }
+
+      vec3 ddSafeNorm(vec3 v) {
+        float len = length(v);
+        return len > 1e-5 ? (v / len) : vec3(0.0, 1.0, 0.0);
+      }
+
+      vec3 ddGgxMultiScatter(vec3 lDir, float power, vec3 vDir, vec3 n, vec3 albedo, float rough) {
+        vec3 h = ddSafeNorm(lDir + vDir);
+        float noL = clamp(dot(n, lDir), 0.0, 1.0);
+        float noV = clamp(dot(n, vDir), 0.0, 1.0);
+        float noH = clamp(dot(n, h), 0.0, 1.0);
+        float voH = clamp(dot(h, vDir), 0.0, 1.0);
+        float a = max(rough * rough, 0.02);
+        float a2 = max(a * a, 0.0012);
+        float D = ddGgxD(noH, a);
+        float gV = noL * sqrt(max(noV * noV * (1.0 - a2) + a2, 1e-5));
+        float gL = noV * sqrt(max(noL * noL * (1.0 - a2) + a2, 1e-5));
+        float G = 0.5 / max(gV + gL, 0.001);
+        float x = 1.0 - voH;
+        float x2 = x * x;
+        vec3 F = albedo + (1.0 - albedo) * (x2 * x2 * x);
+        float energy = ddBrdfEnergy(noV, rough);
+        vec3 multiScatter = 1.0 + albedo * (1.0 - energy) / max(energy, 0.25);
+        return F * multiScatter * D * G * noL * power;
+      }
+
+      vec3 ddMineralStop(int idx) {
+        // Balanced jewel palette: emerald, deep teal, forest jade, warm honey-amber, gold-bronze, sapphire-teal
+        if (idx == 0) return vec3(0.03, 0.34, 0.16);   // emerald green
+        if (idx == 1) return vec3(0.02, 0.28, 0.28);   // deep teal
+        if (idx == 2) return vec3(0.04, 0.30, 0.19);   // forest jade
+        if (idx == 3) return vec3(0.36, 0.22, 0.04);   // warm honey-amber gold
+        if (idx == 4) return vec3(0.28, 0.16, 0.03);   // deep gold-bronze
+        return vec3(0.03, 0.18, 0.28);                 // sapphire-teal
+      }
+
+      // Seamless 3D spherical curl-warped mineral stream field (~65-70% clean obsidian-navy negative space!)
+      vec3 ddMineralPigment(vec3 unitDir, float t) {
+        vec3 deepBase = vec3(0.009, 0.014, 0.032);
+        vec3 p = unitDir * 2.25 + vec3(seed * 0.65 + t * 0.020, -t * 0.014, seed * 0.31 - t * 0.018);
+        for (int i = 0; i < 3; i++) {
+          vec3 q = p + vec3(3.1, 8.3, -4.7) + vec3(t * 0.014, -t * 0.010, t * 0.008);
+          float e = 0.24;
+          float n0 = n3(q);
+          float nx = n3(q + vec3(e, 0.0, 0.0));
+          float ny = n3(q + vec3(0.0, e, 0.0));
+          float nz = n3(q + vec3(0.0, 0.0, e));
+          vec3 grad = vec3(nx - n0, ny - n0, nz - n0) / e;
+          vec3 swirl = cross(grad, unitDir);
+          float mag = max(length(swirl), 0.34);
+          p += 0.30 * swirl / mag;
+        }
+
+        float m0 = fbm(p * 0.85 + vec3(5.2, 1.7, 9.1));
+        float m1 = n3(p * 1.15 + vec3(11.7, -3.4, 2.3));
+        float m2 = n3(p * 2.45 + vec3(2.9, 6.1, -5.8));
+        float m4 = n3(p * 3.10 + vec3(-7.7, 3.3, 1.9));
+
+        float hue = clamp(m0 * 6.0, 0.0, 5.999);
+        int k = int(floor(hue));
+        int kNext = (k + 1) >= 6 ? 0 : (k + 1);
+        vec3 baseSwirl = mix(ddMineralStop(k), ddMineralStop(kNext), smoothstep(0.30, 0.70, fract(hue)));
+        baseSwirl *= (0.64 + 0.88 * m4);
+
+        // Leave ~65-70% clean obsidian-midnight navy between emerald/teal/amber ribbons
+        float stream = smoothstep(0.50, 0.80, m1 * 0.78 + m2 * 0.22);
+        vec3 col = baseSwirl * stream;
+        float rimRibbon = smoothstep(0.0, 0.045, stream) * (1.0 - smoothstep(0.045, 0.12, stream));
+        col += vec3(0.012, 0.028, 0.085) * rimRibbon * 0.18;
+        return deepBase + col;
+      }
+
+      // Crisp 4-flake-per-cell micro-facet bed: hard square glitter edges + clean dark gaps!
+      vec3 ddEvalPackedFlakeBed(
+        vec2 uv,
+        vec2 planeDx,
+        vec2 planeDy,
+        vec3 tAxis,
+        vec3 bAxis,
+        vec3 macroN,
+        vec3 sunDir,
+        vec3 fillDir,
+        vec3 vDir,
+        vec3 pigment,
+        float time,
+        float baseDensity,
+        float planeSeed
+      ) {
+        float fpMax = max(length(planeDx), length(planeDy));
+        float fpMin = min(length(planeDx), length(planeDy));
+        // Geometric-mean footprint avoids horizontal streak smearing on grazing horizons
+        float fp = max(mix(fpMin, sqrt(max(fpMax * fpMin, 1e-8)), 0.65), 1e-4);
+        // Fine velvety jewel-dust scale (no chunky confetti tiles, no sub-pixel static)
+        float contLod = max(log2(max(fp * baseDensity * 4.8, 1.0)), 0.0);
+        float lod0 = floor(contLod);
+        // Tight crossfade minimizes double-scale mush so flakes stay individually legible
+        float lodF = smoothstep(0.28, 0.72, fract(contLod));
+
+        vec3 accum = vec3(0.0);
+        for (int lv = 0; lv < 2; lv++) {
+          float wLv = (lv == 0) ? (1.0 - lodF) : lodF;
+          if (wLv < 0.03) continue;
+          float scale = baseDensity / exp2(lod0 + float(lv));
+          vec2 p = uv * scale + vec2(37.4 * float(lv) + planeSeed, 81.9 * float(lv) - planeSeed * 0.6);
+          vec2 cell = floor(p);
+          vec2 local = fract(p);
+
+          vec3 cellLit = pigment * 0.09;
+          float bestLayerZ = -1.0;
+
+          // 4 independently oriented micro-flakes per cell: k=2,3 rough mica bed; k=0,1 sharp top glitter!
+          for (int k = 0; k < 4; k++) {
+            float kf = float(k);
+            vec2 fKey = cell + vec2(kf * 13.7 + planeSeed * 2.3, kf * 7.1 + float(lv) * 29.3);
+            vec2 r0 = ddHash22(fKey + vec2(1.7, 9.3));
+            vec2 r1 = ddHash22(fKey + vec2(17.1, 4.7));
+            vec2 r2 = ddHash22(fKey + vec2(31.3, 19.9));
+            float r3 = ddHash21(fKey + vec2(5.9, 43.1));
+            float r4 = ddHash21(fKey + vec2(23.7, 11.3));
+
+            bool isTopGlint = (k < 2);
+            vec2 center = 0.14 + 0.72 * r0;
+            // Crisp rotated square/rectangular micro-flake footprint with clean dark obsidian gaps
+            vec2 d = local - center;
+            float ang = r1.x * 6.2831853 + time * ((isTopGlint ? 0.42 : 0.14) * (r2.y < 0.5 ? -1.0 : 1.0));
+            float ca = cos(ang);
+            float sa = sin(ang);
+            vec2 rd2 = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y);
+            float halfW = isTopGlint ? (0.12 + 0.05 * r1.y) : (0.17 + 0.07 * r1.y);
+            float halfH = halfW * (0.76 + 0.36 * r2.x);
+            float boxDist = max(abs(rd2.x / halfW), abs(rd2.y / halfH));
+            float cover = 1.0 - smoothstep(0.76, 0.98, boxDist);
+            if (cover <= 0.02) continue;
+
+            // Independent 3D random facet orientation across hemisphere
+            vec2 tilt = (r1 * 2.0 - 1.0) * (isTopGlint ? 1.85 : 1.50);
+            vec2 spinVec = vec2(ca, sa) * (isTopGlint ? 0.46 : 0.16);
+            vec3 n = ddSafeNorm(macroN + tAxis * (tilt.x + spinVec.x) + bAxis * (tilt.y + spinVec.y));
+            if (dot(n, vDir) < 0.0) n = -n;
+
+            vec3 jitter = 0.74 + 0.52 * vec3(r1.y, r2.x, r2.y);
+            vec3 albedo = pigment * 2.45 * jitter;
+            float roughness = 0.85;
+
+            if (isTopGlint) {
+              // Cubic energy stratification: ~88% saturated jewel shimmer, ~12% sharp HDR stars
+              float c3 = r4 * r4 * r4;
+              float cubicPower = 0.06 + 0.94 * c3;
+              if (r3 < 0.52) {
+                vec3 warm = mix(vec3(1.0, 0.48, 0.18), vec3(1.0, 0.88, 0.58), r4);
+                albedo = warm * (0.88 * cubicPower);
+              } else {
+                // Keep non-warm glints true to the actual emerald/teal/obsidian mineral pigment
+                albedo *= (0.50 + 1.15 * cubicPower);
+              }
+              roughness = mix(0.25, 0.12, c3);
+            }
+
+            vec3 lit = ddGgxMultiScatter(sunDir, isTopGlint ? 9.4 : 3.4, vDir, n, albedo, roughness)
+                     + ddGgxMultiScatter(fillDir, isTopGlint ? 4.4 : 1.9, vDir, n, albedo, roughness);
+            float lift = isTopGlint ? (0.06 + 0.12 * max(n.y, 0.0)) : (0.11 + 0.14 * max(n.y, 0.0));
+            lit += pigment * lift * jitter;
+
+            // Painter's depth order keeps top glitter chips sharp over the dark mineral bed
+            float layerZ = (isTopGlint ? 1.0 : 0.0) + r2.y * 0.8;
+            if (layerZ > bestLayerZ) {
+              cellLit = mix(cellLit, lit, cover);
+              bestLayerZ = layerZ;
+            }
+          }
+
+          accum += wLv * cellLit;
+        }
+        return accum;
+      }
+
       void main() {
         #include <logdepthbuf_fragment>
         vec3 baseN = normalize(vNormalWorld);
         vec3 s = normalize(sunDir);
         vec3 v = normalize(cameraPosition - vWorldPos);
+
+        // Early uniform exit for Diamond Dust (biome 11): linear HDR straight into EffectComposer
+        if (biome >= 10.5) {
+          float camDist = length(cameraPosition - vWorldPos);
+          float diffuse = smoothstep(-0.10, 0.78, dot(baseN, s));
+          float ndv = clamp(dot(baseN, v), 0.0, 1.0);
+          vec3 keyL = ddSafeNorm(vec3(s.x * 0.86 + 0.25, max(s.y, 0.45), s.z * 0.86 - 0.18));
+          vec3 fillL = ddSafeNorm(vec3(-keyL.x * 0.75, 0.62, -keyL.z * 0.75));
+          vec3 pigment = ddMineralPigment(vUnit, uTime);
+
+          // Sharper pow(8) triplanar weights keep each flake on one crisp dominant plane (minimal seam mush)
+          vec3 tw = triplanarWeights(baseN);
+          tw = tw * tw;
+          tw /= max(0.0001, tw.x + tw.y + tw.z);
+          vec3 dPx = dFdx(vLocalPos);
+          vec3 dPy = dFdy(vLocalPos);
+          float baseDensity = 28.0;
+          float useSsaa = 1.0 - smoothstep(140.0, 520.0, camDist);
+          int taps = useSsaa > 0.35 ? 3 : 2;
+          float invTaps = 1.0 / float(taps);
+
+          vec3 flakeCol = vec3(0.0);
+          for (int tap = 0; tap < 3; tap++) {
+            if (tap >= taps) break;
+            vec2 off = vec2(0.0);
+            if (tap == 1) off = vec2(0.32, 0.22);
+            else if (tap == 2) off = vec2(-0.30, 0.26);
+            vec3 offP = vLocalPos + dPx * off.x + dPy * off.y;
+            vec3 sampleC = vec3(0.0);
+            if (tw.x >= 0.08) {
+              sampleC += ddEvalPackedFlakeBed(offP.yz, dPx.yz, dPy.yz, vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), baseN, keyL, fillL, v, pigment, uTime, baseDensity, 1.7) * tw.x;
+            }
+            if (tw.y >= 0.08) {
+              sampleC += ddEvalPackedFlakeBed(offP.xz, dPx.xz, dPy.xz, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), baseN, keyL, fillL, v, pigment, uTime, baseDensity, 7.3) * tw.y;
+            }
+            if (tw.z >= 0.08) {
+              sampleC += ddEvalPackedFlakeBed(offP.xy, dPx.xy, dPy.xy, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), baseN, keyL, fillL, v, pigment, uTime, baseDensity, 13.1) * tw.z;
+            }
+            flakeCol += sampleC * invTaps;
+          }
+
+          // Delicate obsidian-teal Fresnel edge only in orbit (prevents milky haze on grazing near horizons)
+          float clearF = ddSchlickFresnel(ndv, 0.04);
+          float rimPow = max(1.0 - ndv, 0.0);
+          float rimCurve = rimPow * rimPow * rimPow * rimPow;
+          float orbitRimMask = smoothstep(baseRadius * 0.45, baseRadius * 1.25, camDist);
+          vec3 edgeTint = mix(vec3(0.03, 0.16, 0.24), vec3(0.62, 0.56, 0.34), 0.20 + 0.25 * max(dot(vUnit, keyL), 0.0));
+          vec3 rimGlow = edgeTint * (rimCurve * 0.14 + clearF * 0.03) * orbitRimMask;
+
+          // Radar scan pulse compatibility on landing/survey
+          vec3 ddScanGlow = vec3(0.0);
+          float ddManualAge = uTime - uScanTime;
+          if (ddManualAge >= 0.0 && ddManualAge < 4.5) {
+            float waveR = ddManualAge * 58.0;
+            float dScan = length(vWorldPos - uScanOrigin);
+            float band = exp(-abs(dScan - waveR) * 0.14) * (1.0 - smoothstep(2.6, 4.5, ddManualAge));
+            ddScanGlow += uScanColor * band * 1.4;
+          }
+
+          // Keep obsidian base crisp and dark while allowing rare diamond glints up to 14.0 HDR
+          vec3 ddCol = flakeCol * (0.34 + 0.72 * max(diffuse, 0.18)) + rimGlow + ddScanGlow;
+          gl_FragColor = vec4(clamp(max(ddCol, vec3(0.0)), vec3(0.0), vec3(14.0)), 1.0);
+          return;
+        }
 
         // Early uniform exit for Planetary Cloud Sea (biome 10): linear HDR straight into EffectComposer
         if (biome >= 9.5) {
@@ -796,7 +1074,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
 
         float ndl = dot(n, s);
         float diffuse = smoothstep(-0.10, 0.78, ndl);
-        float rim = pow(1.0 - clamp(dot(baseN, v), 0.0, 1.0), 3.4);
+        float rim = pow(max(1.0 - clamp(dot(baseN, v), 0.0, 1.0), 1e-4), 3.4);
 
         vec3 albedo = baseColor;
         float specMask = 0.0;
@@ -916,14 +1194,13 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
           }
         }
 
-        vec3 halfVec = normalize(s + v + vec3(1e-5));
-        float spec = pow(max(0.0, dot(n, halfVec)), 42.0) * specMask * diffuse;
+        vec3 halfVec = ddSafeNorm(s + v);
+        float spec = pow(max(0.0, dot(n, halfVec)) + 1e-4, 42.0) * specMask * diffuse;
         vec3 ambient = albedo * 0.065 + atmoColor * 0.025;
         vec3 rayleighRim = atmoColor * rim * (0.14 + 0.86 * diffuse) * 0.56;
         vec3 col = ambient + albedo * diffuse * 1.18 + vec3(0.95, 0.98, 1.0) * spec + rayleighRim + emissive + scanGlow;
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+        // Output strictly linear HDR into EffectComposer's HalfFloatType target (OutputPass owns ACES + sRGB)
+        gl_FragColor = vec4(clamp(max(col, vec3(0.0)), vec3(0.0), vec3(10.0)), 1.0);
       }`,
     fog: false,
   });

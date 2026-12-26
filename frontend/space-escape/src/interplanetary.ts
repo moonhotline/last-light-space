@@ -645,11 +645,12 @@ export class InterplanetarySystem {
     surfaceMesh.receiveShadow = !body.procedural;
     surfaceMesh.frustumCulled = true;
 
-    // Atmospheric Rayleigh scattering blending shell (omitted on cloud_sea, which renders a
-    // surface-hugging Fresnel limb and closely hugging 1.052*R translucent cirrus deck)
+    // Atmospheric Rayleigh scattering blending shell (omitted on cloud_sea and diamond_dust,
+    // which render surface-hugging Fresnel limbs directly on planetary curvature)
     const isCloudSea = body.biome === "cloud_sea";
+    const isDiamondDust = body.biome === "diamond_dust";
     let rayleighMesh: THREE.Mesh | undefined;
-    if (!isCloudSea) {
+    if (!isCloudSea && !isDiamondDust) {
       const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
       const rayleighMat = body.procedural
         ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
@@ -670,7 +671,7 @@ export class InterplanetarySystem {
     const atmoGeo = new THREE.SphereGeometry(body.atmosphereRadius, 72, 48);
     const atmoMat = buildAtmosphereMaterial(
       body.atmosphereColor,
-      id === "kepler" ? 0.35 : isCloudSea ? 0.26 : 0.68,
+      id === "kepler" ? 0.35 : isDiamondDust ? 0.24 : isCloudSea ? 0.26 : 0.68,
       id !== "kepler",
     );
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
@@ -927,9 +928,11 @@ export class InterplanetarySystem {
           atmoMat.uniforms.intensity.value =
             id === "kepler"
               ? 0.38
-              : entry.body.biome === "cloud_sea"
-                ? THREE.MathUtils.lerp(0.18, 0.28, rayleighBlend)
-                : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
+              : entry.body.biome === "diamond_dust"
+                ? THREE.MathUtils.lerp(0.05, 0.11, rayleighBlend)
+                : entry.body.biome === "cloud_sea"
+                  ? THREE.MathUtils.lerp(0.18, 0.28, rayleighBlend)
+                  : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
         }
       }
     }

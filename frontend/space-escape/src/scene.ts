@@ -13,6 +13,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { DiamondDustBokehPass } from "./diamond-dust-bokeh";
 import {
   groundAt,
   hash,
@@ -98,6 +99,8 @@ const _camProbe = new THREE.Vector3();
 const _titleGoalPos = new THREE.Vector3();
 const _titleGoalTarget = new THREE.Vector3();
 const MAX_PARTICLES = 240;
+const DEFAULT_BLOOM_THRESHOLD = 1.18;
+const DEFAULT_BLOOM_RADIUS = 0.52;
 
 interface Particle {
   p: THREE.Vector3;
@@ -118,6 +121,7 @@ export class GameView {
   composer: EffectComposer;
   private msaaTarget: THREE.WebGLRenderTarget | null = null;
   bloom: UnrealBloomPass;
+  diamondDustBokeh: DiamondDustBokehPass;
   private readonly onResize = () => this.resize();
   private eventUnsubs: Array<() => void> = [];
   private disposed = false;
@@ -262,6 +266,7 @@ export class GameView {
   adventure: AdventureView;
   private dummy = new THREE.Object3D();
   private cinematic: ShaderPass;
+  private baseBloomStrength = 0.26;
 
   get avatars() {
     return this.avatarSystem.avatars;
@@ -412,12 +417,20 @@ export class GameView {
     worldPass.clear = false;
     worldPass.clearDepth = true;
     this.composer.addPass(worldPass);
+    // Half-res Shirley concentric-disk optical bokeh (auto-disabled outside diamond_dust views)
+    this.diamondDustBokeh = new DiamondDustBokehPass(800, 600);
+    this.composer.addPass(this.diamondDustBokeh);
     // First-person props have their own depth buffer and never intersect world geometry.
     this.toolPass = new RenderPass(this.toolScene, this.toolCamera);
     this.toolPass.clear = false;
     this.toolPass.clearDepth = true;
     this.composer.addPass(this.toolPass);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.26, 0.52, 1.18);
+    this.bloom = new UnrealBloomPass(
+      new THREE.Vector2(800, 600),
+      0.26,
+      DEFAULT_BLOOM_RADIUS,
+      DEFAULT_BLOOM_THRESHOLD,
+    );
     this.composer.addPass(this.bloom);
     this.cinematic = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
@@ -1753,6 +1766,7 @@ export class GameView {
       this.renderer.toneMappingExposure = atm.exposure;
     }
     if (this.bloom) {
+      this.baseBloomStrength = atm.bloomStrength;
       this.bloom.strength = atm.bloomStrength;
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
@@ -1910,6 +1924,31 @@ export class GameView {
     this.adventure.updateGrappleCables(s, me,
       muzzle && this.projectToolPoint(muzzle, this.grappleMuzzlePosition), dt, t);
     this.portals.update(s?.portals, this.camera, this.skyCamera, this.effects ? t : 0);
+    let ddEntry: { group: THREE.Group; body: { radius: number } } | null = null;
+    let ddBestDist = Infinity;
+    for (const entry of this.interplanetary.planets.values()) {
+      if (entry.body.biome !== "diamond_dust") continue;
+      const d = this.camera.position.distanceTo(entry.group.position);
+      if (d < ddBestDist) {
+        ddBestDist = d;
+        ddEntry = entry;
+      }
+    }
+    this.diamondDustBokeh.updateForPlanet(
+      ddEntry
+        ? { center: ddEntry.group.position, radius: ddEntry.body.radius, camera: this.camera }
+        : null,
+    );
+    // Keep bloom razor-clean around diamond_dust (high threshold + tight radius stops low-mip fog wash)
+    if (this.diamondDustBokeh.enabled) {
+      this.bloom.threshold = 2.1;
+      this.bloom.radius = 0.30;
+      this.bloom.strength = this.baseBloomStrength * 0.55;
+    } else {
+      this.bloom.threshold = DEFAULT_BLOOM_THRESHOLD;
+      this.bloom.radius = DEFAULT_BLOOM_RADIUS;
+      this.bloom.strength = this.baseBloomStrength;
+    }
     this.toolPass.enabled = this.toolModel.visible;
     this.composer.render(dt);
     this.frames++;
@@ -2046,6 +2085,7 @@ export class GameView {
     this.jetGain = null;
     this.rifleNoise = null;
     this.msaaTarget = null;
+    this.diamondDustBokeh.dispose();
     this.composer.dispose();
     cosmicAudio.dispose();
     planetarySoundscape.dispose();

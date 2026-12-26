@@ -40,6 +40,7 @@ const BIOME_NAME_TO_CODE: Readonly<Record<string, number>> = {
   crystalline_tundra: 8,
   sulfuric_geyser: 9,
   cloud_sea: 10,
+  diamond_dust: 11,
 };
 
 const CUBE_FACES: readonly CubeFace[] = [0, 1, 2, 3, 4, 5];
