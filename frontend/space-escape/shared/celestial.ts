@@ -193,6 +193,42 @@ export const BASE_SOLAR_SYSTEM: Record<string, CelestialBody> = {
     landingSite: { x: -4800, y: 3465, z: 4200 },
     landmarks: [{ id: "emerald-basin", name: "Emerald Basin", kind: "basin", latitude: 35, longitude: -40, size: 72, color: 0x046c4e }],
   },
+  cloud_sea: {
+    id: "cloud_sea",
+    name: "云海星",
+    subtitle: "CLOUD SEA / GILDED JADE NEBULA WORLD",
+    radius: 540,
+    atmosphereRadius: 760,
+    gravity: 6.8,
+    position: { x: -800, y: 2900, z: 4600 },
+    color: 0x104c52,
+    accentColor: 0xeab65b,
+    atmosphereColor: 0x7ae7cf,
+    unlocked: true,
+    landable: true,
+    procedural: true,
+    seed: 8191,
+    biome: "cloud_sea",
+    matterState: "solid",
+    hasClouds: true,
+    rotationSpeed: 0.018,
+    landingSite: {
+      x: -800,
+      y:
+        2900 +
+        celestialSurfaceRadiusAt(
+          { radius: 540, biome: "cloud_sea", seed: 8191, procedural: true },
+          0,
+          1,
+          0,
+        ) +
+        5,
+      z: 4600,
+    },
+    landmarks: [
+      { id: "gilded-eye-storm", name: "Gilded Eye", kind: "storm", latitude: 22, longitude: -34, size: 112, color: 0x2ea89c },
+    ],
+  },
 };
 
 /** Live solar system catalog: authored core bodies + deterministic seeded procedural exoplanets. */
@@ -219,7 +255,7 @@ export function syncCosmosSeed(
   const cacheKey = `${normalized}:${clampedCount}`;
   if (cacheKey === activeCosmosKey) return false;
   for (const key of Object.keys(SOLAR_SYSTEM)) {
-    if (SOLAR_SYSTEM[key]?.procedural) {
+    if (SOLAR_SYSTEM[key]?.procedural && !Object.hasOwn(BASE_SOLAR_SYSTEM, key)) {
       delete SOLAR_SYSTEM[key];
     }
   }

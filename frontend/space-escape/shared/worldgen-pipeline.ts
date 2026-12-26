@@ -202,6 +202,7 @@ function classifySubBiome(
   if (biome === "bioluminescent_jungle" && moisture > 0.45) return "bioluminescent_valley";
   if (biome === "crystalline_tundra" && erosion > 0.48) return "crystalline_spire";
   if (biome === "sulfuric_geyser" && geothermalFlux > 0.35) return "sulfur_caldera";
+  if (biome === "cloud_sea") return "glacial_shelf";
   if (biome === "arid_canyon" && erosion > 0.5) return "sedimentary_canyon";
   return "basalt_highlands";
 }
@@ -301,10 +302,10 @@ export function evaluatePlanetWeather(
       labelZh = "地热硫雾喷发";
       fogTintHex = 0x9b8236;
       auroraIntensity = 0.22;
-    } else if (biome === "bioluminescent_jungle" || biome === "crystalline_tundra") {
+    } else if (biome === "bioluminescent_jungle" || biome === "crystalline_tundra" || biome === "cloud_sea") {
       regime = "aurora_geomagnetic";
-      labelZh = "地磁极光暴";
-      fogTintHex = 0x1e4d5e;
+      labelZh = biome === "cloud_sea" ? "云海金汐" : "地磁极光暴";
+      fogTintHex = biome === "cloud_sea" ? 0x17444b : 0x1e4d5e;
       auroraIntensity = 0.92;
     } else {
       regime = "ice_crystal_squall";
