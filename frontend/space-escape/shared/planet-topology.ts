@@ -69,6 +69,7 @@ const BIOME_ECOLOGY_NOTES: Record<string, string> = {
   crystalline_tundra: "压电晶簇苔原 · 晶体谐振场吸引迁徙生物栖息",
   sulfuric_geyser: "间歇性硫磺热泉 · 化学合成矿脉支撑耐酸生态圈",
   verdant_meadow: "温带植物草甸 · 丰沛地表水系与阶地植被群落",
+  cloud_sea: "鎏金翡翠云海 · 嵌套域扭曲卷云层与金缮等高裂隙流光",
 };
 
 export const POI_SCAN_RADIUS = 16;

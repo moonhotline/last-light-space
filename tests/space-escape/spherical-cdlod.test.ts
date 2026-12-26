@@ -37,9 +37,10 @@ const ALL_BIOMES: ProceduralBiome[] = [
   "bioluminescent_jungle",
   "crystalline_tundra",
   "sulfuric_geyser",
+  "cloud_sea",
 ];
 
-test("C++20 WASM spherical CDLOD matches celestialSurfaceRadiusAt across all 10 biomes and 6 cube faces", async () => {
+test("C++20 WASM spherical CDLOD matches celestialSurfaceRadiusAt across all 11 biomes and 6 cube faces", async () => {
   const wasmBytes = fs.readFileSync(WASM_PATH);
   const wasm = await loadWasmComputeKernel(wasmBytes);
   const ts = createTsFallbackComputeKernel();

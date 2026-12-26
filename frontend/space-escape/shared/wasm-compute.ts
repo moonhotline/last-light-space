@@ -560,6 +560,7 @@ const BIOME_CODE_TO_NAME: ReadonlyArray<string> = [
   "bioluminescent_jungle",
   "crystalline_tundra",
   "sulfuric_geyser",
+  "cloud_sea",
 ];
 
 function cubeFaceToUnitSphereTs(

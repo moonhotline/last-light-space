@@ -255,6 +255,12 @@ export function exoplanetRelief(
       rawFrac = -caldera * 0.038 + rim * 0.044 + Math.pow(ridges, 1.5) * 0.032 + fine * 0.006 + microFrac * 1.1;
       break;
     }
+    case "cloud_sea": {
+      // Smooth billowing planetary cloud-sea swells (>0.04*R span; clears 1.052*R cirrus deck on all radii)
+      const swell = fbm3(nx * 1.15 + s, ny * 1.15 - s * 0.53, nz * 1.15 + s * 0.41, 3);
+      const billow = Math.sin(ny * 3.4 - nx * 1.9 + s) * 0.011;
+      return r * clamp(swell * 0.042 + billow, -0.038, 0.038);
+    }
     default:
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
   }

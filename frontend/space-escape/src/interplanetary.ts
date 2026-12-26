@@ -24,6 +24,10 @@ import {
   planetBumpTexture,
   planetTexture,
 } from "./celestial-visuals";
+import {
+  buildCloudSeaEyeLandmark,
+  buildCloudSeaUpperDeckMaterial,
+} from "./cloud-sea-visuals";
 import { LocalTerrainPatch } from "./local-terrain-patch";
 import {
   SphericalCdlodRenderer,
@@ -641,27 +645,32 @@ export class InterplanetarySystem {
     surfaceMesh.receiveShadow = !body.procedural;
     surfaceMesh.frustumCulled = true;
 
-    // Atmospheric Rayleigh scattering blending shell (raised outside clamped +0.078*R 3D peaks)
-    const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
-    const rayleighMat = body.procedural
-      ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
-      : new THREE.MeshBasicMaterial({
-          color: id === "kepler" ? 0x1b3547 : body.atmosphereColor,
-          transparent: true,
-          opacity: id === "kepler" ? 0.04 : 0.14,
-          fog: id !== "kepler",
-          depthWrite: false,
-          side: THREE.FrontSide,
-        });
-    const rayleighMesh = new THREE.Mesh(rayleighGeo, rayleighMat);
-    rayleighMesh.renderOrder = 2;
-    rayleighMesh.frustumCulled = true;
+    // Atmospheric Rayleigh scattering blending shell (omitted on cloud_sea, which renders a
+    // surface-hugging Fresnel limb and closely hugging 1.052*R translucent cirrus deck)
+    const isCloudSea = body.biome === "cloud_sea";
+    let rayleighMesh: THREE.Mesh | undefined;
+    if (!isCloudSea) {
+      const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
+      const rayleighMat = body.procedural
+        ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
+        : new THREE.MeshBasicMaterial({
+            color: id === "kepler" ? 0x1b3547 : body.atmosphereColor,
+            transparent: true,
+            opacity: id === "kepler" ? 0.04 : 0.14,
+            fog: id !== "kepler",
+            depthWrite: false,
+            side: THREE.FrontSide,
+          });
+      rayleighMesh = new THREE.Mesh(rayleighGeo, rayleighMat);
+      rayleighMesh.renderOrder = 2;
+      rayleighMesh.frustumCulled = true;
+    }
 
-    // Fresnel atmospheric limb scattering halo
+    // Fresnel atmospheric limb scattering halo (soft BackSide glow feathered to zero)
     const atmoGeo = new THREE.SphereGeometry(body.atmosphereRadius, 72, 48);
     const atmoMat = buildAtmosphereMaterial(
       body.atmosphereColor,
-      id === "kepler" ? 0.35 : 0.68,
+      id === "kepler" ? 0.35 : isCloudSea ? 0.26 : 0.68,
       id !== "kepler",
     );
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
@@ -671,12 +680,22 @@ export class InterplanetarySystem {
     let cloudMesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | undefined;
     if (body.hasClouds) {
       cloudMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(body.radius * (body.procedural ? 1.105 : 1.024), 72, 48),
-        buildPlanetCloudMaterial({
-          seed: body.seed,
-          opacity: body.biome === "ringed_giant" ? 0.42 : 0.72,
-          tint: body.biome === "cryo_ice" ? 0xe0f5ff : 0xf4f9ff,
-        }),
+        new THREE.SphereGeometry(
+          body.radius * (isCloudSea ? 1.052 : body.procedural ? 1.105 : 1.024),
+          isCloudSea ? 96 : 72,
+          isCloudSea ? 72 : 48,
+        ),
+        isCloudSea
+          ? buildCloudSeaUpperDeckMaterial({
+              seed: body.seed,
+              opacity: 0.32,
+              tint: 0xd8f0ea,
+            })
+          : buildPlanetCloudMaterial({
+              seed: body.seed,
+              opacity: body.biome === "ringed_giant" ? 0.42 : 0.72,
+              tint: body.biome === "cryo_ice" ? 0xe0f5ff : 0xf4f9ff,
+            }),
       );
       cloudMesh.name = `${id}-clouds`;
       cloudMesh.frustumCulled = true;
@@ -685,10 +704,17 @@ export class InterplanetarySystem {
 
     const rings = body.hasRings ? buildPlanetaryRings(body) : undefined;
     if (rings) pGroup.add(rings);
-    for (const landmark of body.landmarks) pGroup.add(buildLandmark(body, landmark));
+    for (const landmark of body.landmarks) {
+      pGroup.add(
+        isCloudSea && landmark.kind === "storm"
+          ? buildCloudSeaEyeLandmark(body, landmark)
+          : buildLandmark(body, landmark),
+      );
+    }
 
     // The fallback must exist from frame zero, before downloaded detail arrives.
-    pGroup.add(surfaceMesh, rayleighMesh, atmoMesh);
+    if (rayleighMesh) pGroup.add(surfaceMesh, rayleighMesh, atmoMesh);
+    else pGroup.add(surfaceMesh, atmoMesh);
 
     // Planetary orbital ring line
     let orbitRing: THREE.Mesh | undefined;
@@ -857,11 +883,19 @@ export class InterplanetarySystem {
       } else if (entry.surfaceMesh.material instanceof THREE.ShaderMaterial && entry.surfaceMesh.material.uniforms?.uTime) {
         entry.surfaceMesh.material.uniforms.uTime.value = this.elapsedTime;
       }
+      if (entry.body.biome === "cloud_sea") {
+        for (const child of entry.group.children) {
+          if (child.name.startsWith("landmark-") && child instanceof THREE.Mesh && child.material instanceof THREE.ShaderMaterial && child.material.uniforms?.time) {
+            child.material.uniforms.time.value = this.elapsedTime;
+          }
+        }
+      }
       if (entry.portal) entry.portal.material.uniforms.time.value += dt;
       if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;
       if (entry.cloudMesh) {
         entry.cloudMesh.material.uniforms.time.value += dt;
-        entry.cloudMesh.rotation.y += rotationStep * 1.25;
+        entry.cloudMesh.rotation.y +=
+          entry.body.biome === "cloud_sea" ? -rotationStep * 0.85 : rotationStep * 1.25;
       }
       entry.group.visible = true; // All planets must remain visible through frustum culling
       entry.group.frustumCulled = true;
@@ -890,7 +924,12 @@ export class InterplanetarySystem {
         entry.atmosphereMesh.frustumCulled = true;
         const atmoMat = entry.atmosphereMesh.material as THREE.ShaderMaterial;
         if (atmoMat.uniforms?.intensity) {
-          atmoMat.uniforms.intensity.value = id === "kepler" ? 0.38 : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
+          atmoMat.uniforms.intensity.value =
+            id === "kepler"
+              ? 0.38
+              : entry.body.biome === "cloud_sea"
+                ? THREE.MathUtils.lerp(0.18, 0.28, rayleighBlend)
+                : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
         }
       }
     }

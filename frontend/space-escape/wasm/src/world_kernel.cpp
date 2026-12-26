@@ -598,6 +598,11 @@ inline double exoplanet_relief_d(
       rawFrac = -caldera * 0.038 + rim * 0.044 + ridgePow * 0.032 + fine * 0.006 + microFrac * 1.1;
       break;
     }
+    case 10: {  // cloud_sea: smooth billowing planetary cloud-sea swells (matches cosmos-genesis.ts)
+      const double swell = fbm3_d(nx * 1.15 + s, ny * 1.15 - s * 0.53, nz * 1.15 + s * 0.41, 3);
+      const double billow = fast_sin_d(ny * 3.4 - nx * 1.9 + s) * 0.011;
+      return r * clamp_d(swell * 0.042 + billow, -0.038, 0.038);
+    }
     default: {
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
       break;

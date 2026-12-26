@@ -17,6 +17,10 @@ import {
   exoplanetRelief,
 } from "../../frontend/space-escape/shared/cosmos-genesis";
 import { buildProceduralPlanetMaterial } from "../../frontend/space-escape/src/celestial-visuals";
+import {
+  buildCloudSeaEyeLandmark,
+  buildCloudSeaUpperDeckMaterial,
+} from "../../frontend/space-escape/src/cloud-sea-visuals";
 import { InterplanetarySystem } from "../../frontend/space-escape/src/interplanetary";
 import { LocalTerrainPatch } from "../../frontend/space-escape/src/local-terrain-patch";
 import { PlanetPoiRenderer } from "../../frontend/space-escape/src/planet-poi-renderer";
@@ -28,7 +32,7 @@ import { idleInput } from "../../frontend/space-escape/shared/types";
 
 await initPhysics();
 
-test("seeded cosmos covers all 6 matter states and 10 procedural biomes and reshapes on seed switch", () => {
+test("seeded cosmos covers all 6 matter states and 11 procedural biomes and reshapes on seed switch", () => {
   const base = Object.values(BASE_SOLAR_SYSTEM);
   const s2026 = Object.values(generateSeededPlanets(2026, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
   const s4096 = Object.values(generateSeededPlanets(4096, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
@@ -50,10 +54,11 @@ test("seeded cosmos covers all 6 matter states and 10 procedural biomes and resh
   }
 
   const biomes = new Set(s2026.map((b) => b.biome));
-  assert.equal(biomes.size, 10, `expected all 10 procedural biomes, got ${biomes.size}`);
+  assert.equal(biomes.size, 11, `expected all 11 procedural biomes, got ${biomes.size}`);
   assert.ok(biomes.has("verdant_meadow"), "expected dedicated verdant_meadow biome");
   assert.ok(biomes.has("sulfuric_geyser"), "expected Pyro sulfuric_geyser biome");
   assert.ok(biomes.has("cryo_ice"), "expected MicroTech cryo_ice biome");
+  assert.ok(biomes.has("cloud_sea"), "expected dedicated cloud_sea planetary cloud sea biome");
 
   // Switching seed from 2026 to 4096 reshapes world distribution, biome assignments & harmonic palettes
   const changedPositions = s2026.filter(
@@ -67,7 +72,7 @@ test("seeded cosmos covers all 6 matter states and 10 procedural biomes and resh
 });
 
 test("exoplanetRelief produces bounded ground-scale topography across meadow, Pyro sulfur, and MicroTech glacial biomes", () => {
-  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon"] as const) {
+  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon", "cloud_sea"] as const) {
     const body = { procedural: true, radius: 520, seed: 4096, biome };
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -116,6 +121,44 @@ test("buildProceduralPlanetMaterial wires Triplanar PBR detail, radar scan unifo
   assert.equal(mat.fragmentShader.includes("pow(abs("), false, "triplanar weights must avoid pow(abs(0), 4) NaN hazard");
   assert.ok(mat.fragmentShader.includes("triplanarBumpDelta"), "must project tangent-space (rg) bumps without +Z world bias");
   mat.dispose();
+
+  // Verify fixed cloud_sea hero world persists across syncCosmosSeed and exposes biome 10 shader
+  syncCosmosSeed(4096);
+  assert.ok(SOLAR_SYSTEM.cloud_sea, "cloud_sea hero world must persist across syncCosmosSeed");
+  syncCosmosSeed(DEFAULT_COSMOS_SEED);
+  const cloudHero = SOLAR_SYSTEM.cloud_sea;
+  assert.ok(cloudHero && cloudHero.procedural && cloudHero.biome === "cloud_sea" && cloudHero.hasClouds);
+  const csMat = buildProceduralPlanetMaterial(cloudHero);
+  assert.equal(csMat.uniforms.biome.value, 10);
+  assert.equal(typeof csMat.uniforms.uCloudSeaPaletteMix.value, "number");
+  assert.ok(csMat.fragmentShader.includes("csNoise3"));
+  assert.ok(csMat.fragmentShader.includes("CS_ROT3"));
+  assert.ok(csMat.fragmentShader.includes("csFbm4Rot"));
+  assert.ok(csMat.fragmentShader.includes("csFbm6Custom"));
+  assert.ok(csMat.fragmentShader.includes("csShadeCloudSea"));
+  assert.ok(csMat.fragmentShader.includes("fwidth(phaseA)"));
+  assert.equal(csMat.fragmentShader.includes("pow(abs("), false);
+  csMat.dispose();
+
+  // Verify standalone cloud_sea upper deck & Gilded Eye landmark shaders satisfy GLSL safety checks
+  const deckMat = buildCloudSeaUpperDeckMaterial({ seed: cloudHero.seed });
+  const eyeMesh = buildCloudSeaEyeLandmark(cloudHero, cloudHero.landmarks[0]);
+  const eyeMat = eyeMesh.material as THREE.ShaderMaterial;
+  for (const [label, src] of [
+    ["upperDeck", deckMat.fragmentShader],
+    ["gildedEye", eyeMat.fragmentShader],
+  ] as const) {
+    assert.equal(src.includes("pow(abs("), false, `${label} must avoid pow(abs(...)) NaN hazard`);
+    let m: RegExpExecArray | null;
+    smoothstepRegex.lastIndex = 0;
+    while ((m = smoothstepRegex.exec(src)) !== null) {
+      assert.ok(Number(m[1]) < Number(m[2]), `${label} has inverted smoothstep(${m[1]}, ${m[2]}, ...)`);
+    }
+  }
+  assert.ok(eyeMat.fragmentShader.includes("r > 1e-4"), "Gilded Eye must guard atan(0, 0) against NaN");
+  deckMat.dispose();
+  eyeMesh.geometry.dispose();
+  eyeMat.dispose();
 });
 
 test("LocalTerrainPatch projects onto exact spherical relief, triggers radar scan pulses, and resets cleanly on seed swap", (t) => {

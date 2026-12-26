@@ -5,6 +5,10 @@ import {
   type CelestialBody,
   type CelestialLandmark,
 } from "../shared/celestial";
+import {
+  CLOUD_SEA_BIOME_INDEX,
+  CLOUD_SEA_GLSL_HELPERS,
+} from "./cloud-sea-visuals";
 
 const planetTextures = new Map<string, THREE.DataTexture>();
 const planetBumpTextures = new Map<string, THREE.DataTexture>();
@@ -625,7 +629,7 @@ export function getProceduralDetailMaps(onHydrated?: () => void) {
 
 /**
  * GPU-evaluated Planet Tech v4 3D spherical biome material for seeded procedural exoplanets.
- * Combines triplanar PBR terrain detail, slope-angle cliff rock blending, 10 matter-state biomes,
+ * Combines triplanar PBR terrain detail, slope-angle cliff rock blending, 11 biomes across 6 matter states,
  * and Star Citizen-style holographic radar scan pulses (manual E-scan + seeded survey sweeps).
  */
 export function buildProceduralPlanetMaterial(body: CelestialBody) {
@@ -640,6 +644,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     crystalline_tundra: 7,
     sulfuric_geyser: 8,
     verdant_meadow: 9,
+    cloud_sea: CLOUD_SEA_BIOME_INDEX,
   };
   const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
   const landing = body.landingSite;
@@ -660,6 +665,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uAmbientOrigin: { value: new THREE.Vector3(landing.x, landing.y, landing.z) },
       uDetailAlbedo: { value: detailMaps.albedo },
       uDetailNormal: { value: detailMaps.normal },
+      uCloudSeaPaletteMix: { value: 0.16 },
     },
     vertexShader: `
       #include <common>
@@ -695,6 +701,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uniform vec3 uAmbientOrigin;
       uniform sampler2D uDetailAlbedo;
       uniform sampler2D uDetailNormal;
+      uniform float uCloudSeaPaletteMix;
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
@@ -749,8 +756,28 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
              + vec3(bz.x, bz.y, 0.0) * w.z;
       }
 
+      ${CLOUD_SEA_GLSL_HELPERS}
+
       void main() {
         #include <logdepthbuf_fragment>
+        vec3 baseN = normalize(vNormalWorld);
+        vec3 s = normalize(sunDir);
+        vec3 v = normalize(cameraPosition - vWorldPos);
+
+        // Early uniform exit for Planetary Cloud Sea (biome 10): linear HDR straight into EffectComposer
+        if (biome >= 9.5) {
+          vec3 csCol = csShadeCloudSea(vUnit, baseN, v, s, uTime, seed, uCloudSeaPaletteMix);
+          float csManualAge = uTime - uScanTime;
+          if (csManualAge >= 0.0 && csManualAge < 4.5) {
+            float waveR = csManualAge * 58.0;
+            float dScan = length(vWorldPos - uScanOrigin);
+            float band = exp(-abs(dScan - waveR) * 0.14) * (1.0 - smoothstep(2.6, 4.5, csManualAge));
+            csCol += uScanColor * band * 1.4;
+          }
+          gl_FragColor = vec4(clamp(max(csCol, vec3(0.0)), vec3(0.0), vec3(7.5)), 1.0);
+          return;
+        }
+
         vec3 p = vUnit * 2.6 + vec3(seed, -seed * 0.7, seed * 0.4);
         vec3 warp = vec3(fbm(p + 1.3), fbm(p - 2.7), fbm(p + 4.1)) * 0.65;
         float micro = fbm(vUnit * 18.0 + seed);
@@ -758,7 +785,6 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         float nearWeight = 1.0 - smoothstep(140.0, 680.0, camDist);
 
         // World-space triplanar PBR detail (1-12 m scale) fades smoothly with distance to prevent moire
-        vec3 baseN = normalize(vNormalWorld);
         vec3 triAlb = triplanarAlbedo(uDetailAlbedo, vWorldPos, baseN, 0.075);
         vec3 triBump = triplanarBumpDelta(uDetailNormal, vWorldPos, baseN, 0.075);
         float worldGrain = fbm(vWorldPos * 0.14 + vec3(seed));
@@ -768,8 +794,6 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         float slope = 1.0 - clamp(abs(dot(baseN, normalize(vUnit))), 0.0, 1.0);
         float cliffMask = smoothstep(0.14, 0.44, slope);
 
-        vec3 s = normalize(sunDir);
-        vec3 v = normalize(cameraPosition - vWorldPos);
         float ndl = dot(n, s);
         float diffuse = smoothstep(-0.10, 0.78, ndl);
         float rim = pow(1.0 - clamp(dot(baseN, v), 0.0, 1.0), 3.4);
