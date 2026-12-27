@@ -100,3 +100,4 @@
 | 2026-12-26 17:04 | Commit 85f68fe | moonhotline | 天体物理与大气 | feat(cosmos): add cloud_sea planet with 3D domain-warped shader and gilded conto |
 | 2026-12-26 17:40 | Commit 3e1387a | moonhotline | 天体物理与大气, 渲染管线与 LOD | feat(cosmos): add diamond_dust planet with packed micro-flake shader and optical |
 | 2026-12-27 04:24 | PR #72 (08ba771) | moonhotline | 运动物理系统, 渲染管线与 LOD | feat(aaa): vertical slice bibles, dynamic IBL, 3D LUT, HRTF audio, game feel, an |
+| 2026-12-27 06:09 | Commit 0fdb7e0 | moonhotline | 运动物理系统, 渲染管线与 LOD | feat(aaa): vertical slice bibles, dynamic IBL, 3D LUT, HRTF audio, game feel, an |
