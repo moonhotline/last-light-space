@@ -57,7 +57,14 @@ import {
 import type { WeatherSurfaceUniforms } from "./weather-surface-shader";
 import { NightCampLightingSystem } from "./night-camp-lighting";
 import { LivingWorldRenderer } from "./living-world-renderer";
-import { classifySurfaceMaterial } from "../shared/audio-acoustics";
+import {
+  TreeForestRenderer,
+  buildForestInstances,
+  forestToEcologyOccluders,
+  setShadowCentre,
+} from "./tree-forest-renderer";
+import { GroundWakeParticleSystem } from "./ground-wake-particles";
+import { sampleSurfaceInfo } from "../shared/audio-acoustics";
 import { planetarySoundscape } from "./soundscape-engine";
 import { ComputeWorkerClient } from "./compute-worker";
 import { SOLAR_SYSTEM, celestialCapture, getActiveCosmosSeed } from "../shared/celestial";
@@ -74,8 +81,6 @@ const COLORS = PLAYER_COLORS.map((c) => c.hex);
 const v3 = (v: Vec) => new THREE.Vector3(v.x, v.y, v.z);
 const CRYSTAL_FALLBACK = CRYSTALS.map((c) => ({ ...c, readyAt: 0 }));
 const SHADOW_WORLD_SPAN = 190;
-const SHADOW_TEXEL_SIZE = SHADOW_WORLD_SPAN / 2048;
-const _shadowTarget = new THREE.Vector3();
 const _sunOffset = new THREE.Vector3();
 const _scratchVel = new THREE.Vector3();
 const _scratchSkyColor = new THREE.Color();
@@ -146,6 +151,8 @@ export class GameView {
   lastAtmosphere: EvaluatedAtmosphere = evaluateAtmosphereLighting(DEFAULT_ATMOSPHERE_DIRECTOR_STATE);
   nightCamp!: NightCampLightingSystem;
   livingWorld!: LivingWorldRenderer;
+  treeForest!: TreeForestRenderer;
+  groundWake!: GroundWakeParticleSystem;
   computeClient = new ComputeWorkerClient();
   private weatherSurfaceUniforms: WeatherSurfaceUniforms | null = null;
   private skySunOrb: THREE.Mesh | null = null;
@@ -323,6 +330,14 @@ export class GameView {
     this.weatherSystem = new PlanetaryWeatherSystem(this.scene);
     this.nightCamp = new NightCampLightingSystem(this.scene);
     this.livingWorld = new LivingWorldRenderer(this.scene);
+    const forestInstances = buildForestInstances((x, z) =>
+      this.livingWorld.sampleCorridorClearance(x, z),
+    );
+    this.livingWorld.setExternalOccluders(forestToEcologyOccluders(forestInstances));
+    this.treeForest = new TreeForestRenderer(this.scene, forestInstances);
+    this.groundWake = new GroundWakeParticleSystem(this.scene, 320);
+    // Lazily generate EZ-Tree species & bake orthographic impostor atlas without blocking frame 0
+    void this.treeForest.init(this.renderer);
 
     this.buildSky();
 
@@ -389,7 +404,7 @@ export class GameView {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         vertexShader: `attribute float size; varying vec3 vColor; void main(){vColor=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=clamp(size*420./max(1.,-p.z),0.,85.);}`,
-        fragmentShader: `varying vec3 vColor;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(vColor,pow(1.-d,2.));}`,
+        fragmentShader: `varying vec3 vColor;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>=1.)discard;gl_FragColor=vec4(vColor,pow(max(1e-5,1.-d),2.));}`,
       }),
     );
     this.particlePoints.frustumCulled = false;
@@ -693,7 +708,7 @@ export class GameView {
         strength: { value: strength },
       },
       vertexShader: `varying vec3 n;varying vec3 eye;void main(){vec4 p=modelViewMatrix*vec4(position,1.);eye=-p.xyz;n=normalize(normalMatrix*normal);gl_Position=projectionMatrix*p;}`,
-      fragmentShader: `uniform vec3 tint;uniform float strength;varying vec3 n;varying vec3 eye;void main(){float rim=pow(1.-max(0.,dot(normalize(n),normalize(eye))),4.);gl_FragColor=vec4(tint,rim*strength);}`,
+      fragmentShader: `uniform vec3 tint;uniform float strength;varying vec3 n;varying vec3 eye;void main(){float rim=pow(max(1e-5,1.-max(0.,dot(normalize(n),normalize(eye)))),4.);gl_FragColor=vec4(tint,rim*strength);}`,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -874,7 +889,7 @@ export class GameView {
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           vertexShader: BASIC_VERTEX_SHADER,
-          fragmentShader: `uniform float activation;varying vec2 vUv;void main(){float a=pow(1.-vUv.y,1.8)*(.055+activation*.16);gl_FragColor=vec4(.25,.75,1.,a);}`,
+          fragmentShader: `uniform float activation;varying vec2 vUv;void main(){float a=pow(max(1e-5,1.-clamp(vUv.y,0.,1.)),1.8)*(.055+activation*.16);gl_FragColor=vec4(.25,.75,1.,a);}`,
         }),
       );
       beam.position.y = 130;
@@ -1459,12 +1474,31 @@ export class GameView {
         }
       }
       if (me.landingId > this.lastLanding) {
+        const meBody = me.planet ? SOLAR_SYSTEM[me.planet] : undefined;
+        const landSurf = me.planet ? null : this.livingWorld?.sampleSurfaceKind(me.x, me.z) ?? null;
+        const snowCov = this.lastAtmosphere?.snowCover ?? 0;
+        const wetCov = this.lastAtmosphere?.surfaceWetness ?? 0;
+        const landInfo = sampleSurfaceInfo(me, {
+          onBridge: landSurf?.onBridge,
+          onBoardwalk: landSurf?.onBoardwalk,
+          onRoad: landSurf?.onRoad,
+          inWater: landSurf?.inWater,
+          snowCover: snowCov,
+          wetness: wetCov,
+          biome: meBody?.biome,
+        });
         this.sound("land");
         this.burst(
           { x: me.x, y: me.y - 0.6, z: me.z },
           Math.min(32, 8 + Math.round(me.landing)),
-          0x9eb8c6,
+          landInfo.props.wakeColorHex,
           3 + me.landing * 0.3,
+        );
+        this.groundWake?.triggerImpulse(
+          me,
+          Math.min(12, 4.5 + me.landing * 0.45),
+          Math.min(1.8, 0.55 + me.landing * 0.12),
+          landInfo.material,
         );
         if (!isDriving) this.shake = clamp(me.landing / 13);
         this.lastLanding = me.landingId;
@@ -1498,21 +1532,24 @@ export class GameView {
         speed > 3 &&
         this.footTimer > Math.max(0.22, 0.46 - speed * 0.008)
       ) {
-        const waterDepth = this.livingWorld.sampleWaterDepth(me.x, me.z);
-        const surfMat = classifySurfaceMaterial(me, {
-          inWater: waterDepth > 0.06,
-          snowCover: this.lastAtmosphere.snowCover,
+        const meBody = me.planet ? SOLAR_SYSTEM[me.planet] : undefined;
+        const surfKind = me.planet ? null : this.livingWorld?.sampleSurfaceKind(me.x, me.z) ?? null;
+        const surfInfo = sampleSurfaceInfo(me, {
+          onBridge: surfKind?.onBridge,
+          onBoardwalk: surfKind?.onBoardwalk,
+          onRoad: surfKind?.onRoad,
+          inWater: surfKind?.inWater,
+          snowCover: this.lastAtmosphere?.snowCover ?? 0,
+          wetness: this.lastAtmosphere?.surfaceWetness ?? 0,
+          biome: meBody?.biome,
         });
-        planetarySoundscape.triggerFootstep(surfMat, speed);
+        planetarySoundscape.triggerFootstep(surfInfo.material, speed);
+        this.groundWake?.triggerImpulse(me, 2.2, Math.min(0.75, speed / 18), surfInfo.material);
         this.sound("step");
         this.footTimer = 0;
       }
-      // Shadow texel snapping eliminates edge shimmer; orbital auto-sleep gated by surface altitude below
-      const snapX = Math.round(me.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapY = Math.round(me.y / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapZ = Math.round(me.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      _shadowTarget.set(snapX, snapY, snapZ);
-      this.sun.target.position.copy(_shadowTarget);
+      // Near-range texel-snapped shadow frustum centred tightly on the active explorer/grove
+      setShadowCentre(this.sun, me.x, me.y, me.z, SHADOW_WORLD_SPAN * 0.5, 2048);
     }
 
     this.camera.updateMatrixWorld();
@@ -1754,7 +1791,7 @@ export class GameView {
       _scratchKeyDir.copy(_scratchSunDir);
     }
     _sunOffset.copy(_scratchKeyDir).multiplyScalar(320);
-    this.sun.position.copy(_shadowTarget).add(_sunOffset);
+    this.sun.position.copy(this.sun.target.position).add(_sunOffset);
     this.sun.color.setHex(atm.sunColorHex);
     this.sun.intensity = atm.sunIntensity;
     if (this.hemiLight) {
@@ -1815,6 +1852,54 @@ export class GameView {
       wetness: atm.surfaceWetness,
       nightLampIntensity: atm.nightLampIntensity,
       lightAttractors: campLights,
+    });
+    this.treeForest?.update(
+      viewerPos,
+      _scratchKeyDir,
+      atm.nightFactor,
+      worldTime,
+      windX,
+      windZ,
+    );
+    const shipState = s?.adventure.ship;
+    const shipAltNow =
+      shipState && !capturedBody
+        ? shipState.y - groundAt(shipState.x, shipState.z)
+        : undefined;
+    const activeWakeAnchor =
+      shipState && !capturedBody && shipAltNow !== undefined && shipAltNow < 24
+        ? { x: shipState.x, y: groundAt(shipState.x, shipState.z), z: shipState.z }
+        : me
+          ? { x: me.x, y: me.y, z: me.z }
+          : viewerPos;
+    const activeSurfaceKind = !capturedBody
+      ? this.livingWorld?.sampleSurfaceKind(activeWakeAnchor.x, activeWakeAnchor.z) ?? null
+      : null;
+    const wakeSurfInfo = sampleSurfaceInfo(activeWakeAnchor, {
+      onBridge: activeSurfaceKind?.onBridge,
+      onBoardwalk: activeSurfaceKind?.onBoardwalk,
+      onRoad: activeSurfaceKind?.onRoad,
+      inWater: activeSurfaceKind?.inWater,
+      snowCover: atm.snowCover,
+      wetness: atm.surfaceWetness,
+      biome: capturedBody?.biome,
+    });
+    this.groundWake?.update({
+      dt,
+      time: worldTime,
+      focusPos: activeWakeAnchor,
+      windX,
+      windZ,
+      material: wakeSurfInfo.material,
+      active: !capturedBody && activeWakeAnchor.y < 180,
+      sampleGroundY: (x, z) => this.livingWorld?.sampleSurfaceKind(x, z).gradedHeight ?? groundAt(x, z),
+      shipPos: shipState ?? null,
+      shipVel: shipState ? { x: shipState.vx ?? 0, y: shipState.vy ?? 0, z: shipState.vz ?? 0 } : null,
+      shipAlt: shipAltNow,
+      playerPos: me ?? null,
+      playerVel: me ? { x: me.vx, y: me.vy, z: me.vz } : null,
+      playerGrounded: me?.grounded ?? false,
+      playerSkating: me?.skate ?? false,
     });
 
     // Drive dynamic environmental soundscape & spatial acoustics (Slice C)
@@ -2069,6 +2154,8 @@ export class GameView {
     this.rifleEnvironment?.dispose();
     this.rifleEnvironment = null;
     this.livingWorld.dispose();
+    this.treeForest.dispose();
+    this.groundWake.dispose();
     this.weatherSystem.dispose();
     this.nightCamp.dispose();
     this.computeClient.dispose();

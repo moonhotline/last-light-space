@@ -11,7 +11,23 @@
  */
 
 import * as THREE from "three";
-import { groundAt } from "../shared/map";
+import { geothermalRiftInfo, groundAt } from "../shared/map";
+import {
+  buildEcologyFieldGrid,
+  sampleEcologyField,
+  type EcologyFieldGrid,
+  type EcologyOccluder,
+  type MicroHabitat,
+} from "../shared/ecological-field";
+import {
+  applyRoadEarthworksToHeight,
+  buildRoadEarthworkProfile,
+  generateRoadsideFixtures,
+  sampleCorridorClearance,
+  sampleRoadEarthwork,
+  type RoadEarthworkProfile,
+  type RoadsideFixture,
+} from "../shared/road-earthworks";
 import {
   createMicroFaunaSwarm,
   propagateFloraColony,
@@ -55,11 +71,18 @@ export interface LivingWorldStats {
   flyingCount: number;
   perchedCount: number;
   crawlingCount: number;
+  earthworkCutFillCells: number;
+  roadsideFixtures: number;
+  shadeFernCount: number;
+  thermalFungiCount: number;
+  dryScreeCount: number;
+  sunMeadowCount: number;
   drawCallsEstimate: number;
 }
 
 export interface LivingWorldOptions {
   obstacleTemplate?: THREE.Object3D | null;
+  extraOccluders?: ReadonlyArray<EcologyOccluder>;
 }
 
 const MAX_FLORA_INSTANCES = 512;
@@ -308,12 +331,26 @@ export class LivingWorldRenderer {
 
   private readonly roadGroup = new THREE.Group();
   private readonly roadPathMaterial: THREE.ShaderMaterial;
+  private readonly earthworkMaterial: THREE.ShaderMaterial;
+  private readonly fixturePostMaterial: THREE.MeshStandardMaterial;
+  private readonly fixtureLanternMaterial: THREE.MeshStandardMaterial;
   private readonly bridgeStoneMaterial: THREE.MeshStandardMaterial;
   private readonly timberMaterial: THREE.MeshStandardMaterial;
   private readonly boulderMaterial: THREE.MeshStandardMaterial;
   private obstacleTemplate: THREE.Object3D | null;
   private readonly obstacles: RoadObstacle[] = [];
+  private readonly extraOccluders: EcologyOccluder[];
   private roadSolution: RoadSolution;
+  private roadEarthworks: RoadEarthworkProfile;
+  private roadsideFixtures: RoadsideFixture[] = [];
+  private earthworkCutFillCells = 0;
+  private ecologyField: EcologyFieldGrid;
+  private habitatCounts: Record<MicroHabitat, number> = {
+    shade_fern: 0,
+    thermal_fungi: 0,
+    dry_scree: 0,
+    sun_meadow: 0,
+  };
 
   private readonly colonySeeds: ColonySeed[] = [];
   private floraInstances: ColonyInstance[] = [];
@@ -356,8 +393,22 @@ export class LivingWorldRenderer {
     this.mistMaterial = mist.material;
     this.group.add(this.mistPoints);
 
-    // 3. Shared structural materials for SDF roads, stone bridges, and timber boardwalks
+    // 3. Shared structural materials for SDF roads, earthworks, fixtures, bridges, and boardwalks
+    this.extraOccluders = options?.extraOccluders ? [...options.extraOccluders] : [];
     this.roadPathMaterial = this.createRoadShaderMaterial();
+    this.earthworkMaterial = this.createEarthworkShaderMaterial();
+    this.fixturePostMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3b4248,
+      roughness: 0.65,
+      metalness: 0.48,
+    });
+    this.fixtureLanternMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffd28a,
+      emissive: 0xffa642,
+      emissiveIntensity: 0.85,
+      roughness: 0.35,
+      metalness: 0.1,
+    });
     this.bridgeStoneMaterial = new THREE.MeshStandardMaterial({
       color: 0x8d959e,
       roughness: 0.84,
@@ -387,6 +438,8 @@ export class LivingWorldRenderer {
       kind: "boulder",
     });
     this.roadSolution = this.solveRoad();
+    this.roadEarthworks = this.buildEarthworks();
+    this.ecologyField = this.buildEcologyField();
     this.rebuildRoadMeshes();
 
     // 4. Wind-driven botanical flora colonies (1 draw call InstancedMesh)
@@ -622,7 +675,7 @@ export class LivingWorldRenderer {
 
           // Schlick Fresnel sky reflection
           float ndotv = clamp(dot(N, V), 0.0, 1.0);
-          float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.2);
+          float fresnel = 0.04 + 0.96 * pow(max(1e-5, 1.0 - ndotv), 4.2);
 
           vec3 deepCol = mix(vec3(0.015, 0.11, 0.20), vec3(0.03, 0.22, 0.34), vBankFade);
           vec3 shallowCol = vec3(0.05, 0.30, 0.42);
@@ -633,7 +686,7 @@ export class LivingWorldRenderer {
 
           // Sun specular glints
           vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), mix(128.0, 48.0, uIsWaterfall));
+          float spec = pow(max(dot(N, H), 1e-5), mix(128.0, 48.0, uIsWaterfall));
           col += vec3(1.0, 0.95, 0.84) * spec * 1.25;
 
           // Crisp shoreline foam & waterfall whitewater streaks
@@ -838,7 +891,7 @@ export class LivingWorldRenderer {
           vec2 uv = (gl_PointCoord - 0.5) * 2.0;
           float d = length(uv);
           if (d >= 1.0) discard;
-          float soft = pow(max(0.0, 1.0 - d), 2.1);
+          float soft = pow(max(1e-5, 1.0 - d), 2.1);
           vec3 col = mix(vec3(0.92, 0.97, 1.0), uSkyColor, 0.3);
           gl_FragColor = vec4(col, soft * vAlpha);
         }
@@ -902,12 +955,12 @@ export class LivingWorldRenderer {
           // Wetness darkens stone and adds specular sheen
           albedo *= mix(1.0, 0.68, uWetness * (1.0 - snowMask));
 
-          vec3 N = normalize(vWorldNormal);
+          vec3 N = length(vWorldNormal) > 1e-5 ? normalize(vWorldNormal) : vec3(0.0, 1.0, 0.0);
           vec3 L = normalize(uSunDir);
           vec3 V = normalize(cameraPosition - vWorldPos);
           float ndotl = max(dot(N, L), 0.0);
           vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), 48.0) * uWetness * 0.45;
+          float spec = pow(max(dot(N, H), 1e-5), 48.0) * uWetness * 0.45;
 
           vec3 col = albedo * (0.38 + ndotl * 0.72) + vec3(0.85, 0.92, 1.0) * spec;
           gl_FragColor = vec4(col, 1.0);
@@ -927,6 +980,250 @@ export class LivingWorldRenderer {
     );
   }
 
+  private buildEarthworks(): RoadEarthworkProfile {
+    const profile = buildRoadEarthworkProfile(this.roadSolution.nodes, {
+      shoulderWidth: 1.45,
+      cutSlopeWidth: 3.8,
+      fillSlopeWidth: 4.8,
+      clearancePadding: 1.25,
+      gradeSmoothPasses: 4,
+    });
+    this.roadsideFixtures = generateRoadsideFixtures(profile, {
+      gap: 7.5,
+      startOffset: 3.2,
+      endOffset: 3.2,
+      lateralInset: 0.72,
+      paired: false,
+      obstacles: this.obstacles,
+      sampleGroundY: groundAt,
+      sampleWaterDepth: this.sampleWaterDepth,
+    });
+    return profile;
+  }
+
+  private buildEcologyField(): EcologyFieldGrid {
+    const occluders: EcologyOccluder[] = [
+      ...this.extraOccluders,
+      ...this.obstacles.map((o) => ({
+        x: o.x,
+        z: o.z,
+        radius: o.radius,
+        kind: o.kind === "tree" ? ("tree" as const) : ("boulder" as const),
+      })),
+    ];
+    return buildEcologyFieldGrid({
+      width: 48,
+      height: 48,
+      minX: -46,
+      minZ: 266,
+      maxX: 46,
+      maxZ: 334,
+      occluders,
+      waterFlow: this.erosion.waterFlow,
+      waterFlowWidth: this.erosion.width,
+      waterFlowHeight: this.erosion.height,
+      sampleWaterDepth: this.sampleWaterDepth,
+      sampleGeothermalHeat: (x, z) => geothermalRiftInfo(x, z).intensity,
+      sampleCorridorClearance: (x, z) => sampleCorridorClearance(this.roadEarthworks, x, z),
+      seed: 2026,
+    });
+  }
+
+  private createEarthworkShaderMaterial(): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: new THREE.Vector3(0.45, 0.72, -0.52).normalize() },
+        uSnowCover: { value: 0.1 },
+        uWetness: { value: 0.25 },
+        uNightFactor: { value: 0.0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        attribute float aEdgeAlpha;
+        attribute float aCutFill; // -1 cut rock, 0 verge, +1 fill berm
+        varying float vEdgeAlpha;
+        varying float vCutFill;
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        void main() {
+          vEdgeAlpha = aEdgeAlpha;
+          vCutFill = aCutFill;
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform float uSnowCover;
+        uniform float uWetness;
+        uniform float uNightFactor;
+        varying float vEdgeAlpha;
+        varying float vCutFill;
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+
+        float ewHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+
+        void main() {
+          float grain = ewHash(floor(vUv * vec2(16.0, 64.0)));
+          vec3 verge = vec3(0.32, 0.36, 0.34);
+          vec3 cutRock = vec3(0.40, 0.44, 0.49);
+          vec3 fillEarth = vec3(0.38, 0.34, 0.29);
+          vec3 albedo = mix(verge, fillEarth, clamp(vCutFill, 0.0, 1.0));
+          albedo = mix(albedo, cutRock, clamp(-vCutFill, 0.0, 1.0));
+          albedo *= 0.88 + grain * 0.22;
+
+          // Subtle gravel curb band hugging road edges
+          float snowMask = clamp(uSnowCover * (0.68 + 0.22 * grain), 0.0, 0.90);
+          albedo = mix(albedo, vec3(0.86, 0.92, 0.98), snowMask);
+          albedo *= mix(1.0, 0.68, uWetness * (1.0 - snowMask));
+
+          vec3 N = length(vWorldNormal) > 1e-5 ? normalize(vWorldNormal) : vec3(0.0, 1.0, 0.0);
+          vec3 L = normalize(uSunDir);
+          float ndotl = max(dot(N, L), 0.0);
+          float dayScale = mix(1.0, 0.24, clamp(uNightFactor, 0.0, 1.0));
+          vec3 col = albedo * (0.42 + ndotl * 0.68) * dayScale;
+          float alpha = smoothstep(0.0, 0.42, vEdgeAlpha);
+          if (alpha < 0.02) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+  }
+
+  private buildEarthworkCorridorMesh(): void {
+    const stations = this.roadEarthworks.stations;
+    if (stations.length < 2) {
+      this.earthworkCutFillCells = 0;
+      return;
+    }
+
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const edgeAlphas: number[] = [];
+    const cutFills: number[] = [];
+    const indices: number[] = [];
+
+    // 7-point smooth spline-aligned cross-section: outer toe -> shoulder -> roadbed -> center -> roadbed -> shoulder -> outer toe
+    const profileOffsets = [-1.0, -0.58, -0.34, 0.0, 0.34, 0.58, 1.0];
+    const profileAlphas = [0.0, 0.72, 1.0, 1.0, 1.0, 0.72, 0.0];
+    const rowStride = profileOffsets.length;
+    let modifiedCells = 0;
+
+    let i = 0;
+    while (i < stations.length) {
+      if (stations[i].kind !== "path") {
+        i++;
+        continue;
+      }
+      const runStart = i;
+      while (i < stations.length && stations[i].kind === "path") {
+        i++;
+      }
+      const runEnd = i - 1;
+      if (runEnd <= runStart) continue;
+
+      const baseVert = positions.length / 3;
+      const runCount = runEnd - runStart + 1;
+
+      for (let k = runStart; k <= runEnd; k++) {
+        const st = stations[k];
+        const halfW = st.width * 0.5;
+        const maxSpan = halfW + this.roadEarthworks.shoulderWidth + Math.max(this.roadEarthworks.cutSlopeWidth, this.roadEarthworks.fillSlopeWidth);
+        const endFade = Math.min(
+          1,
+          Math.min((k - runStart) / 2, (runEnd - k) / 2),
+        );
+
+        for (let c = 0; c < rowStride; c++) {
+          const lat = profileOffsets[c] * maxSpan;
+          const wx = st.x + st.normalX * lat;
+          const wz = st.z + st.normalZ * lat;
+          const baseY = groundAt(wx, wz);
+          const ew = applyRoadEarthworksToHeight(this.roadEarthworks, wx, wz, baseY);
+          // Seat roadbed slightly inside flagstone base (designY - 0.06) to prevent any gap; tuck outer toe below raw terrain
+          const toeSink = c === 0 || c === rowStride - 1 ? -0.14 : -0.01;
+          const wy = ew.height + toeSink;
+          positions.push(wx, wy, wz);
+          uvs.push(profileOffsets[c] * 0.5 + 0.5, st.s * 0.08);
+          edgeAlphas.push(profileAlphas[c] * endFade);
+          cutFills.push(THREE.MathUtils.clamp(ew.cutFillDelta / 1.1, -1, 1));
+          if (Math.abs(ew.cutFillDelta) > 0.01) modifiedCells++;
+        }
+      }
+
+      for (let r = 0; r < runCount - 1; r++) {
+        const r0 = baseVert + r * rowStride;
+        const r1 = r0 + rowStride;
+        for (let c = 0; c < rowStride - 1; c++) {
+          const a = r0 + c;
+          const b = a + 1;
+          const d0 = r1 + c;
+          const d1 = d0 + 1;
+          // Outward +Y winding: (b - a) x (d0 - a) = normal x tangent = +Y
+          indices.push(a, b, d0, b, d1, d0);
+        }
+      }
+    }
+
+    this.earthworkCutFillCells = modifiedCells;
+    if (indices.length === 0) return;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute("aEdgeAlpha", new THREE.Float32BufferAttribute(edgeAlphas, 1));
+    geo.setAttribute("aCutFill", new THREE.Float32BufferAttribute(cutFills, 1));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.earthworkMaterial);
+    mesh.name = "road-earthwork-cut-fill-berm";
+    mesh.receiveShadow = true;
+    this.roadGroup.add(mesh);
+  }
+
+  private buildRoadsideFixtureMeshes(): void {
+    const fixtures = this.roadsideFixtures;
+    if (fixtures.length === 0) return;
+
+    const postGeo = new THREE.CylinderGeometry(0.08, 0.11, 1.45, 8);
+    const lanternGeo = new THREE.BoxGeometry(0.22, 0.28, 0.22);
+
+    const postMesh = new THREE.InstancedMesh(postGeo, this.fixturePostMaterial, fixtures.length);
+    const lanternMesh = new THREE.InstancedMesh(lanternGeo, this.fixtureLanternMaterial, fixtures.length);
+    postMesh.name = "roadside-fixture-posts";
+    lanternMesh.name = "roadside-fixture-lanterns";
+    postMesh.castShadow = true;
+    postMesh.receiveShadow = true;
+
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < fixtures.length; i++) {
+      const f = fixtures[i];
+      const hScale = f.kind === "bridge_lamp" ? 1.25 : f.kind === "trail_beacon" ? 1.05 : 0.78;
+      _quat.setFromAxisAngle(upAxis, f.yaw);
+      _pos.set(f.x, f.y + 0.72 * hScale, f.z);
+      _scale.set(1, hScale, 1);
+      _mat.compose(_pos, _quat, _scale);
+      postMesh.setMatrixAt(i, _mat);
+
+      const lanternScale = f.kind === "timber_bollard" ? 0.55 : 1.0;
+      _pos.set(f.x, f.y + 1.48 * hScale, f.z);
+      _scale.set(lanternScale, lanternScale, lanternScale);
+      _mat.compose(_pos, _quat, _scale);
+      lanternMesh.setMatrixAt(i, _mat);
+    }
+
+    postMesh.instanceMatrix.needsUpdate = true;
+    lanternMesh.instanceMatrix.needsUpdate = true;
+    this.roadGroup.add(postMesh, lanternMesh);
+  }
+
   private rebuildRoadMeshes(): void {
     // Cleanly dispose previously built dynamic geometries (keep shared materials & external GLTF templates)
     while (this.roadGroup.children.length > 0) {
@@ -944,26 +1241,36 @@ export class LivingWorldRenderer {
     const nodes = this.roadSolution.nodes;
     if (nodes.length < 2) return;
 
-    // 1. Stone-flagged path ribbon segments
-    this.buildRibbonSubmesh(nodes, "path", this.roadPathMaterial, 0.06, "sdf-road-path");
+    // 0. Graded cut / fill / shoulder earthwork corridor blending road smoothly into valley terrain
+    this.buildEarthworkCorridorMesh();
+
+    // 1. Stone-flagged path ribbon segments seated proudly atop the smooth earthwork design grade
+    const gradedNodes = nodes.map((n, idx) => {
+      const st = this.roadEarthworks.stations[idx];
+      return n.kind === "path" && st ? { ...n, y: st.designY + 0.08 } : n;
+    });
+    this.buildRibbonSubmesh(gradedNodes, "path", this.roadPathMaterial, 0.14, "sdf-road-path");
 
     // 2. Arched Stone Bridge deck + parapets + masonry piers
-    const bridgeNodes = nodes.filter((n) => n.kind === "stone_bridge");
+    const bridgeNodes = gradedNodes.filter((n) => n.kind === "stone_bridge");
     if (bridgeNodes.length >= 2) {
       this.buildRibbonSubmesh(
-        nodes,
+        gradedNodes,
         "stone_bridge",
         this.bridgeStoneMaterial,
         0.34,
         "sdf-stone-bridge-deck",
       );
-      this.buildBridgeParapetsAndPiers(nodes);
+      this.buildBridgeParapetsAndPiers(gradedNodes);
     }
 
     // 3. Elevated Timber Boardwalk planks + stringers + pilings
-    this.buildTimberBoardwalk(nodes);
+    this.buildTimberBoardwalk(gradedNodes);
 
-    // 4. Obstacle outcrops (authored template clone or geological boulder)
+    // 4. Parametric (s, side, gap) roadside bollards, trail beacons, and bridge lamps
+    this.buildRoadsideFixtureMeshes();
+
+    // 5. Obstacle outcrops (authored template clone or geological boulder)
     for (let i = 0; i < this.obstacles.length; i++) {
       const obs = this.obstacles[i];
       const gy = groundAt(obs.x, obs.z);
@@ -1318,11 +1625,11 @@ export class LivingWorldRenderer {
           float snow = clamp(uSnowCover * smoothstep(0.25, 0.95, vBend) * 0.85, 0.0, 0.88);
           baseCol = mix(baseCol, vec3(0.91, 0.96, 1.0), snow);
 
-          vec3 N = normalize(vWorldNormal);
+          vec3 N = length(vWorldNormal) > 1e-5 ? normalize(vWorldNormal) : vec3(0.0, 1.0, 0.0);
           vec3 L = normalize(uSunDir);
           float dayScale = mix(1.0, 0.24, clamp(uNightGlow, 0.0, 1.0));
           float diffuse = (0.42 + max(dot(N, L), 0.0) * 0.58) * dayScale;
-          float translucency = pow(max(0.0, dot(-N, L)), 2.0) * 0.25 * vBend * dayScale;
+          float translucency = pow(max(1e-5, dot(-N, L)), 2.0) * 0.25 * vBend * dayScale;
 
           vec3 col = baseCol * (diffuse + translucency) + glowCol * uNightGlow * smoothstep(0.3, 1.0, vBend);
           gl_FragColor = vec4(col, 1.0);
@@ -1332,7 +1639,7 @@ export class LivingWorldRenderer {
   }
 
   private rebuildFloraColonies(): void {
-    this.floraInstances = propagateFloraColony(
+    const rawColonies = propagateFloraColony(
       this.colonySeeds,
       groundAt,
       sampleTerrainSlope,
@@ -1344,14 +1651,47 @@ export class LivingWorldRenderer {
       },
     );
 
+    // Enforce road corridor keepout clearance and modulate species/scale via baked shade/moisture/heat field
+    const counts: Record<MicroHabitat, number> = {
+      shade_fern: 0,
+      thermal_fungi: 0,
+      dry_scree: 0,
+      sun_meadow: 0,
+    };
+    const filtered: ColonyInstance[] = [];
+    for (let i = 0; i < rawColonies.length; i++) {
+      const inst = rawColonies[i];
+      const eco = sampleEcologyField(this.ecologyField, inst.x, inst.z);
+      if (eco.clearance < 0) continue;
+
+      let species: FloraSpecies = inst.species;
+      let scale = inst.scale;
+      if (eco.habitat === "shade_fern") {
+        species = "frost_fern";
+        scale *= 1.14;
+      } else if (eco.habitat === "thermal_fungi") {
+        species = "ember_reed";
+        scale *= 1.08;
+      } else if (eco.habitat === "dry_scree") {
+        scale *= 0.72;
+      } else {
+        species = "sun_frond";
+      }
+      counts[eco.habitat]++;
+      filtered.push({ ...inst, species, scale });
+    }
+    this.floraInstances = filtered;
+    this.habitatCounts = counts;
+
     const count = Math.min(MAX_FLORA_INSTANCES, this.floraInstances.length);
     const metaArr = this.floraMetaAttr.array as Float32Array;
 
     for (let i = 0; i < count; i++) {
       const inst = this.floraInstances[i];
       const surf = sampleTerrainNormal(inst.x, inst.z);
+      const ew = applyRoadEarthworksToHeight(this.roadEarthworks, inst.x, inst.z, inst.y);
       orientToNormal(surf.nx, surf.ny, surf.nz, inst.yaw, _quat);
-      _pos.set(inst.x, inst.y - 0.04, inst.z);
+      _pos.set(inst.x, ew.height - 0.04, inst.z);
       _scale.set(inst.scale, inst.scale, inst.scale);
       _mat.compose(_pos, _quat, _scale);
       this.floraMesh.setMatrixAt(i, _mat);
@@ -1482,8 +1822,87 @@ export class LivingWorldRenderer {
   }
 
   /**
+   * Registers external canopy/structure occluders (such as EZ-Tree forest stands),
+   * rebaking the shade/moisture/heat field and updating undergrowth flora species.
+   */
+  setExternalOccluders(occluders: ReadonlyArray<EcologyOccluder>): void {
+    this.extraOccluders.length = 0;
+    for (let i = 0; i < occluders.length; i++) {
+      this.extraOccluders.push(occluders[i]);
+    }
+    this.ecologyField = this.buildEcologyField();
+    this.rebuildFloraColonies();
+  }
+
+  /**
+   * Returns signed clearance outside the active roadbed + shoulder keepout corridor.
+   */
+  sampleCorridorClearance(x: number, z: number): number {
+    return sampleCorridorClearance(this.roadEarthworks, x, z);
+  }
+
+  /**
+   * Returns physical surface classification flags at `(x, z)` for physics, audio, and wake FX.
+   * Evaluates `sampleRoadEarthwork` once per query to halve segment-distance work for wake particles.
+   */
+  sampleSurfaceKind(x: number, z: number): {
+    onBridge: boolean;
+    onBoardwalk: boolean;
+    onRoad: boolean;
+    inWater: boolean;
+    gradedHeight: number;
+  } {
+    const waterDepth = this.sampleWaterDepth(x, z);
+    const ew = sampleRoadEarthwork(this.roadEarthworks, x, z);
+    const halfW = ew.width * 0.5;
+    const onSpan = ew.dist <= halfW + 0.15;
+    const onBridge = onSpan && ew.kind === "stone_bridge";
+    const onBoardwalk = onSpan && ew.kind === "timber_boardwalk";
+    const onRoad = onSpan && ew.kind === "path";
+    const baseY = groundAt(x, z);
+    let gradedHeight = baseY;
+    if (onBridge || onBoardwalk) {
+      gradedHeight = ew.designY;
+    } else if (ew.kind === "path") {
+      const gradeTarget = ew.designY - 0.05;
+      const slopeSpan =
+        baseY > gradeTarget
+          ? this.roadEarthworks.cutSlopeWidth
+          : this.roadEarthworks.fillSlopeWidth;
+      const flatEnd = halfW + this.roadEarthworks.shoulderWidth * 0.65;
+      const outerEnd = halfW + this.roadEarthworks.shoulderWidth + slopeSpan;
+      if (ew.dist <= flatEnd) {
+        gradedHeight = gradeTarget;
+      } else if (ew.dist < outerEnd) {
+        const u = Math.max(0, Math.min(1, (ew.dist - flatEnd) / Math.max(1e-6, outerEnd - flatEnd)));
+        const blend = 1 - u * u * (3 - 2 * u);
+        gradedHeight = baseY + (gradeTarget - baseY) * blend;
+      }
+    }
+    return {
+      onBridge,
+      onBoardwalk,
+      onRoad,
+      inWater: !onBridge && !onBoardwalk && waterDepth > 0.06,
+      gradedHeight,
+    };
+  }
+
+  getRoadEarthworkProfile(): RoadEarthworkProfile {
+    return this.roadEarthworks;
+  }
+
+  getRoadsideFixtures(): ReadonlyArray<RoadsideFixture> {
+    return this.roadsideFixtures;
+  }
+
+  getEcologyField(): EcologyFieldGrid {
+    return this.ecologyField;
+  }
+
+  /**
    * Drops a real obstacle at `(x, z)` (or onto the road) and immediately solves
-   * and rebuilds the SDF-rerouted road, stone bridge, and timber boardwalk.
+   * and rebuilds the SDF-rerouted road, earthworks, fixtures, ecology field, and flora.
    */
   placeObstacleAndReroute(
     x: number,
@@ -1499,7 +1918,10 @@ export class LivingWorldRenderer {
       kind,
     });
     this.roadSolution = this.solveRoad();
+    this.roadEarthworks = this.buildEarthworks();
+    this.ecologyField = this.buildEcologyField();
     this.rebuildRoadMeshes();
+    this.rebuildFloraColonies();
     return this.roadSolution;
   }
 
@@ -1550,10 +1972,15 @@ export class LivingWorldRenderer {
     this.mistMaterial.uniforms.uWindVec.value.set(env.windX, env.windZ);
     this.mistMaterial.uniforms.uSkyColor.value.copy(env.skyColor);
 
-    // 3. Update road weathering shader
+    // 3. Update road weathering, smooth earthworks shader & roadside fixture lantern glow
     this.roadPathMaterial.uniforms.uSunDir.value.copy(env.sunDir).normalize();
     this.roadPathMaterial.uniforms.uWetness.value = env.wetness;
     this.roadPathMaterial.uniforms.uSnowCover.value = env.snowCover;
+    this.earthworkMaterial.uniforms.uSunDir.value.copy(env.sunDir).normalize();
+    this.earthworkMaterial.uniforms.uWetness.value = env.wetness;
+    this.earthworkMaterial.uniforms.uSnowCover.value = env.snowCover;
+    this.earthworkMaterial.uniforms.uNightFactor.value = env.nightLampIntensity;
+    this.fixtureLanternMaterial.emissiveIntensity = 0.25 + env.nightLampIntensity * 2.15;
 
     // 4. Update single-draw-call flora colony shader
     this.floraMaterial.uniforms.uTime.value = time;
@@ -1600,6 +2027,12 @@ export class LivingWorldRenderer {
       flyingCount,
       perchedCount,
       crawlingCount,
+      earthworkCutFillCells: this.earthworkCutFillCells,
+      roadsideFixtures: this.roadsideFixtures.length,
+      shadeFernCount: this.habitatCounts.shade_fern,
+      thermalFungiCount: this.habitatCounts.thermal_fungi,
+      dryScreeCount: this.habitatCounts.dry_scree,
+      sunMeadowCount: this.habitatCounts.sun_meadow,
       drawCallsEstimate: 5 + this.roadGroup.children.length,
     };
   }
@@ -1624,6 +2057,9 @@ export class LivingWorldRenderer {
     for (const mat of this.waterMaterials) mat.dispose();
 
     this.roadPathMaterial.dispose();
+    this.earthworkMaterial.dispose();
+    this.fixturePostMaterial.dispose();
+    this.fixtureLanternMaterial.dispose();
     this.bridgeStoneMaterial.dispose();
     this.timberMaterial.dispose();
     this.boulderMaterial.dispose();

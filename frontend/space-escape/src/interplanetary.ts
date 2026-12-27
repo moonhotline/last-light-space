@@ -967,6 +967,7 @@ export class InterplanetarySystem {
       cdlodEntry?.body ?? null,
       (cdlodEntry?.surfaceMesh.material as THREE.Material | undefined) ?? null,
       this.renderedCosmosSeed,
+      dt,
     );
 
     // Mineral clusters crystal oscillation

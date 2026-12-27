@@ -35,6 +35,7 @@
     "@colyseus/core": "^0.18.13",
     "@colyseus/sdk": "^0.18.2",
     "@colyseus/ws-transport": "^0.18.2",
+    "@dgreenheck/ez-tree": "^1.1.0",
     "@dimforge/rapier3d-compat": "^0.20.0",
     "@tonejs/midi": "^2.0.28",
     "colyseus.js": "^0.16.22",

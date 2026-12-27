@@ -24,6 +24,11 @@ import {
 import { exoplanetRelief } from "./cosmos-genesis";
 import { fbm3, ridged3 } from "./home-planet";
 import { getPlanetPois } from "./planet-topology";
+import {
+  evaluateSphericalEcology,
+  type MicroHabitat,
+  type SphericalEcologyOccluder,
+} from "./ecological-field";
 
 export type WorldGenStageId =
   | "star_system"
@@ -87,6 +92,10 @@ export interface SurfaceScatterPoint {
   planetId: string;
   kind: "silicate_frond" | "amber_lichen" | "spore_chimney" | "basalt_column" | "ice_vent" | "crystal_cluster";
   subBiome: PlanetSubBiome;
+  microHabitat?: MicroHabitat;
+  shade?: number;
+  moisture?: number;
+  heat?: number;
   x: number;
   y: number;
   z: number;
@@ -241,6 +250,8 @@ export function generatePlanetSurfaceScatter(
   const out: SurfaceScatterPoint[] = [];
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const phase = hash01(cleanSeed, body.radius) * Math.PI * 2;
+  const landmarkCount = Math.max(1, Math.floor(safeCount * 0.25));
+  const occluders: SphericalEcologyOccluder[] = [];
 
   for (let i = 0; i < safeCount; i++) {
     const y = 1 - ((i + 0.5) / safeCount) * 2;
@@ -252,18 +263,65 @@ export function generatePlanetSurfaceScatter(
 
     const climate = samplePlanetClimate(body, nx, ny, nz);
     const surfaceR = celestialSurfaceRadiusAt(body, nx, ny, nz);
+    let kind = scatterKindForSubBiome(climate.subBiome);
+    let scale = 0.75 + hash01(cleanSeed + i, 19.3) * 1.15;
+    let microHabitat: MicroHabitat = "sun_meadow";
+    let shade = 0;
+    let moisture = climate.moisture;
+    let heat = climate.geothermalFlux;
+
+    if (i < landmarkCount) {
+      // First pass: anchor tall landmarks/pillars/trees that cast ecological shade
+      scale *= 1.28;
+      occluders.push({
+        nx,
+        ny,
+        nz,
+        angularRadius: 0.42,
+        strength: 0.72,
+      });
+    } else {
+      // Second pass: couple landmark shade + moisture + geothermal flux into undergrowth species
+      const eco = evaluateSphericalEcology(
+        nx,
+        ny,
+        nz,
+        climate.moisture,
+        climate.geothermalFlux,
+        occluders,
+      );
+      microHabitat = eco.habitat;
+      shade = eco.shade;
+      moisture = eco.moisture;
+      heat = eco.heat;
+      if (microHabitat === "shade_fern") {
+        kind = "silicate_frond";
+        scale *= 1.05;
+      } else if (microHabitat === "thermal_fungi") {
+        kind = "spore_chimney";
+        scale *= 0.92;
+      } else if (microHabitat === "dry_scree") {
+        kind = "basalt_column";
+        scale *= 0.72;
+      }
+    }
+
     out.push({
       id: `${body.id}:scatter_${i}`,
       planetId: body.id,
-      kind: scatterKindForSubBiome(climate.subBiome),
+      kind,
       subBiome: climate.subBiome,
+      microHabitat,
+      shade,
+      moisture,
+      heat,
       x: body.position.x + nx * surfaceR,
       y: body.position.y + ny * surfaceR,
       z: body.position.z + nz * surfaceR,
       nx,
       ny,
       nz,
-      scale: 0.75 + hash01(cleanSeed + i, 19.3) * 1.15,
+      scale,
       yaw: hash01(cleanSeed + i, 41.7) * Math.PI * 2,
     });
   }

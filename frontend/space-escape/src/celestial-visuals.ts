@@ -338,7 +338,7 @@ export function buildAtmosphereMaterial(color: number, intensity = 0.55, _fog = 
         // and rises smoothly toward the planet limb: feather smoothly to 0 at outer edge!
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
         float outerFeather = smoothstep(0.0, 0.54, ndv);
-        float glow = pow(clamp(ndv, 0.0, 1.0), 3.0) * outerFeather;
+        float glow = pow(clamp(ndv, 1e-5, 1.0), 3.0) * outerFeather;
         float sunWrap = smoothstep(-0.35, 0.65, dot(normalize(vNormalWorld), normalize(sunDir)));
         vec3 scatter = mix(tint * 0.72, mix(tint, vec3(0.82, 0.97, 1.0), 0.35), sunWrap);
         gl_FragColor = vec4(scatter * (1.15 + glow * 0.85), glow * intensity * (0.42 + 0.58 * sunWrap));
@@ -388,8 +388,8 @@ export function buildHorizonLimbMaterial(color: number, intensity = 0.85) {
       void main() {
         #include <logdepthbuf_fragment>
         float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 3.6);
-        float innerHaze = pow(1.0 - ndv, 1.8) * 0.22;
+        float fresnel = pow(max(1e-5, 1.0 - ndv), 3.6);
+        float innerHaze = pow(max(1e-5, 1.0 - ndv), 1.8) * 0.22;
         float sunSide = smoothstep(-0.28, 0.72, dot(normalize(vNormalWorld), normalize(sunDir)));
         vec3 col = mix(tint, vec3(0.84, 0.98, 1.0), fresnel * 0.55);
         float alpha = clamp((fresnel * 1.15 + innerHaze) * intensity * (0.28 + 0.72 * sunSide), 0.0, 0.95);
@@ -522,7 +522,7 @@ export function buildPlanetCloudMaterial(options: {
         float ndl = dot(n, s);
         float lit = smoothstep(-0.22, 0.78, ndl);
         // Backlit silver-lining scattering around thin cloud edges
-        float silver = pow(max(0.0, dot(normalize(vViewDir), -s)), 3.0) * (1.0 - thickness * 0.65) * 0.35;
+        float silver = pow(max(1e-5, dot(normalize(vViewDir), -s)), 3.0) * (1.0 - thickness * 0.65) * 0.35;
         vec3 shadowCol = vec3(0.18, 0.28, 0.42);
         vec3 brightCol = tint * (0.92 + 0.18 * thickness) + vec3(0.24, 0.32, 0.42) * silver;
         vec3 col = mix(shadowCol, brightCol, 0.28 + 0.72 * lit);
@@ -672,19 +672,36 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       #include <common>
       #include <logdepthbuf_pars_vertex>
       uniform float baseRadius;
+      #ifdef USE_CDLOD_MORPH
+        attribute vec3 aMorphDelta;
+        attribute vec3 aMorphNormalDelta;
+        attribute vec4 aMorphMeta; // x=morphEndDist, y=morphStartDist, z=morphSlotUvX, w=interiorPin(0 border, 1 interior)
+        uniform vec3 uCdlodViewerLocal;
+        uniform sampler2D uMorphMap;
+      #endif
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
       varying vec3 vWorldPos;
       varying vec3 vLocalPos;
       varying float vRelief;
       void main() {
-        float r = length(position);
-        vUnit = position / max(1e-5, r);
-        vLocalPos = position;
+        vec3 localPos = position;
+        vec3 localNormal = normal;
+        #ifdef USE_CDLOD_MORPH
+          float cdlodDist = length(position - uCdlodViewerLocal);
+          float distMorph = smoothstep(aMorphMeta.y, max(aMorphMeta.y + 0.01, aMorphMeta.x), cdlodDist);
+          float slotMorph = texture2D(uMorphMap, vec2(aMorphMeta.z, 0.5)).r * aMorphMeta.w;
+          float morphFactor = clamp(max(distMorph, slotMorph), 0.0, 1.0);
+          localPos += aMorphDelta * morphFactor;
+          localNormal = normalize(localNormal + aMorphNormalDelta * morphFactor);
+        #endif
+        float r = length(localPos);
+        vUnit = localPos / max(1e-5, r);
+        vLocalPos = localPos;
         vRelief = (r - baseRadius) / max(1.0, baseRadius);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(localPos, 1.0);
         vWorldPos = wp.xyz;
-        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        vNormalWorld = normalize(mat3(modelMatrix) * localNormal);
         gl_Position = projectionMatrix * viewMatrix * wp;
         #include <logdepthbuf_vertex>
       }`,

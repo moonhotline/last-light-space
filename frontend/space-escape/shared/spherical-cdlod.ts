@@ -429,3 +429,78 @@ export function buildCdlodGridIndices(gridN: number): Uint16Array {
 
   return indices;
 }
+
+/**
+ * Computes exact `(dt, ft)` dual-height parent-edge morph deltas (`coarsePos - finePos`)
+ * for every vertex of a skirted cube-sphere CDLOD node.
+ * Even interior vertices coincide with parent `L-1` vertices (zero delta); odd interior
+ * vertices interpolate along the exact parent edge or triangle diagonal matching
+ * `buildCdlodGridIndices` (`b -> c`) so child boundaries stitch onto coarse ancestors
+ * with zero visual popping or cracks during high-speed orbital dives.
+ */
+export function computeCdlodMorphDeltas(
+  positions: Float32Array,
+  gridN: number,
+): Float32Array {
+  const vertsPerSide = gridN + 3;
+  const vertCount = vertsPerSide * vertsPerSide;
+  const deltas = new Float32Array(vertCount * 3);
+  if (positions.length < vertCount * 3 || gridN < 2 || (gridN & 1) === 1) {
+    return deltas;
+  }
+
+  const clampInterior = (idx: number) => Math.max(1, Math.min(gridN + 1, idx));
+  const readIdx = (row: number, col: number) => (row * vertsPerSide + col) * 3;
+
+  // Interior grid vertices: i = col - 1 in [0..gridN], j = row - 1 in [0..gridN]
+  for (let row = 1; row <= gridN + 1; row++) {
+    const j = row - 1;
+    const jOdd = (j & 1) === 1;
+    for (let col = 1; col <= gridN + 1; col++) {
+      const i = col - 1;
+      const iOdd = (i & 1) === 1;
+      if (!iOdd && !jOdd) continue; // Coincides with parent vertex (zero delta)
+
+      let r0 = row;
+      let c0 = col;
+      let r1 = row;
+      let c1 = col;
+
+      if (iOdd && !jOdd) {
+        c0 = clampInterior(col - 1);
+        c1 = clampInterior(col + 1);
+      } else if (!iOdd && jOdd) {
+        r0 = clampInterior(row - 1);
+        r1 = clampInterior(row + 1);
+      } else {
+        // Matches buildCdlodGridIndices diagonal split (b=(col+1,row-1), c=(col-1,row+1))
+        r0 = clampInterior(row - 1);
+        c0 = clampInterior(col + 1);
+        r1 = clampInterior(row + 1);
+        c1 = clampInterior(col - 1);
+      }
+
+      const i0 = readIdx(r0, c0);
+      const i1 = readIdx(r1, c1);
+      const out = readIdx(row, col);
+      deltas[out] = 0.5 * (positions[i0] + positions[i1]) - positions[out];
+      deltas[out + 1] = 0.5 * (positions[i0 + 1] + positions[i1 + 1]) - positions[out + 1];
+      deltas[out + 2] = 0.5 * (positions[i0 + 2] + positions[i1 + 2]) - positions[out + 2];
+    }
+  }
+
+  // Copy adjacent interior morph deltas onto the outer skirt ring so skirts track morphed edges
+  for (let row = 0; row < vertsPerSide; row++) {
+    const srcRow = clampInterior(row);
+    for (let col = 0; col < vertsPerSide; col++) {
+      if (row >= 1 && row <= gridN + 1 && col >= 1 && col <= gridN + 1) continue;
+      const src = readIdx(srcRow, clampInterior(col));
+      const dst = readIdx(row, col);
+      deltas[dst] = deltas[src];
+      deltas[dst + 1] = deltas[src + 1];
+      deltas[dst + 2] = deltas[src + 2];
+    }
+  }
+
+  return deltas;
+}
