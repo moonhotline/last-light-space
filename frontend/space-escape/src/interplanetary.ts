@@ -29,6 +29,7 @@ import {
   buildCloudSeaUpperDeckMaterial,
 } from "./cloud-sea-visuals";
 import { LocalTerrainPatch } from "./local-terrain-patch";
+import { FrustumCullingEngine, LazyAssetScheduler, type FrustumPlane } from "../shared/lod-culling";
 import {
   SphericalCdlodRenderer,
   type SphericalCdlodGenerator,
@@ -424,6 +425,14 @@ export class InterplanetarySystem {
   private elapsedTime = 0;
   readonly localTerrainPatch: LocalTerrainPatch;
   readonly sphericalCdlod: SphericalCdlodRenderer;
+  readonly assetScheduler = new LazyAssetScheduler(2);
+  lastLodStats = { high: 0, medium: 0, low: 0, culled: 0 };
+  private readonly frustumMatrix = new THREE.Matrix4();
+  private readonly frustumPlanes: FrustumPlane[] = Array.from({ length: 6 }, () => ({
+    normal: { x: 0, y: 0, z: 0 },
+    constant: 0,
+  }));
+  private readonly viewFrustum = new THREE.Frustum();
 
   onModelLoaded?: () => void;
 
@@ -651,17 +660,11 @@ export class InterplanetarySystem {
     const isDiamondDust = body.biome === "diamond_dust";
     let rayleighMesh: THREE.Mesh | undefined;
     if (!isCloudSea && !isDiamondDust) {
-      const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
-      const rayleighMat = body.procedural
-        ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
-        : new THREE.MeshBasicMaterial({
-            color: id === "kepler" ? 0x1b3547 : body.atmosphereColor,
-            transparent: true,
-            opacity: id === "kepler" ? 0.04 : 0.14,
-            fog: id !== "kepler",
-            depthWrite: false,
-            side: THREE.FrontSide,
-          });
+      const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.035), 72, 48);
+      const rayleighMat = buildHorizonLimbMaterial(
+        id === "kepler" ? 0x62b4e6 : body.atmosphereColor,
+        body.procedural ? 0.8 : id === "kepler" ? 0.16 : 0.42,
+      );
       rayleighMesh = new THREE.Mesh(rayleighGeo, rayleighMat);
       rayleighMesh.renderOrder = 2;
       rayleighMesh.frustumCulled = true;
@@ -854,13 +857,28 @@ export class InterplanetarySystem {
     }
     this.flightAltitude = altitude;
     this.currentPlanet = current?.id ?? "kepler";
-    const prevFlightMode = this.flightMode;
     if (altitude > 350 && this.flightMode === "surface") this.flightMode = "cruise";
     else if (altitude <= 300 && this.flightMode === "cruise") this.flightMode = "surface";
     const captured = capture?.body.id ?? null;
-    if (captured !== this.capturedPlanet || this.flightMode !== prevFlightMode) this.onModelLoaded?.();
+    if (captured !== this.capturedPlanet) this.onModelLoaded?.();
     this.capturedPlanet = captured;
     this.mercuryOrbitEntered = captured === "mercury";
+
+    // Extract camera frustum planes once per frame for shared LOD culling
+    this.camera.updateMatrixWorld();
+    const isPerspective = this.camera.projectionMatrix.elements[15] === 0;
+    if (isPerspective) {
+      this.frustumMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this.viewFrustum.setFromProjectionMatrix(this.frustumMatrix);
+      for (let i = 0; i < 6; i++) {
+        const p = this.viewFrustum.planes[i];
+        this.frustumPlanes[i].normal.x = p.normal.x;
+        this.frustumPlanes[i].normal.y = p.normal.y;
+        this.frustumPlanes[i].normal.z = p.normal.z;
+        this.frustumPlanes[i].constant = p.constant;
+      }
+    }
+    const lodStats = { high: 0, medium: 0, low: 0, culled: 0 };
 
     // Altitude factor: 0 on ground, 1 in deep space cruise via smoothstep
     const groundLevel = 15;
@@ -891,9 +909,24 @@ export class InterplanetarySystem {
           }
         }
       }
-      if (entry.portal) entry.portal.material.uniforms.time.value += dt;
-      if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;
-      if (entry.cloudMesh) {
+      // Keep body container, fallback crust, highDetail & rings mounted with native frustumCulled=true
+      // (prevents 1-frame pop-in on rapid camera turns); use shared LOD evaluation to cull orbit rings
+      // and pause off-screen cloud/portal shader updates.
+      const lod = FrustumCullingEngine.evaluateLOD(
+        {
+          center: entry.body.position,
+          radius: entry.body.atmosphereRadius * (entry.body.hasRings ? 2.4 : 1.15),
+        },
+        this.camera.position,
+        this.frustumPlanes,
+        entry.body.radius * 4.5,
+        entry.body.radius * 12,
+        28000,
+      );
+      lodStats[lod]++;
+      if (entry.portal && lod !== "culled") entry.portal.material.uniforms.time.value += dt;
+      if (entry.portalParticles && lod !== "culled") entry.portalParticles.rotation.z -= dt * 0.35;
+      if (entry.cloudMesh && lod !== "culled") {
         entry.cloudMesh.material.uniforms.time.value += dt;
         entry.cloudMesh.rotation.y +=
           entry.body.biome === "cloud_sea" ? -rotationStep * 0.85 : rotationStep * 1.25;
@@ -902,11 +935,16 @@ export class InterplanetarySystem {
       entry.group.frustumCulled = true;
       entry.surfaceMesh.visible = true;
       entry.surfaceMesh.frustumCulled = true;
-
-      // Keep both layers mounted, including while the authored asset is loading.
       if (entry.highDetail) {
         entry.highDetail.visible = true;
         entry.highDetail.frustumCulled = true;
+      }
+      if (entry.cloudMesh) {
+        entry.cloudMesh.visible = true;
+        entry.cloudMesh.frustumCulled = true;
+      }
+      if (entry.orbitRing) {
+        entry.orbitRing.visible = this.flightMode === "cruise" || lod !== "culled";
       }
 
       // Atmospheric Rayleigh scattering blending:
@@ -914,7 +952,12 @@ export class InterplanetarySystem {
         entry.rayleighMesh.visible = true;
         entry.rayleighMesh.frustumCulled = true;
         if (entry.rayleighMesh.material instanceof THREE.ShaderMaterial && entry.rayleighMesh.material.uniforms?.intensity) {
-          entry.rayleighMesh.material.uniforms.intensity.value = THREE.MathUtils.lerp(0.68, 0.92, rayleighBlend);
+          entry.rayleighMesh.material.uniforms.intensity.value =
+            entry.body.procedural
+              ? THREE.MathUtils.lerp(0.68, 0.92, rayleighBlend)
+              : id === "kepler"
+                ? 0.16 * rayleighBlend
+                : THREE.MathUtils.lerp(0.32, 0.44, rayleighBlend);
         } else {
           const mat = entry.rayleighMesh.material as THREE.MeshBasicMaterial;
           mat.opacity = (id === "kepler" ? 0.04 : 0.14) * rayleighBlend;
@@ -936,6 +979,7 @@ export class InterplanetarySystem {
         }
       }
     }
+    this.lastLodStats = lodStats;
     // Update local high-density 2.5 m terrain patch and orbital-to-surface spherical quadtree CDLOD
     const patchEntry =
       current?.procedural ? this.planets.get(current.id) : null;
@@ -1002,16 +1046,26 @@ export class InterplanetarySystem {
       return model;
     };
 
-    await Promise.all(Object.values(SPAWN_FLEET).map(async (spawn) => {
-      if (spawn.kind === "light_fighter" && this.adventureShip) return;
+    // Enqueue all tiered hydration tasks together into LazyAssetScheduler (max 2 concurrent)
+    // so priority ordering (fleet 100 -> nearest planets 80..65 -> hoverboard 45 -> minerals 25) applies cross-tier.
+    const schedule = (id: string, priority: number, load: () => Promise<unknown>) =>
+      this.assetScheduler.requestAsset({ id, priority, load }).catch(() => null);
+
+    const tasks: Promise<unknown>[] = [];
+
+    for (const spawn of Object.values(SPAWN_FLEET)) {
+      if (spawn.kind === "light_fighter" && this.adventureShip) continue;
       const container = this.shipMeshes.get(spawn.kind)!;
-      const model = await loadModel(spawn.assetKey, spawn.asset, spawn.modelSize);
-      if (!model) return;
-      container.add(model);
-      container.userData.chassisClearance = model.userData.chassisClearance;
-      this.setShipState(this.shipState);
-      this.onModelLoaded?.();
-    }));
+      tasks.push(schedule(`ship:${spawn.kind}`, 100, async () => {
+        const model = await loadModel(spawn.assetKey, spawn.asset, spawn.modelSize);
+        if (!model) return null;
+        container.add(model);
+        container.userData.chassisClearance = model.userData.chassisClearance;
+        this.setShipState(this.shipState);
+        this.onModelLoaded?.();
+        return model;
+      }));
+    }
 
     const replacePlanet = async (id: string, key: string, url: string) => {
       const model = await loadModel(key, url, this.planets.get(id)!.body.radius * 2);
@@ -1036,16 +1090,27 @@ export class InterplanetarySystem {
       this.onModelLoaded?.();
     };
 
-    for (const [id, key, url] of [
-      ["mercury", "mercury", "/assets/models/mercury/scene.gltf"],
-      ["kepler", "kepler_surface", "/assets/models/stylized_planet/scene.gltf"],
-      ["earth", "earth", "/assets/models/earth/scene.gltf"],
-    ] as const) {
-      await replacePlanet(id, key, url);
+    const planetLoads: Array<readonly [string, string, string, number]> = [
+      ["mercury", "mercury", "/assets/models/mercury/scene.gltf", 80],
+      ["kepler", "kepler_surface", "/assets/models/stylized_planet/scene.gltf", 75],
+      ["earth", "earth", "/assets/models/earth/scene.gltf", 65],
+    ];
+    const camPos = this.camera.position;
+    planetLoads.sort((a, b) => {
+      const pa = this.planets.get(a[0])?.body.position;
+      const pb = this.planets.get(b[0])?.body.position;
+      const da = pa ? Math.hypot(pa.x - camPos.x, pa.y - camPos.y, pa.z - camPos.z) : Infinity;
+      const db = pb ? Math.hypot(pb.x - camPos.x, pb.y - camPos.y, pb.z - camPos.z) : Infinity;
+      return da - db;
+    });
+    for (const [id, key, url, pri] of planetLoads) {
+      tasks.push(schedule(`planet:${id}`, pri, () => replacePlanet(id, key, url)));
     }
 
-    await loadModel("hoverboard", "/assets/models/hoverboard/scene.gltf", 1.35);
-    await Promise.allSettled([
+    tasks.push(schedule("equip:hoverboard", 45, () =>
+      loadModel("hoverboard", "/assets/models/hoverboard/scene.gltf", 1.35),
+    ));
+    tasks.push(schedule("env:minerals", 25, () =>
       loadModel("minerals", "/assets/models/minerals/scene.gltf", 2.5).then((model) => {
         if (model) {
           clean3DEntityText(model);
@@ -1057,8 +1122,10 @@ export class InterplanetarySystem {
             }
           }
         }
+        return model;
       }),
-    ]);
+    ));
+    await Promise.all(tasks);
     this.onModelLoaded?.();
   }
 }

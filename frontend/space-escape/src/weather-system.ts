@@ -95,7 +95,7 @@ export class PlanetaryWeatherSystem {
           vec2 uv = (gl_PointCoord - 0.5) * 2.0;
           float d = length(uv);
           if (d >= 0.999) discard;
-          float soft = pow(max(0.0, 1.0 - d), 1.8);
+          float soft = pow(max(1.0 - d, 1e-4), 1.8);
           gl_FragColor = vec4(uColor, soft * vAlpha);
         }
       `,

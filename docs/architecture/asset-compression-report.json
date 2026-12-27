@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T15:32:22.424Z",
+  "generatedAt": "2026-12-26T17:22:56.181Z",
   "budgetBytes": 10485760,
   "beforeTotalBytes": 99736918,
   "beforeTotalMB": 95.1165,
@@ -25,8 +25,8 @@
       "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_normal.png",
       "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body2_normal.webp",
       "beforeBytes": 2384426,
-      "afterBytes": 788,
-      "ratio": 3025.92
+      "afterBytes": 13196,
+      "ratio": 180.69
     },
     {
       "model": "dx5-mobility-rifle",
@@ -49,8 +49,8 @@
       "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_normal.png",
       "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body3_normal.webp",
       "beforeBytes": 1051036,
-      "afterBytes": 546,
-      "ratio": 1924.97
+      "afterBytes": 3430,
+      "ratio": 306.42
     },
     {
       "model": "dx5-mobility-rifle",
@@ -73,8 +73,8 @@
       "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_normal.png",
       "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/body_normal.webp",
       "beforeBytes": 2714861,
-      "afterBytes": 2598,
-      "ratio": 1044.98
+      "afterBytes": 35300,
+      "ratio": 76.91
     },
     {
       "model": "dx5-mobility-rifle",
@@ -97,8 +97,8 @@
       "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_normal.png",
       "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/handle_normal.webp",
       "beforeBytes": 2644287,
-      "afterBytes": 3610,
-      "ratio": 732.49
+      "afterBytes": 56528,
+      "ratio": 46.78
     },
     {
       "model": "dx5-mobility-rifle",
@@ -121,8 +121,8 @@
       "source": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_normal.png",
       "output": "frontend/space-escape/public/assets/models/dx5-mobility-rifle/textures/knob_normal.webp",
       "beforeBytes": 2007367,
-      "afterBytes": 708,
-      "ratio": 2835.26
+      "afterBytes": 1444,
+      "ratio": 1390.14
     },
     {
       "model": "earth",
@@ -177,8 +177,8 @@
       "source": "frontend/space-escape/public/assets/models/fighter/textures/BASE_normal.png",
       "output": "frontend/space-escape/public/assets/models/fighter/textures/BASE_normal.webp",
       "beforeBytes": 332614,
-      "afterBytes": 2354,
-      "ratio": 141.3
+      "afterBytes": 26874,
+      "ratio": 12.38
     },
     {
       "model": "fighter",
@@ -209,8 +209,8 @@
       "source": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_normal.png",
       "output": "frontend/space-escape/public/assets/models/fighter/textures/WINGS_normal.webp",
       "beforeBytes": 341515,
-      "afterBytes": 4026,
-      "ratio": 84.83
+      "afterBytes": 45800,
+      "ratio": 7.46
     },
     {
       "model": "hmg-379",
@@ -241,8 +241,8 @@
       "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_normal.png",
       "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Handle_normal.webp",
       "beforeBytes": 777974,
-      "afterBytes": 20998,
-      "ratio": 37.05
+      "afterBytes": 101786,
+      "ratio": 7.64
     },
     {
       "model": "hmg-379",
@@ -273,8 +273,8 @@
       "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_normal.png",
       "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Inter_normal.webp",
       "beforeBytes": 1163427,
-      "afterBytes": 20216,
-      "ratio": 57.55
+      "afterBytes": 84024,
+      "ratio": 13.85
     },
     {
       "model": "hmg-379",
@@ -297,8 +297,8 @@
       "source": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_normal.png",
       "output": "frontend/space-escape/public/assets/models/hmg-379/textures/MainBody_normal.webp",
       "beforeBytes": 842425,
-      "afterBytes": 27548,
-      "ratio": 30.58
+      "afterBytes": 127714,
+      "ratio": 6.6
     },
     {
       "model": "hmg-379",
@@ -329,8 +329,8 @@
       "source": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_normal.png",
       "output": "frontend/space-escape/public/assets/models/hmg-379/textures/Scope_normal.webp",
       "beforeBytes": 599730,
-      "afterBytes": 21190,
-      "ratio": 28.3
+      "afterBytes": 95874,
+      "ratio": 6.26
     },
     {
       "model": "hoverboard",
@@ -353,8 +353,8 @@
       "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_normal.png",
       "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Body_normal.webp",
       "beforeBytes": 1619543,
-      "afterBytes": 5148,
-      "ratio": 314.6
+      "afterBytes": 20964,
+      "ratio": 77.25
     },
     {
       "model": "hoverboard",
@@ -409,8 +409,8 @@
       "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_normal.png",
       "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Mid_normal.webp",
       "beforeBytes": 1566242,
-      "afterBytes": 1874,
-      "ratio": 835.77
+      "afterBytes": 10450,
+      "ratio": 149.88
     },
     {
       "model": "hoverboard",
@@ -433,8 +433,8 @@
       "source": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_normal.png",
       "output": "frontend/space-escape/public/assets/models/hoverboard/textures/M_HoverB_Plates_normal.webp",
       "beforeBytes": 714118,
-      "afterBytes": 4654,
-      "ratio": 153.44
+      "afterBytes": 23000,
+      "ratio": 31.05
     },
     {
       "model": "hoverboard",
@@ -697,44 +697,26 @@
     {
       "file": "frontend/space-escape/public/assets/textures/home-planet-albedo.jpg",
       "beforeBytes": 393622,
-      "afterBytes": 22183,
-      "ratio": 17.74
+      "afterBytes": 45696,
+      "ratio": 8.61
     },
     {
       "file": "frontend/space-escape/public/assets/textures/home-planet-clouds.jpg",
       "beforeBytes": 594795,
-      "afterBytes": 38185,
-      "ratio": 15.58
+      "afterBytes": 81027,
+      "ratio": 7.34
     },
     {
       "file": "frontend/space-escape/public/assets/textures/home-planet-normal.jpg",
       "beforeBytes": 611089,
-      "afterBytes": 27592,
-      "ratio": 22.15
+      "afterBytes": 69909,
+      "ratio": 8.74
     },
     {
       "file": "frontend/space-escape/public/assets/textures/home-planet-roughness.jpg",
       "beforeBytes": 291766,
-      "afterBytes": 29449,
-      "ratio": 9.91
-    },
-    {
-      "file": "frontend/space-escape/public/assets/textures/terrain-albedo.jpg",
-      "beforeBytes": 95593,
-      "afterBytes": 14730,
-      "ratio": 6.49
-    },
-    {
-      "file": "frontend/space-escape/public/assets/textures/terrain-normal.jpg",
-      "beforeBytes": 156812,
-      "afterBytes": 20698,
-      "ratio": 7.58
-    },
-    {
-      "file": "frontend/space-escape/public/assets/textures/terrain-roughness.jpg",
-      "beforeBytes": 91633,
-      "afterBytes": 13077,
-      "ratio": 7.01
+      "afterBytes": 53348,
+      "ratio": 5.47
     },
     {
       "file": "frontend/space-escape/public/assets/textures/warpgate-albedo.jpg",
@@ -747,12 +729,6 @@
       "beforeBytes": 75747,
       "afterBytes": 29697,
       "ratio": 2.55
-    },
-    {
-      "file": "frontend/space-escape/public/assets/textures/warpgate-normal.jpg",
-      "beforeBytes": 235907,
-      "afterBytes": 57590,
-      "ratio": 4.1
     },
     {
       "file": "frontend/space-escape/public/assets/textures/warpgate-roughness.jpg",
@@ -777,13 +753,13 @@
     {
       "path": "frontend/space-escape/public/assets/survey-camera.glb",
       "beforeBytes": 1732824,
-      "afterBytes": 240224,
+      "afterBytes": 382100,
       "imagesConverted": 9
     },
     {
       "path": "frontend/space-escape/public/assets/explorer-v4.glb",
       "beforeBytes": 1475612,
-      "afterBytes": 543656,
+      "afterBytes": 846728,
       "imagesConverted": 8
     },
     {
@@ -907,10 +883,10 @@
       "ratio": 15.36
     }
   ],
-  "afterTotalBytes": 8779167,
-  "afterTotalMB": 8.3725,
-  "totalSavedBytes": 90957751,
-  "totalSavedMB": 86.7441,
-  "compressionRatio": 11.36,
+  "afterTotalBytes": 10360700,
+  "afterTotalMB": 9.8807,
+  "totalSavedBytes": 89376218,
+  "totalSavedMB": 85.2358,
+  "compressionRatio": 9.63,
   "withinBudget": true
 }

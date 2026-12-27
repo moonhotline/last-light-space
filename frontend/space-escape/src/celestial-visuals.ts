@@ -335,13 +335,13 @@ export function buildAtmosphereMaterial(color: number, intensity = 0.55, _fog = 
       void main() {
         #include <logdepthbuf_fragment>
         // On a BackSide outer halo sphere, ndv -> 0 at the outer geometric boundary
-        // and rises smoothly toward the planet limb: feather smoothly to 0 at outer edge!
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float outerFeather = smoothstep(0.0, 0.54, ndv);
-        float glow = pow(clamp(ndv, 0.0, 1.0), 3.0) * outerFeather;
+        // and rises smoothly toward the planet limb: feather exponentially to 0 at outer edge (no hard blue donut ring).
+        float ndv = clamp(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0, 1.0);
+        float outerFeather = smoothstep(0.0, 0.62, ndv);
+        float glow = pow(max(ndv, 1e-4), 3.4) * outerFeather * outerFeather;
         float sunWrap = smoothstep(-0.35, 0.65, dot(normalize(vNormalWorld), normalize(sunDir)));
-        vec3 scatter = mix(tint * 0.72, mix(tint, vec3(0.82, 0.97, 1.0), 0.35), sunWrap);
-        gl_FragColor = vec4(scatter * (1.15 + glow * 0.85), glow * intensity * (0.42 + 0.58 * sunWrap));
+        vec3 scatter = mix(tint * 0.68, mix(tint, vec3(0.84, 0.97, 1.0), 0.35), sunWrap);
+        gl_FragColor = vec4(scatter * (0.95 + glow * 0.75), glow * intensity * (0.36 + 0.64 * sunWrap));
       }`,
     transparent: true,
     depthWrite: false,
@@ -388,12 +388,14 @@ export function buildHorizonLimbMaterial(color: number, intensity = 0.85) {
       void main() {
         #include <logdepthbuf_fragment>
         float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 3.6);
-        float innerHaze = pow(1.0 - ndv, 1.8) * 0.22;
+        // Outer anti-aliased edge feather eliminates hard-cut circular blue silhouette over day sky & mountains
+        float outerEdge = smoothstep(0.0, 0.24, ndv);
+        float fresnel = pow(max(1.0 - ndv, 1e-4), 3.6) * outerEdge;
+        float innerHaze = pow(max(1.0 - ndv, 1e-4), 1.8) * 0.16 * outerEdge;
         float sunSide = smoothstep(-0.28, 0.72, dot(normalize(vNormalWorld), normalize(sunDir)));
-        vec3 col = mix(tint, vec3(0.84, 0.98, 1.0), fresnel * 0.55);
-        float alpha = clamp((fresnel * 1.15 + innerHaze) * intensity * (0.28 + 0.72 * sunSide), 0.0, 0.95);
-        gl_FragColor = vec4(col * (1.25 + fresnel * 0.75), alpha);
+        vec3 col = mix(tint, vec3(0.84, 0.98, 1.0), fresnel * 0.52);
+        float alpha = clamp((fresnel * 1.05 + innerHaze) * intensity * (0.24 + 0.76 * sunSide), 0.0, 0.78);
+        gl_FragColor = vec4(col * (1.05 + fresnel * 0.68), alpha);
       }`,
     transparent: true,
     depthWrite: false,
@@ -522,7 +524,7 @@ export function buildPlanetCloudMaterial(options: {
         float ndl = dot(n, s);
         float lit = smoothstep(-0.22, 0.78, ndl);
         // Backlit silver-lining scattering around thin cloud edges
-        float silver = pow(max(0.0, dot(normalize(vViewDir), -s)), 3.0) * (1.0 - thickness * 0.65) * 0.35;
+        float silver = pow(max(dot(normalize(vViewDir), -s), 1e-4), 3.0) * (1.0 - thickness * 0.65) * 0.35;
         vec3 shadowCol = vec3(0.18, 0.28, 0.42);
         vec3 brightCol = tint * (0.92 + 0.18 * thickness) + vec3(0.24, 0.32, 0.42) * silver;
         vec3 col = mix(shadowCol, brightCol, 0.28 + 0.72 * lit);
@@ -1195,7 +1197,7 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         }
 
         vec3 halfVec = ddSafeNorm(s + v);
-        float spec = pow(max(0.0, dot(n, halfVec)) + 1e-4, 42.0) * specMask * diffuse;
+        float spec = pow(max(dot(n, halfVec), 1e-4), 42.0) * specMask * diffuse;
         vec3 ambient = albedo * 0.065 + atmoColor * 0.025;
         vec3 rayleighRim = atmoColor * rim * (0.14 + 0.86 * diffuse) * 0.56;
         vec3 col = ambient + albedo * diffuse * 1.18 + vec3(0.95, 0.98, 1.0) * spec + rayleighRim + emissive + scanGlow;
@@ -1317,7 +1319,7 @@ function getWarpHullTextures() {
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.anisotropy = 16;
-    tex.needsUpdate = true;
+    if (tex instanceof THREE.DataTexture) tex.needsUpdate = true;
     return tex;
   };
   if (typeof document !== "undefined") {
@@ -1519,13 +1521,18 @@ export function buildWarpGate(body: CelestialBody) {
 
           // Concentric gravitational energy ripples
           float wave = 0.5 + 0.5 * sin(r * 34.0 - angle * 5.0 - time * 2.4 + nebula * 3.8);
-          float lensingRim = pow(r, 4.2);
+          float lensingRim = pow(max(r, 1e-4), 4.2);
           float coreSink = exp(-r * 3.6);
 
-          // Distant stars visible through the wormhole aperture
-          vec2 starCell = floor((p * 18.0) + vec2(cos(time * 0.08), sin(time * 0.08)));
+          // Soft circular distant stars visible through the wormhole aperture (no blocky square cells)
+          vec2 starGrid = (p * 18.0) + vec2(cos(time * 0.08), sin(time * 0.08));
+          vec2 starCell = floor(starGrid);
+          vec2 starLocal = fract(starGrid) - 0.5;
           float starSeed = hash21(starCell);
-          float star = step(0.965, starSeed) * (1.0 - r * 0.7) * (0.6 + 0.4 * sin(time * 3.0 + starSeed * 40.0));
+          vec2 starJitter = vec2(hash21(starCell + 17.3), hash21(starCell + 41.7)) - 0.5;
+          float starDist = length(starLocal - starJitter * 0.45);
+          float starDot = exp(-starDist * starDist * 48.0);
+          float star = step(0.92, starSeed) * starDot * (1.0 - r * 0.7) * (0.65 + 0.35 * sin(time * 3.0 + starSeed * 40.0));
 
           vec3 deepVoid = vec3(0.015, 0.04, 0.14);
           vec3 azureMid = vec3(0.05, 0.48, 0.94);
@@ -1534,7 +1541,7 @@ export function buildWarpGate(body: CelestialBody) {
 
           vec3 col = mix(deepVoid, azureMid, clamp(nebula * 0.72 + wave * 0.32, 0.0, 1.0));
           col = mix(col, violetArc, smoothstep(0.45, 0.85, filaments) * 0.52);
-          col += brightEdge * (lensingRim * 0.95 + pow(wave * filaments, 2.0) * 0.55);
+          col += brightEdge * (lensingRim * 0.95 + pow(max(wave * filaments, 1e-4), 2.0) * 0.55);
           col += vec3(0.85, 0.96, 1.0) * (coreSink * 0.42 + star * 1.4);
 
           float edgeFade = 1.0 - smoothstep(0.95, 1.0, r);

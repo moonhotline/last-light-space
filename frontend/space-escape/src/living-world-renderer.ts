@@ -622,7 +622,7 @@ export class LivingWorldRenderer {
 
           // Schlick Fresnel sky reflection
           float ndotv = clamp(dot(N, V), 0.0, 1.0);
-          float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.2);
+          float fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 1e-4), 4.2);
 
           vec3 deepCol = mix(vec3(0.015, 0.11, 0.20), vec3(0.03, 0.22, 0.34), vBankFade);
           vec3 shallowCol = vec3(0.05, 0.30, 0.42);
@@ -633,7 +633,7 @@ export class LivingWorldRenderer {
 
           // Sun specular glints
           vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), mix(128.0, 48.0, uIsWaterfall));
+          float spec = pow(max(dot(N, H), 1e-4), mix(128.0, 48.0, uIsWaterfall));
           col += vec3(1.0, 0.95, 0.84) * spec * 1.25;
 
           // Crisp shoreline foam & waterfall whitewater streaks
@@ -838,7 +838,7 @@ export class LivingWorldRenderer {
           vec2 uv = (gl_PointCoord - 0.5) * 2.0;
           float d = length(uv);
           if (d >= 1.0) discard;
-          float soft = pow(max(0.0, 1.0 - d), 2.1);
+          float soft = pow(max(1.0 - d, 1e-4), 2.1);
           vec3 col = mix(vec3(0.92, 0.97, 1.0), uSkyColor, 0.3);
           gl_FragColor = vec4(col, soft * vAlpha);
         }
@@ -907,7 +907,7 @@ export class LivingWorldRenderer {
           vec3 V = normalize(cameraPosition - vWorldPos);
           float ndotl = max(dot(N, L), 0.0);
           vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), 48.0) * uWetness * 0.45;
+          float spec = pow(max(dot(N, H), 1e-4), 48.0) * uWetness * 0.45;
 
           vec3 col = albedo * (0.38 + ndotl * 0.72) + vec3(0.85, 0.92, 1.0) * spec;
           gl_FragColor = vec4(col, 1.0);
@@ -1322,7 +1322,7 @@ export class LivingWorldRenderer {
           vec3 L = normalize(uSunDir);
           float dayScale = mix(1.0, 0.24, clamp(uNightGlow, 0.0, 1.0));
           float diffuse = (0.42 + max(dot(N, L), 0.0) * 0.58) * dayScale;
-          float translucency = pow(max(0.0, dot(-N, L)), 2.0) * 0.25 * vBend * dayScale;
+          float translucency = pow(max(dot(-N, L), 1e-4), 2.0) * 0.25 * vBend * dayScale;
 
           vec3 col = baseCol * (diffuse + translucency) + glowCol * uNightGlow * smoothstep(0.3, 1.0, vBend);
           gl_FragColor = vec4(col, 1.0);

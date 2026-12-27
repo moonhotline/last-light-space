@@ -34,7 +34,7 @@ void main() {
 
   float angle = atan(aperture.y, aperture.x + 0.00001);
   float flow = sin(angle * 9.0 - time * 5.5 + 1.1 * sin(angle * 3.0 + time));
-  float arcs = pow(max(0.0, sin(angle * 4.0 - time * 3.6)), 9.0);
+  float arcs = pow(max(sin(angle * 4.0 - time * 3.6), 1e-4), 9.0);
   float filament = 1.0 - smoothstep(0.008, 0.022 + aa, abs(radius - (0.925 + 0.014 * flow)));
   float outerRim = 1.0 - smoothstep(0.006, 0.017 + aa, abs(radius - 0.972));
   float edgeGlow = smoothstep(0.74, 0.97, radius) * (0.19 + 0.12 * flow);

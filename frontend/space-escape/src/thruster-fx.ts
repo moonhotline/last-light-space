@@ -78,20 +78,20 @@ void main() {
 
   // View-angle Fresnel edge softening eliminates hard cylinder silhouette from every angle
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float fresnelSoft = pow(clamp(ndv, 0.0, 1.0), 1.55);
+  float fresnelSoft = pow(max(clamp(ndv, 0.0, 1.0), 1e-4), 1.55);
 
   // 4 Mach shock diamonds decaying along the plume
   float machWave = sin(t * 24.5 - time * (9.0 + boost * 8.0) + turb * 1.4);
-  float shock = pow(max(0.0, machWave), 6.0) * (1.0 - t) * (1.2 + boost * 2.4);
+  float shock = pow(max(machWave, 1e-4), 6.0) * (1.0 - t) * (1.2 + boost * 2.4);
 
   // Smooth axial fade with bright nozzle throat
   float nozzleEntry = smoothstep(0.0, 0.06, t);
-  float tailFade = pow(max(0.0, 1.0 - t), 1.45 + (1.0 - boost) * 0.45);
+  float tailFade = pow(max(1.0 - t, 1e-4), 1.45 + (1.0 - boost) * 0.45);
   float density = fresnelSoft * tailFade * (0.45 + 0.55 * nozzleEntry) * (0.62 + turb * 0.55 + fine * 0.25);
 
   // Blackbody color shift: hot cyan-white throat -> electric azure -> violet-blue afterburner sheath
   vec3 outerCol = mix(flameColor, boostTint, boost * 0.72);
-  vec3 col = mix(coreColor, outerCol, pow(t, 0.52));
+  vec3 col = mix(coreColor, outerCol, pow(max(t, 1e-4), 0.52));
   col += vec3(0.88, 0.96, 1.0) * shock * (0.55 + 0.45 * fresnelSoft);
   col += coreColor * exp(-t * 14.0) * (0.7 + boost * 0.8);
 
@@ -113,9 +113,9 @@ varying vec3 vViewDir;
 void main() {
   float t = clamp(1.0 - vUv.y, 0.0, 1.0);
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float softEdge = pow(clamp(ndv, 0.0, 1.0), 1.85);
+  float softEdge = pow(max(clamp(ndv, 0.0, 1.0), 1e-4), 1.85);
   float pulse = 0.86 + 0.14 * sin(t * 28.0 - time * 32.0);
-  float axial = pow(max(0.0, 1.0 - t), 1.9);
+  float axial = pow(max(1.0 - t, 1e-4), 1.9);
   float alpha = clamp(softEdge * axial * pulse * min(1.2, throttle * 0.95), 0.0, 1.0);
   vec3 col = mix(vec3(1.0, 0.99, 1.0), coreColor, t * 0.65);
   gl_FragColor = vec4(col * (1.7 + boost * 1.1), alpha);
@@ -156,8 +156,8 @@ void main() {
   float mist = n1 * 0.65 + n2 * 0.35;
 
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float fresnelSoft = pow(clamp(ndv, 0.0, 1.0), 1.45);
-  float fade = pow(max(0.0, 1.0 - t), 1.35) * smoothstep(0.0, 0.05, t);
+  float fresnelSoft = pow(max(clamp(ndv, 0.0, 1.0), 1e-4), 1.45);
+  float fade = pow(max(1.0 - t, 1e-4), 1.35) * smoothstep(0.0, 0.05, t);
 
   // Cryogenic white-cyan expansion mist with ionized cyan-amber nozzle throat
   vec3 throat = vec3(0.75, 0.96, 1.0);
@@ -181,8 +181,10 @@ void main() {
   vec2 p = (vUv - 0.5) * 2.0;
   float r = length(p);
   float angle = atan(p.y, p.x);
-  float ring = exp(-pow((r - 0.78) * 11.0, 2.0));
-  float inner = exp(-pow((r - 0.62) * 14.0, 2.0)) * 0.45;
+  float ringDist = (r - 0.78) * 11.0;
+  float innerDist = (r - 0.62) * 14.0;
+  float ring = exp(-(ringDist * ringDist));
+  float inner = exp(-(innerDist * innerDist)) * 0.45;
   float ripple = 0.75 + 0.25 * sin(angle * 12.0 - time * 14.0);
   float alpha = clamp((ring + inner) * ripple * intensity * 0.55, 0.0, 0.75);
   vec3 col = mix(vec3(0.38, 0.82, 1.0), vec3(0.9, 0.97, 1.0), ring);

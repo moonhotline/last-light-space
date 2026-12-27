@@ -7,7 +7,6 @@ import { cosmicAudio } from "./sound-engine";
 import { HOME_PLANET_SPHERE } from "../shared/colliders";
 import * as THREE from "three";
 import { createGltfLoader } from "./gltf-loader";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -98,6 +97,9 @@ const _camDesired = new THREE.Vector3();
 const _camProbe = new THREE.Vector3();
 const _titleGoalPos = new THREE.Vector3();
 const _titleGoalTarget = new THREE.Vector3();
+const _scratchInvCamQuat = new THREE.Quaternion();
+const _scratchLocalKeyDir = new THREE.Vector3();
+const _shipTargetVel = new THREE.Vector3();
 const MAX_PARTICLES = 240;
 const DEFAULT_BLOOM_THRESHOLD = 1.18;
 const DEFAULT_BLOOM_RADIUS = 0.52;
@@ -135,6 +137,11 @@ export class GameView {
   moon = new THREE.Group();
   private flightPosition: THREE.Vector3 | null = null;
   private flightShipKind: string | null = null;
+  private authShipPos = new THREE.Vector3();
+  private authShipVel = new THREE.Vector3();
+  private authShipStamp = "";
+  private authShipTime = 0;
+  private shipErrorOffset = new THREE.Vector3();
   readonly events = new GameEventBus();
   titleCameraShot: TitleCameraShotId = "pad-horizon";
   private titleCamPos = new THREE.Vector3();
@@ -184,7 +191,14 @@ export class GameView {
   private readonly toolCamera = new THREE.PerspectiveCamera(66, 1, 0.04, 8);
   private readonly grappleMuzzlePosition = new THREE.Vector3();
   toolModel = new THREE.Group();
-  private rifleEnvironment: THREE.WebGLRenderTarget | null = null;
+  private envPmrem: THREE.PMREMGenerator | null = null;
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private envSkyScene: THREE.Scene | null = null;
+  private envSkyMat: THREE.ShaderMaterial | null = null;
+  private lastEnvKey = "";
+  private envUpdateAt = -10;
+  private toolHemi = new THREE.HemisphereLight(0x8db4d8, 0x222f3a, 1.4);
+  private toolKey = new THREE.DirectionalLight(0xffe2b3, 2.2);
   private flash = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: createRadialGlowTexture(),
@@ -197,7 +211,7 @@ export class GameView {
   private firingTool: FiringTool | null = null;
   private flashAge = Infinity;
   private rifleNoise: AudioBuffer | null = null;
-  private rifleFill = new THREE.PointLight(0xfff5e8, 0.45, 2, 2);
+  private rifleFill = new THREE.PointLight(0xffb86f, 0, 3.5, 2);
   interplanetary: InterplanetarySystem;
   stardustStream: StardustParallaxStream;
   flightSpringArm = {
@@ -310,10 +324,9 @@ export class GameView {
     this.rifleFill.position.set(-0.3, 0.15, 0.05);
     this.toolModel.add(this.rifleFill);
     this.toolCamera.add(this.toolModel);
-    this.toolScene.add(this.toolCamera, new THREE.HemisphereLight(0xd8ebff, 0x41444c, 1.5));
-    const toolKey = new THREE.DirectionalLight(0xe6f1ff, 1.6);
-    toolKey.position.set(-1, 2, 1);
-    this.toolScene.add(toolKey);
+    this.toolKey.position.set(-0.65, 0.45, -0.52);
+    this.toolScene.add(this.toolCamera, this.toolHemi, this.toolKey);
+    this.updateSceneEnvironment(this.lastAtmosphere, 0, true);
 
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
@@ -389,7 +402,7 @@ export class GameView {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         vertexShader: `attribute float size; varying vec3 vColor; void main(){vColor=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=clamp(size*420./max(1.,-p.z),0.,85.);}`,
-        fragmentShader: `varying vec3 vColor;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(vColor,pow(1.-d,2.));}`,
+        fragmentShader: `varying vec3 vColor;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(vColor,pow(max(1.-d,1e-4),2.));}`,
       }),
     );
     this.particlePoints.frustumCulled = false;
@@ -397,12 +410,19 @@ export class GameView {
 
     this.renderer.info.autoReset = false;
     const isWebGL2 = Boolean(this.renderer.capabilities?.isWebGL2);
-    if (isWebGL2) {
+    const msaaSamples = isWebGL2
+      ? Math.min(4, Math.max(0, this.renderer.capabilities.maxSamples ?? 0))
+      : 0;
+    if (isWebGL2 && msaaSamples > 0) {
       try {
-        this.msaaTarget = new THREE.WebGLRenderTarget(800, 600, {
-          samples: 4,
-          type: THREE.HalfFloatType,
-        });
+        this.msaaTarget = new THREE.WebGLRenderTarget(
+          Math.max(1, innerWidth),
+          Math.max(1, innerHeight),
+          {
+            samples: msaaSamples,
+            type: THREE.HalfFloatType,
+          },
+        );
         this.composer = new EffectComposer(this.renderer, this.msaaTarget);
       } catch {
         this.msaaTarget?.dispose();
@@ -431,11 +451,25 @@ export class GameView {
       DEFAULT_BLOOM_RADIUS,
       DEFAULT_BLOOM_THRESHOLD,
     );
+    // Clamp finite bright HDR values to 16.0 and reject NaN/Inf/negative texels before
+    // the 5-mip Gaussian pyramid so bright speculars keep color and NaNs cannot black out frames.
+    this.bloom.materialHighPassFilter.fragmentShader =
+      this.bloom.materialHighPassFilter.fragmentShader.replace(
+        "float v = luminance( texel.xyz );",
+        `vec3 safeRgb = vec3(
+          ( texel.x >= 0.0 && texel.x <= 65000.0 ) ? min( texel.x, 16.0 ) : 0.0,
+          ( texel.y >= 0.0 && texel.y <= 65000.0 ) ? min( texel.y, 16.0 ) : 0.0,
+          ( texel.z >= 0.0 && texel.z <= 65000.0 ) ? min( texel.z, 16.0 ) : 0.0
+        );
+        texel.xyz = safeRgb;
+        float v = luminance( texel.xyz );`,
+      );
+    this.bloom.materialHighPassFilter.needsUpdate = true;
     this.composer.addPass(this.bloom);
     this.cinematic = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
       vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `uniform sampler2D tDiffuse;uniform float time;varying vec2 vUv;void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;vec2 p=vUv-.5;float vignette=1.-.32*dot(p,p);c*=vignette;gl_FragColor=vec4(c,1.);}`,
+      fragmentShader: `uniform sampler2D tDiffuse;uniform float time;varying vec2 vUv;void main(){vec3 raw=texture2D(tDiffuse,vUv).rgb;vec3 c=vec3((raw.r>=0.0&&raw.r<=65000.0)?min(raw.r,16.0):0.0,(raw.g>=0.0&&raw.g<=65000.0)?min(raw.g,16.0):0.0,(raw.b>=0.0&&raw.b<=65000.0)?min(raw.b,16.0):0.0);vec2 p=vUv-.5;float vignette=1.-.28*dot(p,p);c*=vignette;gl_FragColor=vec4(c,1.);}`,
     });
     this.composer.addPass(this.cinematic);
     this.composer.addPass(new OutputPass());
@@ -576,20 +610,84 @@ export class GameView {
     if (w === "none") this.avatarSystem.resetUnarmedPose();
   }
 
-  private brightenRifle(root: THREE.Object3D) {
-    if (!this.rifleEnvironment) {
-      const room = new RoomEnvironment();
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.rifleEnvironment = pmrem.fromScene(room, 0.04, 0.1, 100, { size: 64 });
-      room.dispose();
-      pmrem.dispose();
+  private updateSceneEnvironment(atm: EvaluatedAtmosphere, t: number, force = false) {
+    const key = [
+      atm.skyZenithHex >> 4,
+      atm.skyHorizonHex >> 4,
+      atm.hemiGroundHex >> 4,
+      atm.sunColorHex >> 4,
+      Math.round(atm.nightFactor * 12),
+    ].join(":");
+    if (!force && (key === this.lastEnvKey || Math.abs(t - this.envUpdateAt) < 1.25)) return;
+    this.lastEnvKey = key;
+    this.envUpdateAt = t;
+
+    if (!this.envSkyScene || !this.envSkyMat) {
+      this.envSkyScene = new THREE.Scene();
+      this.envSkyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          uZenith: { value: new THREE.Color(atm.skyZenithHex) },
+          uHorizon: { value: new THREE.Color(atm.skyHorizonHex) },
+          uGround: { value: new THREE.Color(atm.hemiGroundHex) },
+          uSunCol: { value: new THREE.Color(atm.sunColorHex) },
+          uSunDir: { value: new THREE.Vector3(-0.65, 0.45, -0.52).normalize() },
+          uSunPower: { value: 1.0 },
+        },
+        vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform vec3 uZenith;
+          uniform vec3 uHorizon;
+          uniform vec3 uGround;
+          uniform vec3 uSunCol;
+          uniform vec3 uSunDir;
+          uniform float uSunPower;
+          varying vec3 vDir;
+          void main() {
+            vec3 d = normalize(vDir);
+            vec3 sky = d.y >= 0.0
+              ? mix(uHorizon, uZenith, pow(max(d.y, 1e-4), 0.65))
+              : mix(uHorizon * 0.55, uGround, pow(max(-d.y, 1e-4), 0.55));
+            float sunLobe = pow(max(dot(d, normalize(uSunDir)), 1e-4), 18.0) * uSunPower;
+            vec3 col = clamp(sky + uSunCol * sunLobe * 0.85, vec3(0.0), vec3(4.0));
+            gl_FragColor = vec4(col, 1.0);
+          }`,
+      });
+      this.envSkyScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), this.envSkyMat));
     }
+
+    this.envSkyMat.uniforms.uZenith.value.setHex(atm.skyZenithHex);
+    this.envSkyMat.uniforms.uHorizon.value.setHex(atm.skyHorizonHex);
+    this.envSkyMat.uniforms.uGround.value.setHex(atm.hemiGroundHex);
+    this.envSkyMat.uniforms.uSunCol.value.setHex(atm.sunColorHex);
+    this.envSkyMat.uniforms.uSunDir.value.copy(_scratchKeyDir);
+    this.envSkyMat.uniforms.uSunPower.value = clamp(atm.sunIntensity * 0.35, 0.15, 1.25);
+
+    if (!this.envPmrem) {
+      this.envPmrem = new THREE.PMREMGenerator(this.renderer);
+    }
+    const prevTarget = this.renderer.getRenderTarget();
+    const nextEnv = this.envPmrem.fromScene(this.envSkyScene, 0.04, 0.1, 100, { size: 64 });
+    this.renderer.setRenderTarget(prevTarget);
+    const oldEnv = this.envTarget;
+    this.envTarget = nextEnv;
+    this.scene.environment = nextEnv.texture;
+    this.scene.environmentIntensity = 0.42;
+    this.toolScene.environment = nextEnv.texture;
+    this.toolScene.environmentIntensity = 0.72;
+    oldEnv?.dispose();
+  }
+
+  private brightenRifle(root: THREE.Object3D) {
+    // Inherit the live sky-matched cosmic PMREM environment from toolScene/scene
+    // instead of baking a mismatched indoor RoomEnvironment onto outdoor props.
     root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
         if (material instanceof THREE.MeshStandardMaterial) {
-          material.envMap = this.rifleEnvironment!.texture;
-          material.envMapIntensity = 1.0;
+          if (material.envMap) material.envMap = null;
+          material.envMapIntensity = 0.78;
           material.needsUpdate = true;
         }
       }
@@ -693,7 +791,7 @@ export class GameView {
         strength: { value: strength },
       },
       vertexShader: `varying vec3 n;varying vec3 eye;void main(){vec4 p=modelViewMatrix*vec4(position,1.);eye=-p.xyz;n=normalize(normalMatrix*normal);gl_Position=projectionMatrix*p;}`,
-      fragmentShader: `uniform vec3 tint;uniform float strength;varying vec3 n;varying vec3 eye;void main(){float rim=pow(1.-max(0.,dot(normalize(n),normalize(eye))),4.);gl_FragColor=vec4(tint,rim*strength);}`,
+      fragmentShader: `uniform vec3 tint;uniform float strength;varying vec3 n;varying vec3 eye;void main(){float rim=pow(max(1.-max(0.,dot(normalize(n),normalize(eye))),1e-4),4.);gl_FragColor=vec4(tint,rim*strength);}`,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -874,7 +972,7 @@ export class GameView {
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           vertexShader: BASIC_VERTEX_SHADER,
-          fragmentShader: `uniform float activation;varying vec2 vUv;void main(){float a=pow(1.-vUv.y,1.8)*(.055+activation*.16);gl_FragColor=vec4(.25,.75,1.,a);}`,
+          fragmentShader: `uniform float activation;varying vec2 vUv;void main(){float a=pow(max(1.-vUv.y,1e-4),1.8)*(.055+activation*.16);gl_FragColor=vec4(.25,.75,1.,a);}`,
         }),
       );
       beam.position.y = 130;
@@ -1083,47 +1181,77 @@ export class GameView {
     playing: boolean,
     physics?: MovementWorld | null,
     pilotFlight?: PilotFlightFlags,
+    shipInterpolated = false,
   ) {
-    // Compute a single velocity-extrapolated authoritative target shared by both the ship hull
-    // and the chase camera so they never drift apart or double-smooth into stutter/ghosting.
+    // Use exact fixed-timestep interpolated ship state when provided by local sim;
+    // for async network snapshots, advance purely forward from the latest authoritative
+    // base timestamp + decaying error offset (never pulling backward toward a stale tick).
     let smoothedShip = s?.adventure.ship;
     if (smoothedShip && me && me.seat >= 0) {
       const kind = smoothedShip.kind ?? "light_fighter";
-      const shipSpeed = Math.hypot(smoothedShip.vx ?? 0, smoothedShip.vy ?? 0, smoothedShip.vz ?? 0);
-      const snapThreshold = Math.max(600, shipSpeed * dt * 4);
       const targetPos = _shipTargetPos.set(smoothedShip.x, smoothedShip.y, smoothedShip.z);
-      if (
-        !this.flightPosition ||
-        this.flightShipKind !== kind ||
-        this.flightPosition.distanceTo(targetPos) > snapThreshold
-      ) {
+      if (shipInterpolated) {
         this.flightPosition = this.flightPosition ?? new THREE.Vector3();
         this.flightPosition.copy(targetPos);
-      } else if (!smoothedShip.grounded && Number.isFinite(dt)) {
-        // Pure velocity extrapolation toward target with gentle error correction eliminates 30Hz step jitter
-        this.flightPosition.x += (smoothedShip.vx ?? 0) * dt;
-        this.flightPosition.y += (smoothedShip.vy ?? 0) * dt;
-        this.flightPosition.z += (smoothedShip.vz ?? 0) * dt;
-        this.flightPosition.lerp(targetPos, 1 - Math.exp(-dt * 24));
+        this.flightShipKind = kind;
+        this.authShipStamp = "";
+        this.shipErrorOffset?.set(0, 0, 0);
       } else {
-        this.flightPosition.lerp(targetPos, 1 - Math.exp(-dt * 24));
+        const targetVel = _shipTargetVel.set(smoothedShip.vx ?? 0, smoothedShip.vy ?? 0, smoothedShip.vz ?? 0);
+        const snapTime = s?.time;
+        const stamp = `${kind}:t=${Number.isFinite(snapTime) ? snapTime : "na"}:${targetPos.x.toFixed(3)},${targetPos.y.toFixed(3)},${targetPos.z.toFixed(3)}:w=${smoothedShip.warpUntil ?? 0}`;
+        const maxResidual = Math.max(80, targetVel.length() * 0.35);
+        const snapThreshold = Math.max(600, targetVel.length() * Math.max(dt, 0.033) * 4);
+        if (!this.authShipPos) this.authShipPos = new THREE.Vector3();
+        if (!this.authShipVel) this.authShipVel = new THREE.Vector3();
+        if (!this.shipErrorOffset) this.shipErrorOffset = new THREE.Vector3();
+        if (
+          !this.flightPosition ||
+          this.flightShipKind !== kind ||
+          this.flightPosition.distanceTo(targetPos) > snapThreshold
+        ) {
+          this.authShipPos.copy(targetPos);
+          this.authShipVel.copy(targetVel);
+          this.authShipTime = t;
+          this.authShipStamp = stamp;
+          this.shipErrorOffset.set(0, 0, 0);
+          this.flightPosition = this.flightPosition ?? new THREE.Vector3();
+          this.flightPosition.copy(targetPos);
+        } else {
+          if (stamp !== this.authShipStamp) {
+            this.shipErrorOffset.copy(this.flightPosition).sub(targetPos);
+            if (this.shipErrorOffset.length() > maxResidual) this.shipErrorOffset.set(0, 0, 0);
+            this.authShipPos.copy(targetPos);
+            this.authShipVel.copy(targetVel);
+            this.authShipTime = t;
+            this.authShipStamp = stamp;
+          }
+          const age = smoothedShip.grounded ? 0 : Math.min(0.22, Math.max(0, t - this.authShipTime));
+          this.shipErrorOffset.multiplyScalar(Math.exp(-dt * 12));
+          this.flightPosition
+            .copy(this.authShipPos)
+            .addScaledVector(this.authShipVel, age)
+            .add(this.shipErrorOffset);
+        }
+        this.flightShipKind = kind;
+        smoothedShip = {
+          ...smoothedShip,
+          x: this.flightPosition.x,
+          y: this.flightPosition.y,
+          z: this.flightPosition.z,
+        };
       }
-      this.flightShipKind = kind;
-      smoothedShip = {
-        ...smoothedShip,
-        x: this.flightPosition.x,
-        y: this.flightPosition.y,
-        z: this.flightPosition.z,
-      };
     } else {
       this.flightPosition = null;
       this.flightShipKind = null;
+      this.authShipStamp = "";
+      this.shipErrorOffset?.set(0, 0, 0);
     }
 
     const renderSnapshot = s && smoothedShip && me && me.seat >= 0
       ? { ...s, adventure: { ...s.adventure, ship: smoothedShip } }
       : s;
-    const rotDt = me && me.seat >= 0 ? dt : undefined;
+    const rotDt = me && me.seat >= 0 ? (shipInterpolated ? Infinity : dt) : undefined;
     const posDt = me && me.seat >= 0 ? Infinity : dt;
     this.adventure.update(renderSnapshot, me, dt, t, pilotFlight, posDt, rotDt);
     this.interplanetary.setShipState(smoothedShip || null, posDt, rotDt);
@@ -1507,10 +1635,13 @@ export class GameView {
         this.sound("step");
         this.footTimer = 0;
       }
-      // Shadow texel snapping eliminates edge shimmer; orbital auto-sleep gated by surface altitude below
-      const snapX = Math.round(me.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapY = Math.round(me.y / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapZ = Math.round(me.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      // Shadow texel snapping eliminates edge shimmer; follow smoothed ship in flight so coop/solo stay aligned
+      const focusX = isDriving && cameraShip ? cameraShip.x : me.x;
+      const focusY = isDriving && cameraShip ? cameraShip.y : me.y;
+      const focusZ = isDriving && cameraShip ? cameraShip.z : me.z;
+      const snapX = Math.round(focusX / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      const snapY = Math.round(focusY / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      const snapZ = Math.round(focusZ / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
       _shadowTarget.set(snapX, snapY, snapZ);
       this.sun.target.position.copy(_shadowTarget);
     }
@@ -1521,7 +1652,9 @@ export class GameView {
     }
     const interplanetaryFocus = this.cameraOverride
       ? this.cameraOverride.position
-      : me || { x: 0, y: 0, z: 0 };
+      : me && me.seat >= 0 && cameraShip
+        ? cameraShip
+        : me || { x: 0, y: 0, z: 0 };
     this.interplanetary.step(dt, interplanetaryFocus);
 
     const hpC = HOME_PLANET_SPHERE.center;
@@ -1704,15 +1837,23 @@ export class GameView {
 
     let atm: EvaluatedAtmosphere;
     if (!me) {
-      // Astronomical twilight ("Last Light / 余晖") on the title screen so starlight,
-      // aurora, ringed planets, warp gate, and starships read with cinematic contrast.
+      // Astronomical blue-hour twilight ("Last Light / 余晖") on the title screen:
+      // lifts glacial ridge silhouettes out of crushed black while preserving aurora & magma contrast.
       const titleAtmosphere: AtmosphereDirectorState = {
         ...this.atmosphereState,
-        timeOfDay: 19.35,
+        timeOfDay: 18.45,
         preset: "aurora",
-        fogDensity: 0.42,
+        fogDensity: 0.34,
       };
-      atm = evaluateAtmosphereLighting(titleAtmosphere);
+      const rawAtm = evaluateAtmosphereLighting(titleAtmosphere);
+      atm = {
+        ...rawAtm,
+        hemiSkyHex: 0x6287b4,
+        hemiGroundHex: 0x263649,
+        hemiIntensity: Math.max(rawAtm.hemiIntensity, 1.52),
+        sunIntensity: Math.max(rawAtm.sunIntensity, 1.58),
+        exposure: Math.max(rawAtm.exposure, 1.06),
+      };
       this.weatherSystem.update(viewerPos, capturedBody, atmoFactor, worldTime, activeSeed, {
         precipIntensity: 0,
         windDirX: 0.85,
@@ -1762,6 +1903,24 @@ export class GameView {
       this.hemiLight.groundColor.setHex(atm.hemiGroundHex);
       this.hemiLight.intensity = atm.hemiIntensity;
     }
+    // Synchronize first-person toolScene lighting and cosmic PMREM with the main world
+    this.toolHemi.color.setHex(atm.hemiSkyHex);
+    this.toolHemi.groundColor.setHex(atm.hemiGroundHex);
+    this.toolHemi.intensity = atm.hemiIntensity * 0.82;
+    this.toolKey.color.setHex(atm.sunColorHex);
+    this.toolKey.intensity = atm.sunIntensity * 0.72;
+    _scratchInvCamQuat.copy(this.camera.quaternion).invert();
+    _scratchLocalKeyDir.copy(_scratchKeyDir).applyQuaternion(_scratchInvCamQuat).normalize();
+    this.toolKey.position.copy(_scratchLocalKeyDir).multiplyScalar(10);
+    // Keep metallic first-person reflections anchored to world orientation instead of the camera
+    this.toolScene.environmentRotation.setFromQuaternion(_scratchInvCamQuat);
+    // Replace constant camera headlight with muzzle flash bounce only
+    const muzzleBounce =
+      this.toolModel.visible && this.firingTool && this.flashAge < 0.14
+        ? Math.max(0, 1 - this.flashAge / 0.14) * 1.6
+        : 0;
+    this.rifleFill.intensity = muzzleBounce;
+    this.updateSceneEnvironment(atm, t);
     if (this.renderer) {
       this.renderer.toneMappingExposure = atm.exposure;
     }
@@ -2066,8 +2225,18 @@ export class GameView {
     (this.crystalHalo.material as THREE.Material).dispose();
     this.particlePoints.geometry.dispose();
     (this.particlePoints.material as THREE.Material).dispose();
-    this.rifleEnvironment?.dispose();
-    this.rifleEnvironment = null;
+    this.envTarget?.dispose();
+    this.envTarget = null;
+    this.envPmrem?.dispose();
+    this.envPmrem = null;
+    if (this.envSkyScene) {
+      this.envSkyScene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry?.dispose();
+      });
+      this.envSkyScene = null;
+    }
+    this.envSkyMat?.dispose();
+    this.envSkyMat = null;
     this.livingWorld.dispose();
     this.weatherSystem.dispose();
     this.nightCamp.dispose();

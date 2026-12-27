@@ -165,3 +165,63 @@ test("cockpit smooths stepped flight altitude without applying a terrain floor",
   assert.ok(view.camera.position.y < previous.y + 6);
   assert.ok(view.camera.position.y < -990, "deep-space flight must not snap to the basin floor");
 });
+
+test("solo pre-interpolated ship bypasses double damping and coop extrapolation handles stale ticks and 45m bursts smoothly", () => {
+  const cameraDone = new Error("camera updated");
+  let lastShipArg: any = null;
+  let lastPosDt: number | undefined;
+  let lastRotDt: number | undefined;
+  const view: GameView = Object.assign(Object.create(GameView.prototype), {
+    adventure: { update() {} }, toolModel: new THREE.Group(), rifleFill: new THREE.PointLight(),
+    camera: new THREE.PerspectiveCamera(), sun: new THREE.DirectionalLight(),
+    activeWeapon: "none", thirdPerson: true, effects: 0, shake: 0,
+    weaponSwitchTime: 0, cameraZoom: 1, lastMe: "pilot", lastCollected: 0,
+    lastLanding: 0, lastLevel: 0, lastDash: 0, lastY: 0, jetTimer: 0, footTimer: 0,
+    flightSpringArm: { initialized: false, focus: new THREE.Vector3(), position: new THREE.Vector3(), roll: 0, pitch: 0, boostLag: 0 },
+    stardustStream: { update() {} }, sound() {}, burst() {},
+    interplanetary: {
+      setShipState(ship: any, posDt?: number, rotDt?: number) {
+        lastShipArg = ship;
+        lastPosDt = posDt;
+        lastRotDt = rotDt;
+      },
+      step() { throw cameraDone; },
+    },
+  });
+
+  const state = { adventure: createAdventure(), beacons: [], time: 1.0 } as unknown as Snapshot;
+  Object.assign(state.adventure.ship, { x: 0, y: 1200, z: 0, vx: 0, vy: 0, vz: -300, grounded: false });
+  const player = {
+    id: "pilot", seat: 0, x: 0, y: 1200, z: 0, vx: 0, vy: 0, vz: -300,
+    yaw: 0, pitch: 0, crystals: 0, landing: 0, landingId: 0, level: 0,
+    dashTime: 0, toolCooldown: 0, jetting: false, grounded: false, planet: null,
+  } as Player;
+
+  // Solo pre-interpolated path passes exact coordinates with Infinity dt (zero double damping)
+  assert.throws(() => view.render(state, player, dt, 1.0, true, null, undefined, true), (e) => e === cameraDone);
+  assert.equal(lastShipArg.z, 0);
+  assert.equal(lastPosDt, Infinity);
+  assert.equal(lastRotDt, Infinity);
+
+  // Solo pause (playing=false, shipInterpolated=true): frozen airborne ship must not drift forward
+  assert.throws(() => view.render(state, player, dt, 1.5, false, null, undefined, true), (e) => e === cameraDone);
+  assert.equal(lastShipArg.z, 0);
+  assert.equal(lastPosDt, Infinity);
+  assert.equal(lastRotDt, Infinity);
+
+  // Coop path: stale tick must extrapolate forward monotonically (never yank backward toward stale targetPos)
+  assert.throws(() => view.render(state, player, dt, 1.0, true, null, undefined, false), (e) => e === cameraDone);
+  const z0 = lastShipArg.z;
+  assert.throws(() => view.render(state, player, dt, 1.0 + dt, true, null, undefined, false), (e) => e === cameraDone);
+  const z1 = lastShipArg.z;
+  assert.ok(z1 < z0 - 4.5, `stale tick must advance monotonically forward (${z0} -> ${z1})`);
+
+  // Coop burst delay (45 m offset at 300 m/s): must absorb smoothly instead of hard-snapping to 0
+  state.time = 1.15;
+  state.adventure.ship.z = z1 + 45;
+  assert.throws(() => view.render(state, player, dt, 1.0 + 2 * dt, true, null, undefined, false), (e) => e === cameraDone);
+  const zAfterBurst = lastShipArg.z;
+  assert.ok(zAfterBurst < z1 + 12, `45m high-speed burst must not hard-snap immediately (z1=${z1}, after=${zAfterBurst})`);
+  // Shadow frustum target tracks extrapolated ship Z rather than stale player.z=0
+  assert.ok(Math.abs(view.sun.target.position.z - zAfterBurst) < 0.2);
+});
