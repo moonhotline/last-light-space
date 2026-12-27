@@ -160,11 +160,12 @@ if ( wsRiftBasalt > 0.01 ) {
 vec3 wsN = length( vWeatherWorldNormal ) > 1e-4 ? normalize( vWeatherWorldNormal ) : vec3( 0.0, 1.0, 0.0 );
 float wsTriDetail = wsTriplanarDetail( vWeatherWorldPos, wsN );
 
-// 1. Triplanar macro/micro breakup on steep cliffs (prevents UV stretching)
+// 1. Triplanar macro/micro breakup + subtle slope-cavity AO on steep cliffs
 float wsCliffMask = 1.0 - smoothstep( 0.35, 0.58, wsN.y );
 float wsStrata = 0.5 + 0.5 * sin( vWeatherWorldPos.y * 0.65 + wsTriDetail * 5.2 );
 float wsBreakup = mix( 0.84, 1.16, wsTriDetail ) * mix( 1.0, 0.88 + 0.24 * wsStrata, wsCliffMask );
-diffuseColor.rgb *= mix( 1.0, wsBreakup, 0.36 + wsCliffMask * 0.54 );
+float wsCavityAo = mix( 1.0, 0.78 + 0.22 * wsTriDetail, wsCliffMask * 0.65 );
+diffuseColor.rgb *= mix( 1.0, wsBreakup, 0.36 + wsCliffMask * 0.54 ) * wsCavityAo;
 
 // 2. Rain wetness darkening & flat puddle mask
 float wsWet = clamp( uWetness, 0.0, 1.0 );
@@ -202,6 +203,12 @@ float wsWetRough = mix( roughnessFactor, 0.08, wsPuddleMask );
 wsWetRough = mix( wsWetRough, min( wsWetRough, 0.36 ), wsWet * ( 1.0 - wsPuddleMask ) * 0.65 );
 roughnessFactor = mix( wsWetRough, 0.58, wsSnowMask );
 roughnessFactor = mix( roughnessFactor, mix( 0.32, 0.72, wsTriDetail ), wsRiftBasalt * 0.85 );
+// Specular AA (Toksvig-style normal-derivative variance): suppresses far-field shimmer
+// independently of spatial upscaling (FSR 1.0 cannot solve temporal shimmer).
+vec3 wsDndx = dFdx( wsN );
+vec3 wsDndy = dFdy( wsN );
+float wsNormalVar = clamp( 0.38 * ( dot( wsDndx, wsDndx ) + dot( wsDndy, wsDndy ) ), 0.0, 0.22 );
+roughnessFactor = clamp( sqrt( roughnessFactor * roughnessFactor + wsNormalVar ), 0.06, 1.0 );
 `;
 
 const NORMAL_RIPPLE_FRAGMENT_CHUNK = /* glsl */ `

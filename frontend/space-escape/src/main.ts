@@ -61,12 +61,14 @@ import type { MovementWorld } from "../shared/physics";
 import type { PortalAction } from "../shared/portals";
 import type { TitleCameraShotId } from "../shared/event-bus";
 import {
+  FSR_SCALES,
   GAME_CONFIG,
   ROOM_PROTOCOL_VERSION,
   USER_SETTINGS_STORAGE_KEY,
   defaultUserSettings,
   isActionActive,
   parseUserSettings,
+  type FsrMode,
   type UserSettings,
 } from "../shared/game-config";
 import { GameView, type Equipment } from "./scene";
@@ -865,7 +867,10 @@ function frame(now: number) {
   if (panel || reconnecting) {
     accumulator = 0;
   } else {
-    accumulator += dt;
+    // Only pause simulation stepping for hit-stop in local single-player;
+    // in multiplayer the authoritative server never pauses, so keep sending inputs.
+    const simDt = sim ? view.consumeHitStop(dt) : dt;
+    accumulator += simDt;
     while (accumulator >= DT) {
       accumulator -= DT;
       step();
@@ -1057,6 +1062,22 @@ $("effects").oninput = () => {
   view.effects = settings.effects;
   persistSettings();
 };
+const parseFsrMode = (raw: unknown): FsrMode =>
+  typeof raw === "string" && raw in FSR_SCALES ? (raw as FsrMode) : "off";
+const fsrSelect = document.getElementById("fsrMode") as HTMLSelectElement | null;
+if (fsrSelect) {
+  fsrSelect.onchange = () => {
+    settings.fsrMode = parseFsrMode(fsrSelect.value);
+    fsrSelect.value = settings.fsrMode;
+    persistSettings();
+    const stats = view.setFsrMode(settings.fsrMode);
+    notice(
+      stats.active
+        ? `FSR 1.0 · ${stats.mode} (${stats.internalWidth}x${stats.internalHeight} -> ${stats.displayWidth}x${stats.displayHeight})`
+        : "FSR 1.0 已关闭（原生分辨率）",
+    );
+  };
+}
 $("sound").onclick = () => {
   muted = !muted;
   settings.muted = muted;
@@ -1433,6 +1454,9 @@ $<HTMLInputElement>("sensitivity").value = String(settings.sensitivity);
 $<HTMLInputElement>("volume").value = String(settings.volume);
 $<HTMLInputElement>("effects").value = String(settings.effects);
 view.effects = settings.effects;
+const initFsrSelect = document.getElementById("fsrMode") as HTMLSelectElement | null;
+if (initFsrSelect) initFsrSelect.value = settings.fsrMode;
+view.setFsrMode(settings.fsrMode);
 muted = settings.muted;
 if (muted) {
   const icon = document.createElement("i");
@@ -1530,6 +1554,17 @@ Object.assign(window, {
     wasmBenchmark: () => view.runWasmTerrainBenchmark(),
     cdlod: {
       stats: () => view.interplanetary.sphericalCdlod.getStats(),
+    },
+    fsr: {
+      setMode: (m: FsrMode) => {
+        const safe = parseFsrMode(m);
+        settings.fsrMode = safe;
+        persistSettings();
+        const el = document.getElementById("fsrMode") as HTMLSelectElement | null;
+        if (el) el.value = safe;
+        return view.setFsrMode(safe);
+      },
+      stats: () => view.getFsrStats(),
     },
     events: {
       setTitleShot: (shot: TitleCameraShotId) => view.setTitleCameraShot(shot),

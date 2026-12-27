@@ -492,6 +492,26 @@ for (let i = 0; i < 20; i++) {
     ...atGround(-310 + Math.cos(a) * 155, -210 + Math.sin(a) * 155, 6),
   });
 }
+
+// 5. Vertical Slice Breadcrumbs: Pad -> Lore 0 -> Dawn Lab -> Rift swing overlook
+const SLICE_BREADCRUMBS = [
+  [-5, 326, 2.2],
+  [-3, 298, 2.4],
+  [2, 268, 2.6],
+  [6, 240, 2.8],
+  [10, 214, 2.6],
+  [-24, 178, 3.2],
+  [-68, 128, 3.8],
+  [-96, 40, 4.4],
+  [-120, -56, 5.0],
+  [-136, -138, 6.2],
+] as const;
+for (const [bx, bz, bh] of SLICE_BREADCRUMBS) {
+  CRYSTALS.push({
+    id: CRYSTALS.length,
+    ...atGround(bx, bz, bh),
+  });
+}
 export const ROCKS: (Vec & { size: number; angle: number })[] = [];
 for (let i = 0; i < 1400; i++) {
   const x = (hash(i, 3) * 2 - 1) * (HALF - 55),

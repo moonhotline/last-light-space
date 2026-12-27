@@ -1,0 +1,108 @@
+{
+  "phase": "after",
+  "seed": 2026,
+  "errors": [],
+  "stats": {
+    "approxFps": 11.2,
+    "calls": 1074,
+    "triangles": 8109317,
+    "hasEnv": true,
+    "fsr": {
+      "mode": "off",
+      "active": false,
+      "scale": 1,
+      "displayWidth": 1280,
+      "displayHeight": 720,
+      "internalWidth": 1280,
+      "internalHeight": 720,
+      "sharpness": 0.85,
+      "note": "FSR 1.0 spatial only (EASU+RCAS); no temporal anti-shimmer or detail reconstruction."
+    }
+  },
+  "fsrResults": {
+    "off": {
+      "fps": 9.1,
+      "centerPixel": [
+        135,
+        148,
+        188,
+        255
+      ],
+      "glError": 0,
+      "fsr": {
+        "mode": "off",
+        "active": false,
+        "scale": 1,
+        "displayWidth": 1280,
+        "displayHeight": 720,
+        "internalWidth": 1280,
+        "internalHeight": 720,
+        "sharpness": 0.85,
+        "note": "FSR 1.0 spatial only (EASU+RCAS); no temporal anti-shimmer or detail reconstruction."
+      }
+    },
+    "quality": {
+      "fps": 10.2,
+      "centerPixel": [
+        113,
+        136,
+        176,
+        255
+      ],
+      "glError": 0,
+      "fsr": {
+        "mode": "quality",
+        "active": true,
+        "scale": 0.67,
+        "displayWidth": 1280,
+        "displayHeight": 720,
+        "internalWidth": 858,
+        "internalHeight": 482,
+        "sharpness": 0.85,
+        "note": "FSR 1.0 spatial only (EASU+RCAS); no temporal anti-shimmer or detail reconstruction."
+      }
+    },
+    "balanced": {
+      "fps": 11.7,
+      "centerPixel": [
+        106,
+        130,
+        171,
+        255
+      ],
+      "glError": 0,
+      "fsr": {
+        "mode": "balanced",
+        "active": true,
+        "scale": 0.59,
+        "displayWidth": 1280,
+        "displayHeight": 720,
+        "internalWidth": 755,
+        "internalHeight": 425,
+        "sharpness": 0.85,
+        "note": "FSR 1.0 spatial only (EASU+RCAS); no temporal anti-shimmer or detail reconstruction."
+      }
+    },
+    "performance": {
+      "fps": 11.2,
+      "centerPixel": [
+        109,
+        152,
+        179,
+        255
+      ],
+      "glError": 0,
+      "fsr": {
+        "mode": "performance",
+        "active": true,
+        "scale": 0.5,
+        "displayWidth": 1280,
+        "displayHeight": 720,
+        "internalWidth": 640,
+        "internalHeight": 360,
+        "sharpness": 0.85,
+        "note": "FSR 1.0 spatial only (EASU+RCAS); no temporal anti-shimmer or detail reconstruction."
+      }
+    }
+  }
+}

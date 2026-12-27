@@ -78,7 +78,10 @@ function cameraView(thirdPerson: boolean) {
   const view: GameView = Object.assign(Object.create(GameView.prototype), {
     adventure: { update() {} }, toolModel: new THREE.Group(), rifleFill: new THREE.PointLight(),
     camera: new THREE.PerspectiveCamera(), sun: new THREE.DirectionalLight(),
-    activeWeapon: "none", thirdPerson, effects: 1, shake: 0.8,
+    activeWeapon: "none", thirdPerson, effects: 1, shake: 0.8, trauma: 0, hitStopTimer: 0,
+    currentShadowSpan: 150,
+    playerContactShadow: new THREE.Mesh(),
+    shipContactShadow: new THREE.Mesh(),
     weaponSwitchTime: 0, cameraZoom: 1, lastMe: "pilot", lastCollected: 0,
     lastLanding: 0, lastLevel: 0, lastDash: 0, lastY: 0, jetTimer: 0, footTimer: 0,
     flightSpringArm: { initialized: false, focus: new THREE.Vector3(), position: new THREE.Vector3(), roll: 0.4, pitch: -0.2 },

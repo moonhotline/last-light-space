@@ -3,7 +3,54 @@
  * Strictly DOM-free so simulation, client audio, and headless regression tests share one model.
  */
 
+import { LAB } from "./adventure-data";
+import { BEACON_SITES, geothermalRiftInfo, groundAt } from "./map";
+
 export type SurfaceMaterial = "snow" | "ice" | "rock" | "timber" | "water" | "metal";
+
+export const ACOUSTIC_SNAPSHOTS = {
+  ground: { vacuumLowpassHz: 18000, reverbWet: 0.06, musicTrim: 0.26 },
+  indoor: { vacuumLowpassHz: 10000, reverbWet: 0.52, musicTrim: 0.22 },
+  vacuum: { vacuumLowpassHz: 420, reverbWet: 0.015, musicTrim: 0.20 },
+} as const;
+
+/**
+ * Authoritative indoor/cavity acoustic zone check shared by runtime audio and tests.
+ * Covers Dawn Laboratory (`LAB_BOXES`), Observatory arch (`BEACON_SITES[1]` north),
+ * and the deep geothermal rift canyon.
+ */
+export function isInsideAcousticStructure(pos: {
+  x: number;
+  y: number;
+  z: number;
+  planet?: string | null;
+}): boolean {
+  if (pos.planet) return false;
+  // 1. Dawn Laboratory interior volume (matches LAB_BOXES 20x7.3x26m footprint)
+  if (
+    Math.abs(pos.x - LAB.x) <= 9.6 &&
+    Math.abs(pos.z - LAB.z) <= 12.6 &&
+    pos.y >= LAB.y - 0.5 &&
+    pos.y <= LAB.y + 7.6
+  ) {
+    return true;
+  }
+  // 2. Observatory arch at Beacon 1 north (-28m Z offset in scene.ts)
+  const obs = BEACON_SITES[1];
+  if (obs) {
+    const dx = pos.x - obs.x;
+    const dz = pos.z - (obs.z - 28);
+    if (dx * dx + dz * dz <= 10 * 10 && pos.y >= obs.y - 1 && pos.y <= obs.y + 13) {
+      return true;
+    }
+  }
+  // 3. Geothermal rift canyon trench cavity (warm echoing rock walls)
+  const rift = geothermalRiftInfo(pos.x, pos.z);
+  if (rift.intensity > 0.68 && pos.y - groundAt(pos.x, pos.z) <= 14) {
+    return true;
+  }
+  return false;
+}
 
 export interface AcousticEnvironmentState {
   windSpeed: number;
@@ -128,8 +175,11 @@ export function computeAcousticMix(env: AcousticEnvironmentState): AcousticMixTa
   const indoor = Boolean(env.insideStructure);
 
   // Perceptually smooth logarithmic sweep: 260 Hz (vacuum) -> 18000 Hz (full atmosphere)
-  const vacuumLowpassHz =
+  const rawVacuumLowpassHz =
     MIN_VACUUM_CUTOFF_HZ * Math.pow(MAX_ATMO_CUTOFF_HZ / MIN_VACUUM_CUTOFF_HZ, atmo);
+  const vacuumLowpassHz = indoor
+    ? Math.min(rawVacuumLowpassHz, ACOUSTIC_SNAPSHOTS.indoor.vacuumLowpassHz)
+    : rawVacuumLowpassHz;
 
   const exteriorTransmission = indoor ? 0.28 : 1.0;
 

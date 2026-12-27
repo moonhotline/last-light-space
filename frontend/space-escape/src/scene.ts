@@ -31,7 +31,10 @@ import type { MovementWorld } from "../shared/physics";
 import { PortalView } from "./portal-view";
 import { SPAWN_FLEET, SHIP_VFX_SPEED_REF, FIGHTER_POS } from "../shared/adventure-data";
 import { GameEventBus, type TitleCameraShotId } from "../shared/event-bus";
-import { GAME_CONFIG } from "../shared/game-config";
+import { GAME_CONFIG, type FsrMode } from "../shared/game-config";
+import { DynamicIblController } from "./dynamic-ibl";
+import { createCinematicLutPass, type CinematicLutHandle } from "./cinematic-lut";
+import { Fsr1Upscaler, type FsrStats } from "./fsr1-pass";
 import { playerUp, eyePosition, viewOrientation } from "../shared/surface";
 import { equipmentModel } from "./equipment-model";
 import { detailRifle } from "./equipment-detail";
@@ -57,7 +60,7 @@ import {
 import type { WeatherSurfaceUniforms } from "./weather-surface-shader";
 import { NightCampLightingSystem } from "./night-camp-lighting";
 import { LivingWorldRenderer } from "./living-world-renderer";
-import { classifySurfaceMaterial } from "../shared/audio-acoustics";
+import { classifySurfaceMaterial, isInsideAcousticStructure } from "../shared/audio-acoustics";
 import { planetarySoundscape } from "./soundscape-engine";
 import { ComputeWorkerClient } from "./compute-worker";
 import { SOLAR_SYSTEM, celestialCapture, getActiveCosmosSeed } from "../shared/celestial";
@@ -98,6 +101,10 @@ const _camDesired = new THREE.Vector3();
 const _camProbe = new THREE.Vector3();
 const _titleGoalPos = new THREE.Vector3();
 const _titleGoalTarget = new THREE.Vector3();
+const _lookAhead = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUpVec = new THREE.Vector3();
 const MAX_PARTICLES = 240;
 const DEFAULT_BLOOM_THRESHOLD = 1.18;
 const DEFAULT_BLOOM_RADIUS = 0.52;
@@ -119,7 +126,6 @@ export class GameView {
   camera = new THREE.PerspectiveCamera(66, 1, 0.1, 30000);
   renderer: THREE.WebGLRenderer;
   composer: EffectComposer;
-  private msaaTarget: THREE.WebGLRenderTarget | null = null;
   bloom: UnrealBloomPass;
   diamondDustBokeh: DiamondDustBokehPass;
   private readonly onResize = () => this.resize();
@@ -224,6 +230,19 @@ export class GameView {
   private lastBoosting = false;
   private lastWarpUntil = 0;
   private flightShake = 0;
+  trauma = 0;
+  hitStopTimer = 0;
+  private earthriseStingerPlayed = false;
+  private atmoBreakStingerPlayed = false;
+  private atmoBreakArmed = false;
+  private currentShadowSpan: number = GAME_CONFIG.camera.shadowSpanOnFoot;
+  private ibl: DynamicIblController;
+  private lutHandle: CinematicLutHandle;
+  fsr: Fsr1Upscaler;
+  private contactShadowTex: THREE.Texture | null = null;
+  private contactShadowMat: THREE.MeshBasicMaterial | null = null;
+  private playerContactShadow: THREE.Mesh;
+  private shipContactShadow: THREE.Mesh;
   private compiling = false;
   private avatarSystem: AvatarSystem;
   poiRenderer: PlanetPoiRenderer;
@@ -317,6 +336,28 @@ export class GameView {
 
     this.stardustStream = new StardustParallaxStream();
     this.scene.add(this.stardustStream.group);
+    this.ibl = new DynamicIblController(this.renderer);
+    this.fsr = new Fsr1Upscaler(this.renderer);
+    this.contactShadowTex = this.createContactShadowTexture();
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.55,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const csGeo = new THREE.PlaneGeometry(1, 1);
+    this.playerContactShadow = new THREE.Mesh(csGeo, this.contactShadowMat);
+    this.playerContactShadow.rotation.x = -Math.PI / 2;
+    this.playerContactShadow.scale.set(2.4, 2.4, 1);
+    this.playerContactShadow.visible = false;
+    this.shipContactShadow = new THREE.Mesh(csGeo, this.contactShadowMat);
+    this.shipContactShadow.rotation.x = -Math.PI / 2;
+    this.shipContactShadow.scale.set(12, 12, 1);
+    this.shipContactShadow.visible = false;
+    this.scene.add(this.playerContactShadow, this.shipContactShadow);
     this.avatarSystem = new AvatarSystem(this.scene, (p, n, c, s) => this.burst(p, n, c, s));
     this.poiRenderer = new PlanetPoiRenderer(this.scene);
     this.ecologyRenderer = new EcologyRenderer(this.scene);
@@ -397,21 +438,10 @@ export class GameView {
 
     this.renderer.info.autoReset = false;
     const isWebGL2 = Boolean(this.renderer.capabilities?.isWebGL2);
-    if (isWebGL2) {
-      try {
-        this.msaaTarget = new THREE.WebGLRenderTarget(800, 600, {
-          samples: 4,
-          type: THREE.HalfFloatType,
-        });
-        this.composer = new EffectComposer(this.renderer, this.msaaTarget);
-      } catch {
-        this.msaaTarget?.dispose();
-        this.msaaTarget = null;
-        this.composer = new EffectComposer(this.renderer);
-      }
-    } else {
-      this.composer = new EffectComposer(this.renderer);
-    }
+    // Use non-MSAA HalfFloat composer buffers: multisampled (samples: 4) HalfFloat
+    // targets + UnrealBloomPass trigger black frames and GL_INVALID_OPERATION on
+    // resize under WebGL2/ANGLE-Metal (especially when switching FSR internal sizes).
+    this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.skyScene, this.skyCamera));
     const worldPass = new RenderPass(this.scene, this.camera);
     worldPass.clear = false;
@@ -432,16 +462,84 @@ export class GameView {
       DEFAULT_BLOOM_THRESHOLD,
     );
     this.composer.addPass(this.bloom);
-    this.cinematic = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
-      vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `uniform sampler2D tDiffuse;uniform float time;varying vec2 vUv;void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;vec2 p=vUv-.5;float vignette=1.-.32*dot(p,p);c*=vignette;gl_FragColor=vec4(c,1.);}`,
-    });
-    this.composer.addPass(this.cinematic);
+    // OutputPass runs BEFORE LUT & FSR 1.0 so color grading and EASU/RCAS operate in perceptual LDR space.
     this.composer.addPass(new OutputPass());
+    this.lutHandle = createCinematicLutPass(isWebGL2);
+    this.cinematic = this.lutHandle.pass;
+    this.composer.addPass(this.cinematic);
     this.wireEventFeedback();
     this.resize();
     addEventListener("resize", this.onResize);
+  }
+
+  private createContactShadowTexture(): THREE.CanvasTexture | null {
+    if (typeof document === "undefined") return null;
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0, "rgba(6, 10, 16, 0.72)");
+    g.addColorStop(0.55, "rgba(6, 10, 16, 0.28)");
+    g.addColorStop(1, "rgba(6, 10, 16, 0.0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  addTrauma(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  triggerHitStop(durationSec: number): void {
+    if (this.effects <= 0 || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    this.hitStopTimer = Math.min(0.12, Math.max(this.hitStopTimer, durationSec));
+  }
+
+  consumeHitStop(realDt: number): number {
+    const safeDt = Math.max(0, realDt);
+    if (this.hitStopTimer <= 0) return safeDt;
+    const absorbed = Math.min(this.hitStopTimer, safeDt);
+    this.hitStopTimer -= absorbed;
+    return Math.max(0, safeDt - absorbed);
+  }
+
+  setFsrMode(mode: FsrMode): FsrStats {
+    const stats = this.fsr.setMode(mode);
+    this.resize();
+    return stats;
+  }
+
+  getFsrStats(): FsrStats {
+    return this.fsr.getStats();
+  }
+
+  private presentFrame(dt: number): void {
+    if (!this.fsr.active || !this.fsr.inputTarget) {
+      this.lutHandle.pass.enabled = true;
+      this.composer.renderToScreen = true;
+      this.composer.render(dt);
+      return;
+    }
+    // Render 3D + bloom + OutputPass into composer, then run LUT pass directly into
+    // a clean non-MSAA UnsignedByte inputTarget so EASU/RCAS sample crisp LDR pixels.
+    this.lutHandle.pass.enabled = false;
+    this.composer.renderToScreen = false;
+    this.composer.render(dt);
+    this.lutHandle.pass.enabled = true;
+    this.lutHandle.pass.renderToScreen = false;
+    this.lutHandle.pass.render(
+      this.renderer,
+      this.fsr.inputTarget,
+      this.composer.readBuffer,
+      dt,
+      false,
+    );
+    this.fsr.upscale();
   }
 
   private lastEventPlayerPos: Vec | null = null;
@@ -456,20 +554,27 @@ export class GameView {
       }),
       this.events.on("beacon:activated", () => {
         this.sound("beacon");
-        planetarySoundscape.duckMusic(0.5, 1400);
+        this.addTrauma(0.55);
+        this.triggerHitStop(GAME_CONFIG.locomotion.hitStopBeaconSec);
+        planetarySoundscape.playStinger("beacon_lit");
       }),
       this.events.on("ship:collision", ({ intensity }) => {
-        this.flightShake = Math.max(this.flightShake, 0.45 + intensity * 0.75);
+        this.addTrauma(0.45 + intensity * 0.5);
+        this.triggerHitStop(GAME_CONFIG.locomotion.hitStopCollisionSec);
         planetarySoundscape.duckMusic(Math.min(0.7, 0.3 + intensity * 0.35), 900);
       }),
       this.events.on("ship:boost_ignited", () => {
+        this.addTrauma(0.22);
         planetarySoundscape.duckMusic(0.22, 480);
       }),
       this.events.on("ship:warp_transit", () => {
         this.sound("portal-transit");
+        this.addTrauma(0.65);
+        this.triggerHitStop(GAME_CONFIG.locomotion.hitStopWarpSec);
         planetarySoundscape.duckMusic(0.65, 1300);
       }),
       this.events.on("poi:discovered", () => {
+        planetarySoundscape.playStinger("planet_discovered");
         if (this.lastEventPlayerPos) {
           this.interplanetary.triggerScanPulse(this.lastEventPlayerPos, this.lastEventBodyId);
         }
@@ -1020,16 +1125,21 @@ export class GameView {
   }
 
   resize() {
-    const w = innerWidth;
-    const h = innerHeight;
+    const w = Math.max(1, innerWidth);
+    const h = Math.max(1, innerHeight);
+    const pr = Math.max(1, this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
     this.toolCamera.aspect = w / h;
     this.toolCamera.updateProjectionMatrix();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
-    // Half-resolution bloom cuts fill-rate cost 4x with smoother cinematic halation
-    this.bloom.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    const { internalWidth, internalHeight } = this.fsr.updateDimensions(w, h, pr);
+    // EffectComposer.setSize multiplies by renderer pixelRatio, so pass CSS-scaled dims
+    // so composer buffers match physical fsr.inputTarget 1:1 on HiDPI displays.
+    this.composer.setSize(internalWidth / pr, internalHeight / pr);
+    this.composer.renderToScreen = !this.fsr.active;
+    // Quarter-res bloom relative to physical internal render size cuts fill-rate cost
+    this.bloom.setSize(Math.max(1, internalWidth >> 1), Math.max(1, internalHeight >> 1));
   }
 
   toggleCamera() {
@@ -1073,6 +1183,12 @@ export class GameView {
     this.flightSpringArm.initialized = false;
     this.flightShake = 0;
     this.shake = 0;
+    this.trauma = 0;
+    this.hitStopTimer = 0;
+    this.earthriseStingerPlayed = false;
+    this.atmoBreakStingerPlayed = false;
+    this.atmoBreakArmed = false;
+    _lookAhead.set(0, 0, 0);
   }
 
   render(
@@ -1292,6 +1408,14 @@ export class GameView {
           .copy(_shipPos)
           .addScaledVector(_localUp, 1.8 + verticalTrim * 4.5)
           .addScaledVector(_shipForward, 4.5);
+        // Frame-rate-independent velocity look-ahead leads the pilot toward travel direction.
+        const preShipSpeed = Math.hypot(ship.vx, ship.vy, ship.vz);
+        const leadAmt = clamp(preShipSpeed * 0.04, 0, GAME_CONFIG.camera.lookAheadMaxDist);
+        _scratchVel.set(ship.vx, ship.vy, ship.vz);
+        if (preShipSpeed > 1) _scratchVel.multiplyScalar(leadAmt / preShipSpeed);
+        else _scratchVel.set(0, 0, 0);
+        _lookAhead.lerp(_scratchVel, 1 - Math.exp(-dt * 6.5));
+        _idealFocus.add(_lookAhead);
 
         const hull = SPAWN_FLEET[ship.kind ?? "light_fighter"];
         const baseDist = Math.max(22, hull.halfLength * 3);
@@ -1436,16 +1560,26 @@ export class GameView {
         this.flightShake = 0;
         this.shake *= Math.exp(-dt * GAME_CONFIG.camera.shakeDecayOnFoot);
       }
+      // Real-time decaying Trauma^2 camera shake (stays smooth even during hit-stop).
+      this.trauma = Math.max(0, this.trauma - dt * GAME_CONFIG.camera.traumaDecay);
+      const traumaPower = this.trauma * this.trauma;
+      const combinedShake = Math.max(
+        traumaPower,
+        isDriving ? this.flightShake * this.flightShake : this.shake * this.shake,
+      );
 
-      if (!isDriving && playing && this.effects > 0 && this.shake > 0.001) {
-        this.camera.position.addScaledVector(up, Math.sin(t * 48) * this.shake * this.effects * 0.09);
-        this.camera.rotateZ(Math.sin(t * 33) * this.shake * this.effects * 0.003);
-      } else if (isDriving && this.thirdPerson && playing && this.effects > 0 && this.flightShake > 0.004) {
-        this.camera.position.addScaledVector(
-          up,
-          Math.sin(t * 44) * this.flightShake * this.effects * 0.15,
-        );
-        this.camera.rotateZ(Math.sin(t * 31) * this.flightShake * this.effects * 0.004);
+      if (playing && this.effects > 0 && combinedShake > 0.001 && (!isDriving || this.thirdPerson)) {
+        const amp = isDriving ? 0.22 : 0.14;
+        const nX = Math.sin(t * 47.3) * 0.65 + Math.sin(t * 19.7 + 1.3) * 0.35;
+        const nY = Math.sin(t * 41.1 + 0.7) * 0.65 + Math.cos(t * 23.4) * 0.35;
+        const nR = Math.sin(t * 33.7 + 2.1);
+        this.camera.getWorldDirection(_camForward);
+        _camRight.crossVectors(_camForward, up);
+        if (_camRight.lengthSq() > 1e-6) _camRight.normalize();
+        else _camRight.set(1, 0, 0);
+        this.camera.position.addScaledVector(up, nY * combinedShake * this.effects * amp);
+        this.camera.position.addScaledVector(_camRight, nX * combinedShake * this.effects * amp * 0.55);
+        this.camera.rotateZ(nR * combinedShake * this.effects * (isDriving ? 0.006 : 0.0045));
       }
 
       if (me.crystals > this.lastCollected) {
@@ -1466,12 +1600,18 @@ export class GameView {
           0x9eb8c6,
           3 + me.landing * 0.3,
         );
-        if (!isDriving) this.shake = clamp(me.landing / 13);
+        if (!isDriving) {
+          this.shake = clamp(me.landing / 13);
+          this.addTrauma(clamp(me.landing / 14) * 0.85);
+          if (me.landing > 10.5) {
+            this.triggerHitStop(GAME_CONFIG.locomotion.hitStopLandingSec);
+          }
+        }
         this.lastLanding = me.landingId;
       }
       if (me.dashTime > 0 && this.lastDash === 0) {
         this.sound("dash");
-        if (!isDriving) this.shake = 0.28;
+        if (!isDriving) this.addTrauma(0.28);
       }
       this.lastDash = me.dashTime;
       if (me.vy > 8 && this.lastY <= 0 && !me.jetting) this.sound("jump");
@@ -1507,12 +1647,47 @@ export class GameView {
         this.sound("step");
         this.footTimer = 0;
       }
-      // Shadow texel snapping eliminates edge shimmer; orbital auto-sleep gated by surface altitude below
-      const snapX = Math.round(me.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapY = Math.round(me.y / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
-      const snapZ = Math.round(me.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+      // Dynamic shadow frustum span (150m on foot -> 320m low flight) with texel snapping to kill shimmer.
+      const targetSpan =
+        me.seat >= 0 ? GAME_CONFIG.camera.shadowSpanFlight : GAME_CONFIG.camera.shadowSpanOnFoot;
+      this.currentShadowSpan = THREE.MathUtils.damp(this.currentShadowSpan, targetSpan, 4, dt);
+      const halfSpan = this.currentShadowSpan * 0.5;
+      if (Math.abs(this.sun.shadow.camera.right - halfSpan) > 0.5) {
+        this.sun.shadow.camera.left = -halfSpan;
+        this.sun.shadow.camera.right = halfSpan;
+        this.sun.shadow.camera.top = halfSpan;
+        this.sun.shadow.camera.bottom = -halfSpan;
+        this.sun.shadow.camera.updateProjectionMatrix();
+      }
+      const liveTexelSize = this.currentShadowSpan / 2048;
+      const snapX = Math.round(me.x / liveTexelSize) * liveTexelSize;
+      const snapY = Math.round(me.y / liveTexelSize) * liveTexelSize;
+      const snapZ = Math.round(me.z / liveTexelSize) * liveTexelSize;
       _shadowTarget.set(snapX, snapY, snapZ);
       this.sun.target.position.copy(_shadowTarget);
+
+      // Grounded contact shadows beneath explorer and active ship eliminate floating look.
+      if (!me.planet && me.seat < 0) {
+        const gY = groundAt(me.x, me.z);
+        const hAbove = Math.max(0, me.y - 0.85 - gY);
+        this.playerContactShadow.visible = hAbove < 14;
+        this.playerContactShadow.position.set(me.x, gY + 0.08, me.z);
+        const sScale = 2.2 + Math.min(3.0, hAbove * 0.22);
+        this.playerContactShadow.scale.set(sScale, sScale, 1);
+      } else {
+        this.playerContactShadow.visible = false;
+      }
+      if (s?.adventure.ship && !me.planet) {
+        const sh = s.adventure.ship;
+        const sgY = groundAt(sh.x, sh.z);
+        const sAbove = Math.max(0, sh.y - sgY);
+        this.shipContactShadow.visible = sAbove < 32;
+        this.shipContactShadow.position.set(sh.x, sgY + 0.14, sh.z);
+        const sc = 11 + Math.min(10, sAbove * 0.28);
+        this.shipContactShadow.scale.set(sc, sc, 1);
+      } else {
+        this.shipContactShadow.visible = false;
+      }
     }
 
     this.camera.updateMatrixWorld();
@@ -1743,6 +1918,34 @@ export class GameView {
       });
     }
     this.lastAtmosphere = atm;
+    // Update global scene.environment via throttled dynamic PMREM IBL (fixes flat/plastic metallic assets).
+    this.ibl.update(this.scene, atm, t);
+
+    // Narrative audio stingers: Earthrise reveal and breaking into orbital vacuum (hysteresis latch).
+    if (playing && me) {
+      if (!this.earthriseStingerPlayed && !me.planet && me.z < 260) {
+        if (planetarySoundscape.playStinger("earthrise")) {
+          this.earthriseStingerPlayed = true;
+        }
+      }
+      if (atmoFactor >= 0.25) {
+        this.atmoBreakArmed = true;
+        this.atmoBreakStingerPlayed = false;
+      } else if (atmoFactor >= 0.18) {
+        this.atmoBreakArmed = true;
+      }
+      if (
+        !this.atmoBreakStingerPlayed &&
+        this.atmoBreakArmed &&
+        me.seat >= 0 &&
+        atmoFactor < 0.15
+      ) {
+        if (planetarySoundscape.playStinger("atmosphere_break")) {
+          this.atmoBreakStingerPlayed = true;
+          this.atmoBreakArmed = false;
+        }
+      }
+    }
 
     // Drive Sun, Hemisphere, Sky Dome, Fog, Exposure & Bloom from unified AtmosphereState.
     // Separate celestial sunDirection (sky/orb) from above-horizon key light direction (moonlight at night).
@@ -1820,12 +2023,59 @@ export class GameView {
     // Drive dynamic environmental soundscape & spatial acoustics (Slice C)
     if (playing) {
       let nearestCampDist = Infinity;
+      let nearestCamp: { x: number; y: number; z: number } | null = null;
       for (const lamp of campLights) {
         const d = Math.hypot(viewerPos.x - lamp.x, viewerPos.y - lamp.y, viewerPos.z - lamp.z);
-        if (d < nearestCampDist) nearestCampDist = d;
+        if (d < nearestCampDist) {
+          nearestCampDist = d;
+          nearestCamp = lamp;
+        }
       }
+      let nearestBeaconIdx = -1;
+      let nearestBeaconDist = Infinity;
+      for (let i = 0; i < BEACON_SITES.length; i++) {
+        const b = BEACON_SITES[i];
+        const d = Math.hypot(viewerPos.x - b.x, viewerPos.y - b.y, viewerPos.z - b.z);
+        if (d < nearestBeaconDist) {
+          nearestBeaconDist = d;
+          nearestBeaconIdx = i;
+        }
+      }
+      const nearestBeacon = nearestBeaconIdx >= 0 ? BEACON_SITES[nearestBeaconIdx] : null;
       const waterfallDist = Math.hypot(viewerPos.x - 21, viewerPos.z - 299);
       const speedNow = me ? Math.hypot(me.vx, me.vy, me.vz) : 0;
+      const insideStructure = isInsideAcousticStructure({
+        x: viewerPos.x,
+        y: viewerPos.y,
+        z: viewerPos.z,
+        planet: me?.planet ?? null,
+      });
+      this.camera.getWorldDirection(_camForward);
+      _camUpVec.copy(this.camera.up);
+      planetarySoundscape.updateSpatialPose(this.camera.position, _camForward, _camUpVec, {
+        campfire: nearestCamp,
+        waterfall: { x: 21, y: groundAt(21, 299) + 4, z: 299 },
+        beacon: nearestBeacon
+          ? {
+              x: nearestBeacon.x,
+              y: nearestBeacon.y + 4,
+              z: nearestBeacon.z,
+              active: Boolean(s?.beacons[nearestBeaconIdx]?.active),
+            }
+          : null,
+        ship: s?.adventure.ship
+          ? {
+              x: s.adventure.ship.x,
+              y: s.adventure.ship.y,
+              z: s.adventure.ship.z,
+              speed: Math.hypot(
+                s.adventure.ship.vx ?? 0,
+                s.adventure.ship.vy ?? 0,
+                s.adventure.ship.vz ?? 0,
+              ),
+            }
+          : null,
+      });
       planetarySoundscape.update(
         {
           windSpeed: atm.windSpeed,
@@ -1836,7 +2086,7 @@ export class GameView {
           campfireProximity: clamp(1 - nearestCampDist / 38, 0, 1) * atm.nightLampIntensity,
           waterfallProximity: clamp(1 - waterfallDist / 85, 0, 1),
           speed: speedNow,
-          insideStructure: false,
+          insideStructure,
         },
         dt,
       );
@@ -1916,6 +2166,14 @@ export class GameView {
     this.particlePoints.geometry.getAttribute("color").needsUpdate = true;
     this.particlePoints.geometry.getAttribute("size").needsUpdate = true;
 
+    const activeSpeed = me
+      ? me.seat >= 0 && s?.adventure.ship
+        ? Math.hypot(s.adventure.ship.vx, s.adventure.ship.vy, s.adventure.ship.vz)
+        : Math.hypot(me.vx, me.vy, me.vz)
+      : 0;
+    if (this.cinematic.uniforms.uSpeedFactor) {
+      this.cinematic.uniforms.uSpeedFactor.value = clamp(activeSpeed / 120, 0, 1);
+    }
     this.cinematic.uniforms.time.value = t;
     this.renderer.info.reset();
     const muzzle = this.toolModel.visible && this.fpGrapple?.visible
@@ -1950,13 +2208,13 @@ export class GameView {
       this.bloom.strength = this.baseBloomStrength;
     }
     this.toolPass.enabled = this.toolModel.visible;
-    this.composer.render(dt);
+    this.presentFrame(dt);
     this.frames++;
     this.canvas.dataset.frames = String(this.frames);
   }
   captureJpegDataUrl(quality = 0.85): string | null {
     try {
-      this.composer.render(0);
+      this.presentFrame(0);
       const dataUrl = this.canvas.toDataURL("image/jpeg", quality);
       return dataUrl === "data:," ? null : dataUrl;
     } catch {
@@ -1969,7 +2227,7 @@ export class GameView {
     try {
       this.toolPass.enabled = false;
       // Render synchronously right before reading back since preserveDrawingBuffer is false
-      this.composer.render(0);
+      this.presentFrame(0);
       const photo = this.canvas.toDataURL("image/png");
       if (photo === "data:,") return null;
       this.sound("shutter");
@@ -2068,6 +2326,14 @@ export class GameView {
     (this.particlePoints.material as THREE.Material).dispose();
     this.rifleEnvironment?.dispose();
     this.rifleEnvironment = null;
+    this.ibl.dispose(this.scene);
+    this.lutHandle.dispose();
+    this.fsr.dispose();
+    this.playerContactShadow.geometry.dispose();
+    this.contactShadowMat?.dispose();
+    this.contactShadowMat = null;
+    this.contactShadowTex?.dispose();
+    this.contactShadowTex = null;
     this.livingWorld.dispose();
     this.weatherSystem.dispose();
     this.nightCamp.dispose();
@@ -2084,7 +2350,6 @@ export class GameView {
     this.jetFilter = null;
     this.jetGain = null;
     this.rifleNoise = null;
-    this.msaaTarget = null;
     this.diamondDustBokeh.dispose();
     this.composer.dispose();
     cosmicAudio.dispose();

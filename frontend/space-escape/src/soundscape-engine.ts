@@ -182,6 +182,20 @@ export class PlanetarySoundscapeEngine {
   private opusMusicGains: GainNode[] = [];
   private opusMusicActive = false;
 
+  // HRTF 3D spatialized emitters & vacuum conduction layer
+  private campfirePanner: PannerNode | null = null;
+  private waterfallPanner: PannerNode | null = null;
+  private beaconPanner: PannerNode | null = null;
+  private beaconGain: GainNode | null = null;
+  private beaconOsc: OscillatorNode | null = null;
+  private shipPanner: PannerNode | null = null;
+  private shipHumGain: GainNode | null = null;
+  private shipHumOsc: OscillatorNode | null = null;
+  private vacuumBreathGain: GainNode | null = null;
+  private vacuumHeartAccum = 0;
+  private stingersPlayed: string[] = [];
+  private activeOneShots = new Set<{ osc: OscillatorNode; gain: GainNode }>();
+
   private masterGain: GainNode | null = null;
   private vacuumFilter: BiquadFilterNode | null = null;
   private dryBus: GainNode | null = null;
@@ -383,12 +397,19 @@ export class PlanetarySoundscapeEngine {
 
     fireSrc.connect(fireFilter);
     fireFilter.connect(this.campfireBedGain);
-    this.campfireBedGain.connect(this.dryBus);
-    this.campfireBedGain.connect(this.wetSend);
+    this.campfirePanner = this.createHrtfPanner(10, 80, 1.1);
+    if (this.campfirePanner) {
+      this.campfireBedGain.connect(this.campfirePanner);
+      this.campfirePanner.connect(this.dryBus);
+      this.campfirePanner.connect(this.wetSend);
+    } else {
+      this.campfireBedGain.connect(this.dryBus);
+      this.campfireBedGain.connect(this.wetSend);
+    }
     fireSrc.start(now);
     this.bedSources.push(fireSrc);
 
-    // 4. Waterfall broad rush bed
+    // 4. Waterfall broad rush bed (HRTF-spatialized)
     const fallSrc = this.ctx.createBufferSource();
     fallSrc.buffer = this.pinkNoiseBuffer;
     fallSrc.loop = true;
@@ -403,10 +424,173 @@ export class PlanetarySoundscapeEngine {
 
     fallSrc.connect(fallFilter);
     fallFilter.connect(this.waterfallGain);
-    this.waterfallGain.connect(this.dryBus);
-    this.waterfallGain.connect(this.wetSend);
+    this.waterfallPanner = this.createHrtfPanner(16, 180, 0.9);
+    if (this.waterfallPanner) {
+      this.waterfallGain.connect(this.waterfallPanner);
+      this.waterfallPanner.connect(this.dryBus);
+      this.waterfallPanner.connect(this.wetSend);
+    } else {
+      this.waterfallGain.connect(this.dryBus);
+      this.waterfallGain.connect(this.wetSend);
+    }
     fallSrc.start(now);
     this.bedSources.push(fallSrc);
+
+    // 5. Beacon resonant harmonic emitter (HRTF-spatialized)
+    this.beaconOsc = this.ctx.createOscillator();
+    this.beaconOsc.type = "sine";
+    this.beaconOsc.frequency.setValueAtTime(146.83, now); // D3 (D Dorian root)
+    this.beaconGain = this.ctx.createGain();
+    this.beaconGain.gain.setValueAtTime(0, now);
+    this.beaconOsc.connect(this.beaconGain);
+    this.beaconPanner = this.createHrtfPanner(14, 160, 1.0);
+    if (this.beaconPanner) {
+      this.beaconGain.connect(this.beaconPanner);
+      this.beaconPanner.connect(this.dryBus);
+      this.beaconPanner.connect(this.wetSend);
+    } else {
+      this.beaconGain.connect(this.dryBus);
+    }
+    this.beaconOsc.start(now);
+
+    // 6. Active spacecraft low harmonic bed (HRTF-spatialized)
+    this.shipHumOsc = this.ctx.createOscillator();
+    this.shipHumOsc.type = "triangle";
+    this.shipHumOsc.frequency.setValueAtTime(58, now);
+    const shipFilter = this.ctx.createBiquadFilter();
+    shipFilter.type = "lowpass";
+    shipFilter.frequency.setValueAtTime(140, now);
+    this.shipHumGain = this.ctx.createGain();
+    this.shipHumGain.gain.setValueAtTime(0, now);
+    this.shipHumOsc.connect(shipFilter);
+    shipFilter.connect(this.shipHumGain);
+    this.shipPanner = this.createHrtfPanner(12, 140, 1.0);
+    if (this.shipPanner) {
+      this.shipHumGain.connect(this.shipPanner);
+      this.shipPanner.connect(this.dryBus);
+    } else {
+      this.shipHumGain.connect(this.dryBus);
+    }
+    this.shipHumOsc.start(now);
+
+    // 7. Vacuum suit-conducted breath bed (fades in strictly when atmoFactor < 0.25)
+    const breathSrc = this.ctx.createBufferSource();
+    breathSrc.buffer = this.pinkNoiseBuffer;
+    breathSrc.loop = true;
+    const breathFilter = this.ctx.createBiquadFilter();
+    breathFilter.type = "bandpass";
+    breathFilter.frequency.setValueAtTime(240, now);
+    breathFilter.Q.setValueAtTime(1.4, now);
+    this.vacuumBreathGain = this.ctx.createGain();
+    this.vacuumBreathGain.gain.setValueAtTime(0, now);
+    breathSrc.connect(breathFilter);
+    breathFilter.connect(this.vacuumBreathGain);
+    if (this.masterGain) {
+      this.vacuumBreathGain.connect(this.masterGain);
+    }
+    breathSrc.start(now);
+    this.bedSources.push(breathSrc);
+  }
+
+  private createHrtfPanner(
+    refDistance: number,
+    maxDistance: number,
+    rolloffFactor: number,
+  ): PannerNode | null {
+    if (!this.ctx || typeof this.ctx.createPanner !== "function") return null;
+    try {
+      const p = this.ctx.createPanner();
+      p.panningModel = "HRTF";
+      p.distanceModel = "inverse";
+      p.refDistance = refDistance;
+      p.maxDistance = maxDistance;
+      p.rolloffFactor = rolloffFactor;
+      return p;
+    } catch {
+      return null;
+    }
+  }
+
+  private static isFiniteVec3(v: { x: number; y: number; z: number }): boolean {
+    return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+  }
+
+  private setPannerPosition(
+    panner: PannerNode | null,
+    pos: { x: number; y: number; z: number },
+  ): void {
+    if (!panner || !this.ctx || !PlanetarySoundscapeEngine.isFiniteVec3(pos)) return;
+    const now = this.ctx.currentTime;
+    if (panner.positionX) {
+      panner.positionX.setTargetAtTime(pos.x, now, 0.06);
+      panner.positionY.setTargetAtTime(pos.y, now, 0.06);
+      panner.positionZ.setTargetAtTime(pos.z, now, 0.06);
+    } else if (typeof panner.setPosition === "function") {
+      panner.setPosition(pos.x, pos.y, pos.z);
+    }
+  }
+
+  updateSpatialPose(
+    listenerPos: { x: number; y: number; z: number },
+    forward: { x: number; y: number; z: number },
+    up: { x: number; y: number; z: number },
+    sources?: {
+      campfire?: { x: number; y: number; z: number } | null;
+      waterfall?: { x: number; y: number; z: number } | null;
+      beacon?: { x: number; y: number; z: number; active?: boolean } | null;
+      ship?: { x: number; y: number; z: number; speed?: number } | null;
+    },
+  ): void {
+    if (!this.initialized || !this.ctx || this.disposed) return;
+    if (
+      !PlanetarySoundscapeEngine.isFiniteVec3(listenerPos) ||
+      !PlanetarySoundscapeEngine.isFiniteVec3(forward) ||
+      !PlanetarySoundscapeEngine.isFiniteVec3(up)
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const listener = this.ctx.listener;
+    if (listener) {
+      if (listener.positionX) {
+        listener.positionX.setTargetAtTime(listenerPos.x, now, 0.04);
+        listener.positionY.setTargetAtTime(listenerPos.y, now, 0.04);
+        listener.positionZ.setTargetAtTime(listenerPos.z, now, 0.04);
+        listener.forwardX.setTargetAtTime(forward.x, now, 0.04);
+        listener.forwardY.setTargetAtTime(forward.y, now, 0.04);
+        listener.forwardZ.setTargetAtTime(forward.z, now, 0.04);
+        listener.upX.setTargetAtTime(up.x, now, 0.04);
+        listener.upY.setTargetAtTime(up.y, now, 0.04);
+        listener.upZ.setTargetAtTime(up.z, now, 0.04);
+      } else if (typeof listener.setPosition === "function") {
+        listener.setPosition(listenerPos.x, listenerPos.y, listenerPos.z);
+        listener.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
+      }
+    }
+    if (sources?.campfire) this.setPannerPosition(this.campfirePanner, sources.campfire);
+    if (sources?.waterfall) this.setPannerPosition(this.waterfallPanner, sources.waterfall);
+    if (sources?.beacon && PlanetarySoundscapeEngine.isFiniteVec3(sources.beacon)) {
+      this.setPannerPosition(this.beaconPanner, sources.beacon);
+      const dist = Math.hypot(
+        listenerPos.x - sources.beacon.x,
+        listenerPos.y - sources.beacon.y,
+        listenerPos.z - sources.beacon.z,
+      );
+      if (Number.isFinite(dist)) {
+        const gain = sources.beacon.active
+          ? Math.max(0, 1 - dist / 140) * 0.09
+          : Math.max(0, 1 - dist / 90) * 0.035;
+        this.beaconGain?.gain.setTargetAtTime(gain, now, 0.12);
+      }
+    }
+    if (sources?.ship && PlanetarySoundscapeEngine.isFiniteVec3(sources.ship)) {
+      this.setPannerPosition(this.shipPanner, sources.ship);
+      const rawSpeed = sources.ship.speed ?? 0;
+      const safeSpeed = Number.isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
+      const speedNorm = Math.min(1, safeSpeed / 120);
+      this.shipHumGain?.gain.setTargetAtTime(0.03 + speedNorm * 0.07, now, 0.12);
+      this.shipHumOsc?.frequency.setTargetAtTime(52 + speedNorm * 42, now, 0.15);
+    }
   }
 
   private setupVerticalMusicBus(now: number): void {
@@ -544,6 +728,22 @@ export class PlanetarySoundscapeEngine {
         const stemGain = targets.musicLayerGains[i] * targets.duckingGain;
         this.musicStems[i].gain.gain.setTargetAtTime(stemGain, now, 0.22);
       }
+    }
+
+    // Procedural vacuum suit-conducted heartbeat (~58 BPM) & breathing when atmoFactor < 0.25
+    const vacuumMix = Math.max(0, Math.min(1, (0.25 - env.atmoFactor) / 0.25));
+    if (this.vacuumBreathGain) {
+      const breathLfo = 0.65 + 0.35 * Math.sin(now * 1.45);
+      this.vacuumBreathGain.gain.setTargetAtTime(vacuumMix * 0.045 * breathLfo, now, 0.18);
+    }
+    if (vacuumMix > 0.08 && safeDt > 0) {
+      this.vacuumHeartAccum += safeDt;
+      if (this.vacuumHeartAccum >= 1.03) {
+        this.vacuumHeartAccum -= 1.03;
+        this.spawnVacuumHeartbeat(vacuumMix, now);
+      }
+    } else {
+      this.vacuumHeartAccum = 0;
     }
 
     // Procedural visor raindrop micro-impulses
@@ -799,6 +999,106 @@ export class PlanetarySoundscapeEngine {
     );
   }
 
+  private spawnVacuumHeartbeat(intensity: number, when: number): void {
+    if (!this.ctx || !this.masterGain || this.disposed) return;
+    // Classic double-pulse ("lub-dub") muffled low-frequency suit conduction
+    for (const [delay, freq, peak] of [
+      [0, 56, 0.11],
+      [0.24, 48, 0.07],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, when + delay);
+      osc.frequency.exponentialRampToValueAtTime(30, when + delay + 0.18);
+      g.gain.setValueAtTime(0.0001, when + delay);
+      g.gain.linearRampToValueAtTime(peak * intensity, when + delay + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + delay + 0.2);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(when + delay);
+      osc.stop(when + delay + 0.22);
+      const entry = { osc, gain: g };
+      this.activeOneShots.add(entry);
+      osc.onended = () => {
+        this.activeOneShots.delete(entry);
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore disconnect errors on teardown
+        }
+      };
+    }
+  }
+
+  /**
+   * Triggers a D-Dorian narrative musical stinger routed through the single musicBus.
+   * Returns true if audio was ready and the stinger was actually scheduled.
+   */
+  playStinger(
+    kind: "earthrise" | "atmosphere_break" | "beacon_lit" | "planet_discovered",
+  ): boolean {
+    if (this.disposed || !this.initialized || !this.ctx || !this.musicBus) return false;
+    this.stingersPlayed.push(kind);
+    if (this.stingersPlayed.length > 16) this.stingersPlayed.shift();
+
+    const now = this.ctx.currentTime;
+    const motifs: Record<typeof kind, Array<{ f: number; t: number; d: number; type: OscillatorType; g: number }>> = {
+      earthrise: [
+        { f: 293.66, t: 0, d: 2.1, type: "sine", g: 0.24 },
+        { f: 440.0, t: 0.22, d: 2.0, type: "sine", g: 0.22 },
+        { f: 587.33, t: 0.52, d: 2.4, type: "triangle", g: 0.14 },
+      ],
+      atmosphere_break: [
+        { f: 146.83, t: 0, d: 2.2, type: "triangle", g: 0.28 },
+        { f: 73.42, t: 0.05, d: 2.6, type: "sine", g: 0.32 },
+        { f: 440.0, t: 0.25, d: 1.6, type: "sine", g: 0.12 },
+      ],
+      beacon_lit: [
+        { f: 293.66, t: 0, d: 0.9, type: "sine", g: 0.2 },
+        { f: 349.23, t: 0.14, d: 1.0, type: "sine", g: 0.18 },
+        { f: 440.0, t: 0.28, d: 1.2, type: "sine", g: 0.2 },
+        { f: 659.25, t: 0.44, d: 1.8, type: "triangle", g: 0.16 },
+      ],
+      planet_discovered: [
+        { f: 329.63, t: 0, d: 1.4, type: "sine", g: 0.18 },
+        { f: 493.88, t: 0.28, d: 1.9, type: "sine", g: 0.2 },
+      ],
+    };
+
+    this.duckMusic(0.32, 1200);
+    for (const note of motifs[kind]) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = note.type;
+      osc.frequency.setValueAtTime(note.f, now + note.t);
+      gain.gain.setValueAtTime(0.0001, now + note.t);
+      gain.gain.linearRampToValueAtTime(note.g, now + note.t + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.t + note.d);
+      osc.connect(gain);
+      gain.connect(this.musicBus);
+      osc.start(now + note.t);
+      osc.stop(now + note.t + note.d + 0.05);
+      const entry = { osc, gain };
+      this.activeOneShots.add(entry);
+      osc.onended = () => {
+        this.activeOneShots.delete(entry);
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore disconnect errors on teardown
+        }
+      };
+    }
+    return true;
+  }
+
+  getPlayedStingers(): readonly string[] {
+    return this.stingersPlayed;
+  }
+
   /**
    * Temporarily duck music stems for high-impact events (collision, beacon, warp).
    */
@@ -861,6 +1161,52 @@ export class PlanetarySoundscapeEngine {
       }
       this.windLfo = null;
     }
+
+    for (const osc of [this.beaconOsc, this.shipHumOsc]) {
+      try {
+        osc?.stop();
+        osc?.disconnect();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    for (const node of [
+      this.campfirePanner,
+      this.waterfallPanner,
+      this.beaconPanner,
+      this.beaconGain,
+      this.shipPanner,
+      this.shipHumGain,
+      this.vacuumBreathGain,
+    ]) {
+      try {
+        node?.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    this.campfirePanner = null;
+    this.waterfallPanner = null;
+    this.beaconPanner = null;
+    this.beaconGain = null;
+    this.beaconOsc = null;
+    this.shipPanner = null;
+    this.shipHumGain = null;
+    this.shipHumOsc = null;
+    this.vacuumBreathGain = null;
+    this.vacuumHeartAccum = 0;
+    this.stingersPlayed = [];
+    for (const { osc, gain } of this.activeOneShots) {
+      try {
+        osc.onended = null;
+        osc.stop();
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-stopped one-shot errors
+      }
+    }
+    this.activeOneShots.clear();
 
     for (const src of this.opusMusicSources) {
       try {
