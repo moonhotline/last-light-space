@@ -99,3 +99,4 @@
 | 2026-12-26 17:00 | PR #70 (84c6a70) | moonhotline | 天体物理与大气 | feat(cosmos): add cloud_sea planet with 3D domain-warped shader and gilded conto |
 | 2026-12-26 17:04 | Commit 85f68fe | moonhotline | 天体物理与大气 | feat(cosmos): add cloud_sea planet with 3D domain-warped shader and gilded conto |
 | 2026-12-26 17:40 | Commit 3e1387a | moonhotline | 天体物理与大气, 渲染管线与 LOD | feat(cosmos): add diamond_dust planet with packed micro-flake shader and optical |
+| 2026-12-27 04:40 | PR #73 (cea51ce) | moonhotline | 渲染管线与 LOD | fix(render,assets,flight): restore PBR normals, unify toolScene IBL, guard NaN f |
