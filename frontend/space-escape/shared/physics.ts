@@ -1,4 +1,5 @@
 import { LAB, LAB_BOXES, LAB_PORTAL_OBSTACLES, SPAWN_FLEET } from "./adventure-data";
+import { GAME_CONFIG } from "./game-config";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Euler, Quaternion, Ray, Sphere, Vector3 } from "three";
 import { FOOT_OFFSET, surfaceOrientation, eyePosition, playerUp, viewDirection } from "./surface";
@@ -106,6 +107,8 @@ export class MovementWorld {
     string,
     { body: RAPIER.RigidBody; collider: RAPIER.Collider }
   >();
+  private coyoteTimers = new Map<string, number>();
+  private jumpBufferTimers = new Map<string, number>();
   shipBodies = new Map<
     SpaceshipKind,
     { body: RAPIER.RigidBody; collider: RAPIER.Collider }
@@ -330,8 +333,12 @@ export class MovementWorld {
     }
   }
 
-  /** Shared dash/skate speed calculation and jump/jetpack state transitions for basin & spherical walking. */
-  private stepLocomotionState(p: Player, i: Input): { speed: number; shouldJump: boolean } {
+  /** Shared dash/skate speed calculation and coyote/buffer/variable-jump transitions for basin & spherical walking. */
+  private stepLocomotionState(p: Player, i: Input): {
+    speed: number;
+    shouldJump: boolean;
+    cutJumpRise: boolean;
+  } {
     p.dashCooldown = Math.max(0, p.dashCooldown - DT);
     p.dashTime = Math.max(0, p.dashTime - DT);
     if (i.dash && !p.dashHeld && p.dashCooldown === 0 && p.fuel >= 16) {
@@ -342,10 +349,33 @@ export class MovementWorld {
     p.dashHeld = i.dash;
     p.skate = !!i.skate;
     const speed = p.dashTime > 0 ? 43 : p.skate ? (i.sprint ? 32 : 23) : i.sprint ? 23 : 15;
-    const shouldJump = i.jump && !p.jumpHeld && p.grounded;
+
+    // Coyote time: allow jumping shortly after stepping off a ledge.
+    let coyote = this.coyoteTimers.get(p.id) ?? 0;
+    coyote = p.grounded ? GAME_CONFIG.locomotion.coyoteTimeSec : Math.max(0, coyote - DT);
+
+    // Jump buffering: remember a fresh jump press shortly before touching ground.
+    const jumpPressed = i.jump && !p.jumpHeld;
+    let jumpBuf = this.jumpBufferTimers.get(p.id) ?? 0;
+    if (jumpPressed) {
+      jumpBuf = GAME_CONFIG.locomotion.jumpBufferSec;
+    } else {
+      jumpBuf = Math.max(0, jumpBuf - DT);
+    }
+
+    const shouldJump = jumpBuf > 0 && coyote > 0;
+    if (shouldJump) {
+      coyote = 0;
+      jumpBuf = 0;
+    }
+    this.coyoteTimers.set(p.id, coyote);
+    this.jumpBufferTimers.set(p.id, jumpBuf);
+
+    // Variable jump height: releasing jump while ascending cuts upward velocity cleanly.
+    const cutJumpRise = !i.jump && p.jumpHeld && !i.jet;
     p.jumpHeld = i.jump;
     p.jetting = i.jet && p.fuel > 0;
-    return { speed, shouldJump };
+    return { speed, shouldJump, cutJumpRise };
   }
 
   private shipQuaternion(ctx?: ShipMotionContext): Quaternion {
@@ -374,9 +404,13 @@ export class MovementWorld {
     const p = this.bodies.get(id);
     if (p) this.world.removeRigidBody(p.body);
     this.bodies.delete(id);
+    this.coyoteTimers.delete(id);
+    this.jumpBufferTimers.delete(id);
   }
 
   reset(id: string, p: Vec) {
+    this.coyoteTimers.delete(id);
+    this.jumpBufferTimers.delete(id);
     const b = this.bodies.get(id)?.body;
     b?.setTranslation(p, true);
     b?.setNextKinematicTranslation(p);
@@ -398,7 +432,7 @@ export class MovementWorld {
     let radial = velocity.dot(up);
     const tangent = velocity.addScaledVector(up, -radial);
     const wasGrounded = p.grounded;
-    const { speed, shouldJump } = this.stepLocomotionState(p, i);
+    const { speed, shouldJump, cutJumpRise } = this.stepLocomotionState(p, i);
     const len = Math.max(1, Math.hypot(i.forward, i.side));
     const dashForward = p.dashTime > 0 && i.forward === 0 && i.side === 0;
     const target = new Vector3(
@@ -414,6 +448,7 @@ export class MovementWorld {
       : new Vector3().copy(sphericalGravity(position, planet!).gravityVec);
     radial = Math.max(-40, radial + gravity.dot(up) * DT);
     if (shouldJump) radial = 12;
+    else if (cutJumpRise && radial > 8.5) radial *= GAME_CONFIG.locomotion.variableJumpCutFactor;
     if (p.jetting) {
       radial = Math.min(p.level >= 1 ? 24 : 19, radial + (p.level >= 1 ? 25 : 21) * DT);
       p.fuel = Math.max(0, p.fuel - DT * 20);
@@ -728,7 +763,7 @@ export class MovementWorld {
     const len = Math.max(1, Math.hypot(i.forward, i.side));
     const dx = (Math.cos(i.yaw) * i.side - Math.sin(i.yaw) * i.forward) / len,
       dz = (-Math.sin(i.yaw) * i.side - Math.cos(i.yaw) * i.forward) / len;
-    const { speed, shouldJump } = this.stepLocomotionState(p, i);
+    const { speed, shouldJump, cutJumpRise } = this.stepLocomotionState(p, i);
     const factor = 1 - Math.exp(-(p.grounded && !p.grapple ? (p.skate ? 3.5 : 10) : 0.75) * DT);
     const dashForward = p.dashTime > 0 && len === 1 && i.forward === 0 && i.side === 0;
     if (p.grapple && !dashForward) {
@@ -741,6 +776,8 @@ export class MovementWorld {
     if (shouldJump) {
       p.vy = 12;
       p.grounded = false;
+    } else if (cutJumpRise && p.vy > 8.5) {
+      p.vy *= GAME_CONFIG.locomotion.variableJumpCutFactor;
     }
     if (p.jetting) {
       p.vy = Math.min(p.level >= 1 ? 24 : 19, p.vy + (p.level >= 1 ? 25 : 21) * DT);
@@ -1091,6 +1128,8 @@ export class MovementWorld {
   }
 
   dispose() {
+    this.coyoteTimers.clear();
+    this.jumpBufferTimers.clear();
     this.world.free();
   }
 }

@@ -1,0 +1,13 @@
+{
+  "phase": "before",
+  "seed": 2026,
+  "errors": [],
+  "stats": {
+    "approxFps": 49.1,
+    "calls": 1156,
+    "triangles": 8249355,
+    "hasEnv": false,
+    "fsr": null
+  },
+  "fsrResults": {}
+}

@@ -3,9 +3,27 @@
  * versioned user settings contract (DOM-free Shared Leaf).
  */
 
+export type FsrMode = "off" | "quality" | "balanced" | "performance";
+
+export const FSR_SCALES: Record<FsrMode, number> = {
+  off: 1.0,
+  quality: 0.67,
+  balanced: 0.59,
+  performance: 0.5,
+};
+
 export const ROOM_PROTOCOL_VERSION = "0.3.0";
 
 export const GAME_CONFIG = {
+  locomotion: {
+    coyoteTimeSec: 0.1,
+    jumpBufferSec: 0.12,
+    variableJumpCutFactor: 0.88,
+    hitStopLandingSec: 0.045,
+    hitStopCollisionSec: 0.055,
+    hitStopBeaconSec: 0.06,
+    hitStopWarpSec: 0.05,
+  },
   controls: {
     pitchLimitThirdPerson: 1.35,
     pitchLimitOnFootKey: 1.3,
@@ -37,6 +55,10 @@ export const GAME_CONFIG = {
     defaultEffects: 0.55,
     shakeDecayOnFoot: 12,
     shakeDecayFlight: 10,
+    traumaDecay: 1.55,
+    lookAheadMaxDist: 7.5,
+    shadowSpanOnFoot: 150,
+    shadowSpanFlight: 320,
     titleDampRate: 3.2,
     maxFrameDeltaSec: 0.1,
   },
@@ -175,6 +197,7 @@ export interface UserSettings {
   volume: number;
   effects: number;
   muted: boolean;
+  fsrMode: FsrMode;
 }
 
 export function defaultUserSettings(reducedMotion = false): UserSettings {
@@ -185,12 +208,20 @@ export function defaultUserSettings(reducedMotion = false): UserSettings {
     volume: 0.5,
     effects: reducedMotion ? 0 : GAME_CONFIG.camera.defaultEffects,
     muted: false,
+    fsrMode: "off",
   };
 }
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, value));
+}
+
+function parseFsrMode(value: unknown, fallback: FsrMode): FsrMode {
+  if (value === "off" || value === "quality" || value === "balanced" || value === "performance") {
+    return value;
+  }
+  return fallback;
 }
 
 export function parseUserSettings(
@@ -207,5 +238,6 @@ export function parseUserSettings(
     volume: clampFinite(v.volume, 0, 1, fallback.volume),
     effects: clampFinite(v.effects, 0, 1, fallback.effects),
     muted: typeof v.muted === "boolean" ? v.muted : fallback.muted,
+    fsrMode: parseFsrMode(v.fsrMode, fallback.fsrMode),
   };
 }

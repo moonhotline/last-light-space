@@ -202,6 +202,15 @@
             step="0.05"
             value="0.55"
         /></label>
+        <label class="field range-label"
+          >FSR 1.0 超分<select id="fsrMode">
+            <option value="off">原生 1.00x</option>
+            <option value="quality">Quality 0.67x</option>
+            <option value="balanced">Balanced 0.59x</option>
+            <option value="performance">Performance 0.50x</option>
+          </select></label
+        >
+        <p class="helper">FSR 1.0 仅做空间超分（降片元开销），不消除远景闪烁。</p>
         <div class="button-pair">
           <button id="fullscreen" class="secondary">全屏</button
           ><button id="recall" class="secondary">返回最近信标</button>
