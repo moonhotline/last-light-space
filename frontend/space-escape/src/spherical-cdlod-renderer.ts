@@ -15,6 +15,7 @@ import type { Vec } from "../shared/map";
 import {
   biomeNameToCode,
   buildCdlodGridIndices,
+  computeCdlodMorphDeltas,
   cubeFaceUvToUnitSphere,
   getParentCdlodNodeKey,
   selectSphericalCdlodNodes,
@@ -52,6 +53,7 @@ export interface SphericalCdlodStats {
   cachedNodes: number;
   pendingJobs: number;
   vertexCount: number;
+  morphActiveNodes: number;
   active: boolean;
 }
 
@@ -65,6 +67,9 @@ export interface SphericalCdlodRendererOptions {
 interface CachedNodeEntry {
   key: string;
   level: number;
+  arcMeters: number;
+  morphSlot: number;
+  morphBlend: number;
   mesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
 }
@@ -77,6 +82,10 @@ const MIN_ACTIVATE_ALTITUDE_M = 1200;
 const MAX_CONCURRENT_JOBS = 6;
 const BASE_LIFT_BIAS_M = 0.06;
 const LEVEL_LIFT_STEP_M = 0.012;
+const MAX_MORPH_SLOTS = 128;
+const MORPH_SPLIT_FACTOR = 2.0;
+const MORPH_START_RATIO = 0.68;
+const MORPH_DECAY_RATE = 3.2;
 
 export class SphericalCdlodRenderer {
   readonly group: THREE.Group;
@@ -91,6 +100,13 @@ export class SphericalCdlodRenderer {
 
   private readonly sharedIndex: THREE.BufferAttribute;
   private readonly placeholderMat: THREE.MeshBasicMaterial;
+  private readonly morphSlotCount: number;
+  private readonly morphMapData: Uint8Array;
+  private readonly morphMapTex: THREE.DataTexture;
+  private readonly freeMorphSlots: number[] = [];
+  private readonly viewerLocalUniform = { value: new THREE.Vector3() };
+  private readonly morphMaterials = new Map<THREE.ShaderMaterial, THREE.ShaderMaterial>();
+  private morphActiveNodesCount = 0;
 
   // Insertion-ordered LRU map: oldest entries first, most recently used last.
   private readonly cache = new Map<string, CachedNodeEntry>();
@@ -134,6 +150,23 @@ export class SphericalCdlodRenderer {
 
     this.sharedIndex = new THREE.BufferAttribute(buildCdlodGridIndices(this.gridN), 1);
     this.placeholderMat = new THREE.MeshBasicMaterial({ visible: false });
+    this.morphSlotCount = Math.max(MAX_MORPH_SLOTS, this.maxCacheNodes);
+    this.morphMapData = new Uint8Array(this.morphSlotCount * 4);
+    for (let s = this.morphSlotCount - 1; s >= 0; s--) {
+      this.freeMorphSlots.push(s);
+    }
+    this.morphMapTex = new THREE.DataTexture(
+      this.morphMapData,
+      this.morphSlotCount,
+      1,
+      THREE.RGBAFormat,
+    );
+    this.morphMapTex.minFilter = THREE.NearestFilter;
+    this.morphMapTex.magFilter = THREE.NearestFilter;
+    this.morphMapTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.morphMapTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.morphMapTex.generateMipmaps = false;
+    this.morphMapTex.needsUpdate = true;
 
     this.group = new THREE.Group();
     this.group.name = "spherical-cdlod-surface";
@@ -181,6 +214,7 @@ export class SphericalCdlodRenderer {
     body: CelestialBody | null,
     sharedMaterial: THREE.Material | null,
     cosmosSeed: number,
+    dt = 1 / 60,
   ): void {
     if (this.disposed || !body || !body.procedural || !sharedMaterial) {
       this.deactivate();
@@ -214,7 +248,9 @@ export class SphericalCdlodRenderer {
     }
 
     this.active = true;
-    this.lastMaterial = sharedMaterial;
+    const nodeMaterial = this.resolveNodeMaterial(sharedMaterial);
+    this.lastMaterial = nodeMaterial;
+    this.viewerLocalUniform.value.set(lx, ly, lz);
     this.group.position.set(body.position.x, body.position.y, body.position.z);
     this.group.visible = true;
 
@@ -282,7 +318,7 @@ export class SphericalCdlodRenderer {
       } else {
         dispatchedThisFrame++;
         const fallback = this.buildFallbackNodeData(body, request);
-        this.mountNodeMesh(node, fallback.positions, fallback.normals, sharedMaterial);
+        this.mountNodeMesh(node, fallback.positions, fallback.normals, nodeMaterial);
         this.touchLru(node.key);
         wantedVisible.add(node.key);
       }
@@ -302,17 +338,35 @@ export class SphericalCdlodRenderer {
       }
     }
 
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0;
     this.lastVisibleKeys.clear();
     let visibleCount = 0;
     let maxVisibleLvl = 0;
+    let morphActive = 0;
+    let morphTexDirty = false;
 
     for (const [key, entry] of this.cache) {
       const shouldShow = wantedVisible.has(key);
       if (shouldShow) {
-        if (entry.mesh.material !== sharedMaterial) {
-          entry.mesh.material = sharedMaterial;
+        const wasHidden = !entry.mesh.visible;
+        if (wasHidden && entry.level > 0) {
+          entry.morphBlend = 1.0;
+        }
+        if (entry.mesh.material !== nodeMaterial) {
+          entry.mesh.material = nodeMaterial;
         }
         entry.mesh.visible = true;
+        if (entry.morphBlend > 0.001) {
+          entry.morphBlend = Math.max(0, entry.morphBlend - safeDt * MORPH_DECAY_RATE);
+          morphActive++;
+        }
+        const byteVal = Math.round(entry.morphBlend * 255);
+        const texOff = entry.morphSlot * 4;
+        if (this.morphMapData[texOff] !== byteVal) {
+          this.morphMapData[texOff] = byteVal;
+          this.morphMapData[texOff + 3] = 255;
+          morphTexDirty = true;
+        }
         this.lastVisibleKeys.add(key);
         visibleCount++;
         if (entry.level > maxVisibleLvl) {
@@ -323,9 +377,46 @@ export class SphericalCdlodRenderer {
       }
     }
 
+    if (morphTexDirty) {
+      this.morphMapTex.needsUpdate = true;
+    }
+
     this.visibleNodesCount = visibleCount;
     this.visibleMaxLevel = maxVisibleLvl;
+    this.morphActiveNodesCount = morphActive;
     this.evictLruIfNeeded();
+  }
+
+  private resolveNodeMaterial(sharedMaterial: THREE.Material): THREE.Material {
+    if (
+      !(sharedMaterial instanceof THREE.ShaderMaterial) ||
+      !sharedMaterial.vertexShader.includes("USE_CDLOD_MORPH")
+    ) {
+      return sharedMaterial;
+    }
+    const existing = this.morphMaterials.get(sharedMaterial);
+    if (existing) return existing;
+
+    // Share live uniform references so uTime/sunDir/uScanTime stay synced without per-frame copies
+    const morphMat = new THREE.ShaderMaterial({
+      uniforms: {
+        ...sharedMaterial.uniforms,
+        uCdlodViewerLocal: this.viewerLocalUniform,
+        uMorphMap: { value: this.morphMapTex },
+      },
+      defines: {
+        ...sharedMaterial.defines,
+        USE_CDLOD_MORPH: 1,
+      },
+      vertexShader: sharedMaterial.vertexShader,
+      fragmentShader: sharedMaterial.fragmentShader,
+      transparent: sharedMaterial.transparent,
+      depthWrite: sharedMaterial.depthWrite,
+      side: sharedMaterial.side,
+      fog: sharedMaterial.fog,
+    });
+    this.morphMaterials.set(sharedMaterial, morphMat);
+    return morphMat;
   }
 
   /**
@@ -352,6 +443,7 @@ export class SphericalCdlodRenderer {
       cachedNodes: this.cache.size,
       pendingJobs: this.inFlight.size,
       vertexCount: visibleNodes * this.vertsPerNode,
+      morphActiveNodes: this.active ? this.morphActiveNodesCount : 0,
       active: this.active,
     };
   }
@@ -383,7 +475,16 @@ export class SphericalCdlodRenderer {
     this.activePlanetRadius = 0;
     this.lastMaterial = null;
     this.placeholderMat.dispose();
+    this.morphMapTex.dispose();
+    this.disposeMorphMaterials();
     this.group.removeFromParent();
+  }
+
+  private disposeMorphMaterials(): void {
+    for (const mat of this.morphMaterials.values()) {
+      mat.dispose();
+    }
+    this.morphMaterials.clear();
   }
 
   private deactivate(): void {
@@ -392,6 +493,7 @@ export class SphericalCdlodRenderer {
     this.activeNodesCount = 0;
     this.visibleNodesCount = 0;
     this.visibleMaxLevel = 0;
+    this.morphActiveNodesCount = 0;
     this.lastSelectedKeys.clear();
     this.lastVisibleKeys.clear();
   }
@@ -406,12 +508,24 @@ export class SphericalCdlodRenderer {
       this.disposeEntry(entry);
     }
     this.cache.clear();
+    this.disposeMorphMaterials();
+    this.morphMapData.fill(0);
+    this.morphMapTex.needsUpdate = true;
+    this.freeMorphSlots.length = 0;
+    for (let s = this.morphSlotCount - 1; s >= 0; s--) {
+      this.freeMorphSlots.push(s);
+    }
   }
 
   private disposeEntry(entry: CachedNodeEntry): void {
     entry.mesh.visible = false;
     entry.mesh.material = this.placeholderMat;
     this.group.remove(entry.mesh);
+    // Recycle morph slot and clear its texel so evicted nodes never alias live ones
+    const texOff = entry.morphSlot * 4;
+    this.morphMapData[texOff] = 0;
+    this.morphMapData[texOff + 3] = 0;
+    this.freeMorphSlots.push(entry.morphSlot);
     // Detach shared static index before disposing so Three.js does not delete the live GPU index buffer.
     entry.geometry.setIndex(null);
     entry.geometry.dispose();
@@ -492,11 +606,46 @@ export class SphericalCdlodRenderer {
     normals: Float32Array,
     material: THREE.Material | null,
   ): void {
+    // Root cube-face nodes (level === 0) have no coarser parent -> strictly zero morph delta
+    const morphDeltas =
+      node.level > 0
+        ? computeCdlodMorphDeltas(positions, this.gridN)
+        : new Float32Array(this.expectedFloatCount);
+    const morphNormalDeltas =
+      node.level > 0
+        ? computeCdlodMorphDeltas(normals, this.gridN)
+        : new Float32Array(this.expectedFloatCount);
+    const morphEndDist = node.level > 0 ? node.arcMeters * MORPH_SPLIT_FACTOR : 1e9;
+    const morphStartDist = node.level > 0 ? morphEndDist * MORPH_START_RATIO : 1e9;
+
+    const buildMorphMeta = (slot: number) => {
+      const slotUvX = (slot + 0.5) / this.morphSlotCount;
+      const morphMeta = new Float32Array(this.vertsPerNode * 4);
+      for (let row = 0; row < this.vertsPerSide; row++) {
+        const isBorderRow = row <= 1 || row >= this.gridN + 1;
+        for (let col = 0; col < this.vertsPerSide; col++) {
+          const isBorderCol = col <= 1 || col >= this.gridN + 1;
+          const idx = (row * this.vertsPerSide + col) * 4;
+          morphMeta[idx] = morphEndDist;
+          morphMeta[idx + 1] = morphStartDist;
+          morphMeta[idx + 2] = slotUvX;
+          // Pin shared boundary edges strictly to distance morph (zero transient T-junction cracks)
+          morphMeta[idx + 3] = node.level > 0 && !isBorderRow && !isBorderCol ? 1.0 : 0.0;
+        }
+      }
+      return morphMeta;
+    };
+
     const existing = this.cache.get(node.key);
     if (existing) {
+      const morphMeta = buildMorphMeta(existing.morphSlot);
       existing.geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       existing.geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      existing.geometry.setAttribute("aMorphDelta", new THREE.BufferAttribute(morphDeltas, 3));
+      existing.geometry.setAttribute("aMorphNormalDelta", new THREE.BufferAttribute(morphNormalDeltas, 3));
+      existing.geometry.setAttribute("aMorphMeta", new THREE.BufferAttribute(morphMeta, 4));
       existing.geometry.computeBoundingSphere();
+      existing.arcMeters = node.arcMeters;
       if (material && existing.mesh.material !== material) {
         existing.mesh.material = material;
       }
@@ -504,9 +653,15 @@ export class SphericalCdlodRenderer {
       return;
     }
 
+    const morphSlot = this.freeMorphSlots.length > 0 ? this.freeMorphSlots.pop()! : 0;
+    const morphMeta = buildMorphMeta(morphSlot);
+
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute("aMorphDelta", new THREE.BufferAttribute(morphDeltas, 3));
+    geometry.setAttribute("aMorphNormalDelta", new THREE.BufferAttribute(morphNormalDeltas, 3));
+    geometry.setAttribute("aMorphMeta", new THREE.BufferAttribute(morphMeta, 4));
     geometry.setIndex(this.sharedIndex);
     geometry.computeBoundingSphere();
 
@@ -523,6 +678,9 @@ export class SphericalCdlodRenderer {
     this.cache.set(node.key, {
       key: node.key,
       level: node.level,
+      arcMeters: node.arcMeters,
+      morphSlot,
+      morphBlend: node.level > 0 ? 1.0 : 0.0,
       mesh,
       geometry,
     });

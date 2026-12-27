@@ -775,6 +775,28 @@ export class PlanetarySoundscapeEngine {
         spawnTone(0, 0.13, "sine", 1180, 1170, baseGain * 0.18);
         spawnTone(0, 0.095, "sine", 1940, 1920, baseGain * 0.11);
         break;
+
+      case "sand":
+        // Soft granular rushing hiss with muted dune thump
+        spawnNoiseBurst(0, 0.125, "bandpass", 1550, 820, 0.72, baseGain * 0.62);
+        spawnNoiseBurst(0.018, 0.095, "highpass", 2800, 2100, 0.9, baseGain * 0.26);
+        spawnTone(0, 0.055, "sine", 82, 52, baseGain * 0.28);
+        break;
+
+      case "mud":
+        // Dense wet squelch with upward suction pop
+        spawnNoiseBurst(0, 0.11, "bandpass", 420, 1180, 2.4, baseGain * 0.74);
+        spawnTone(0.012, 0.095, "sine", 125, 290, baseGain * 0.42);
+        spawnNoiseBurst(0.045, 0.07, "lowpass", 620, 320, 1.5, baseGain * 0.35);
+        break;
+
+      case "crystal":
+        // Sparkling faceted chime harmonics + crisp mineral tap
+        spawnNoiseBurst(0, 0.034, "highpass", 4200, 3200, 5.2, baseGain * 0.58);
+        spawnTone(0, 0.16, "sine", 2480, 2420, baseGain * 0.24);
+        spawnTone(0.008, 0.14, "sine", 3710, 3680, baseGain * 0.16);
+        spawnTone(0.015, 0.11, "triangle", 4960, 4880, baseGain * 0.08);
+        break;
     }
   }
 

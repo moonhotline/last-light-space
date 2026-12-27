@@ -231,7 +231,7 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
       void main() {
         float d = length(gl_PointCoord - 0.5) * 2.0;
         if (d > 1.0) discard;
-        float soft = pow(1.0 - d, 2.2);
+        float soft = pow(max(1e-5, 1.0 - clamp(d, 0.0, 1.0)), 2.2);
         gl_FragColor = vec4(vColor, soft * vAlpha);
       }`,
   });
@@ -448,14 +448,14 @@ export function buildCosmicSky(
         vec3 d = normalize(vPosition);
         vec3 deepCosmos = vec3(0.004, 0.008, 0.018);
         float atmoVis = 1.0 - spaceFactor * 0.94;
-        float horizonBand = exp(-pow(abs(d.y) * 4.2, 1.45)) * atmoVis;
+        float horizonBand = exp(-pow(max(abs(d.y) * 4.2, 1e-5), 1.45)) * atmoVis;
         vec3 sunDir = normalize(uSunDir);
         vec2 horiz = d.xz;
         float horizLen = length(horiz);
         vec2 sunHoriz = sunDir.xz;
         float sunHorizLen = length(sunHoriz);
         float sunAzimuth = (horizLen > 1e-4 && sunHorizLen > 1e-4)
-          ? pow(max(0.0, dot(horiz / horizLen, sunHoriz / sunHorizLen)), 3.0)
+          ? pow(max(1e-5, dot(horiz / horizLen, sunHoriz / sunHorizLen)), 3.0)
           : 0.0;
         vec3 atmoGrad = mix(uHorizonColor, uZenithColor, pow(max(clamp(d.y, 0.0, 1.0), 1e-5), 0.55));
         vec3 sunWarm = mix(vec3(0.18, 0.28, 0.42), vec3(0.86, 0.42, 0.16), sunAzimuth * (1.0 - uNightFactor * 0.85));
@@ -465,7 +465,7 @@ export function buildCosmicSky(
 
         vec3 galNormal = normalize(vec3(0.36, 0.62, -0.69));
         float galLat = abs(dot(d, galNormal));
-        float band = exp(-pow(galLat * 4.2, 2.0));
+        float band = exp(-galLat * galLat * 17.64);
         float g1 = gyroid(d * 5.2) * 0.35 + 0.5;
         float g2 = gyroid(d * 12.8 + vec3(1.7, -2.3, 0.9)) * 0.32 + 0.5;
         float dustRift = smoothstep(0.46, 0.82, gyroid(d * 9.4 - vec3(2.4, 1.1, 3.2)) * 0.35 + 0.5);
@@ -478,9 +478,9 @@ export function buildCosmicSky(
         c += (galCore * (0.42 + g1 * 0.88) + galGold * 0.52) * band * (1.0 - dustRift * 0.62) * visibility;
         c += tealNebula * 0.2 * visibility;
 
-        float s = pow(max(0.0, dot(d, sunDir)), 28.0) * (1.0 - uNightFactor * 0.9);
+        float s = pow(max(1e-5, dot(d, sunDir)), 28.0) * (1.0 - uNightFactor * 0.9);
         c += vec3(0.38, 0.22, 0.09) * s;
-        gl_FragColor = vec4(c, 1.0);
+        gl_FragColor = vec4(clamp(c, vec3(0.0), vec3(12.0)), 1.0);
       }`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(18000, 64, 48), skyMat);

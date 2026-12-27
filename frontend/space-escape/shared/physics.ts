@@ -51,6 +51,7 @@ import {
   type ShipMotionResult,
 } from "./types";
 import { PORTAL_RADIUS_X, PORTAL_RADIUS_Y, portalFrame, portalRotation, type Portal, type PortalPair } from "./portals";
+import { sampleSurfaceInfo } from "./audio-acoustics";
 
 export { fuelCapacity, type ShipMotionContext, type ShipMotionResult };
 
@@ -408,7 +409,19 @@ export class MovementWorld {
     )
       .applyQuaternion(frame)
       .multiplyScalar(speed);
-    tangent.lerp(target, 1 - Math.exp(-(wasGrounded ? 10 : 2) * DT));
+    const altSphere = Math.max(0, position.distanceTo(center) - (isHomeGlobe ? HOME_PLANET_SPHERE.radius : planet!.radius));
+    const surfInfo = isHomeGlobe
+      ? sampleSurfaceInfo(p, {
+          biome: Math.abs(up.y) > 0.72 || altSphere > 120 ? "cryo_ice" : undefined,
+          onCrystal: false,
+          onRoad: false,
+          onSand: false,
+          onMud: false,
+          snowCover: Math.abs(up.y) > 0.68 ? 0.8 : 0.25,
+        })
+      : sampleSurfaceInfo(p, { biome: planet?.biome });
+    const grip = wasGrounded ? (p.skate ? surfInfo.props.skateDrag : surfInfo.props.traction) : 2;
+    tangent.lerp(target, 1 - Math.exp(-grip * DT));
     const gravity = isHomeGlobe
       ? up.clone().multiplyScalar(-HOME_SURFACE_GRAVITY)
       : new Vector3().copy(sphericalGravity(position, planet!).gravityVec);
@@ -454,20 +467,26 @@ export class MovementWorld {
     p.vy = movement.y / DT;
     p.vz = movement.z / DT;
     if (this.tryPortals(p, i, position, resolved.clone().sub(position), portals)) return;
+    let nextRadial = landed ? 0 : radial;
     if (landed && !p.grounded && radial < -2) {
       p.landing = -radial;
       p.landingId++;
+      // Soft snow/sand/mud absorb horizontal touchdown speed; ice/crystal preserve glide
+      tangent.multiplyScalar(surfInfo.props.landingDamping);
+      if (surfInfo.props.landingBounce > 0 && radial < -10) {
+        nextRadial = -radial * surfInfo.props.landingBounce;
+      }
     }
     p.x = resolved.x;
     p.y = resolved.y;
     p.z = resolved.z;
     const nextUp = resolved.clone().sub(center).normalize();
     const transport = new Quaternion().setFromUnitVectors(up, nextUp);
-    const nextVelocity = tangent.applyQuaternion(transport).addScaledVector(nextUp, landed ? 0 : radial);
+    const nextVelocity = tangent.applyQuaternion(transport).addScaledVector(nextUp, nextRadial);
     p.vx = nextVelocity.x;
     p.vy = nextVelocity.y;
     p.vz = nextVelocity.z;
-    p.grounded = landed;
+    p.grounded = landed && nextRadial === 0;
     p.travel += resolved.distanceTo(position);
 
     // Smoothly re-enter the authored north-polar cap/collar with 48 m hysteresis
@@ -729,7 +748,19 @@ export class MovementWorld {
     const dx = (Math.cos(i.yaw) * i.side - Math.sin(i.yaw) * i.forward) / len,
       dz = (-Math.sin(i.yaw) * i.side - Math.cos(i.yaw) * i.forward) / len;
     const { speed, shouldJump } = this.stepLocomotionState(p, i);
-    const factor = 1 - Math.exp(-(p.grounded && !p.grapple ? (p.skate ? 3.5 : 10) : 0.75) * DT);
+    const nearLabFloor =
+      Math.abs(p.x - LAB.x) <= 14 &&
+      Math.abs(p.z - LAB.z) <= 14 &&
+      Math.abs(p.y - (LAB.y + 1)) <= 6;
+    const slopeEps = 0.8;
+    const dHx = groundAt(p.x + slopeEps, p.z) - groundAt(p.x - slopeEps, p.z);
+    const dHz = groundAt(p.x, p.z + slopeEps) - groundAt(p.x, p.z - slopeEps);
+    const slopeY = 1 / Math.hypot(dHx / (2 * slopeEps), 1, dHz / (2 * slopeEps));
+    const basinSurf = sampleSurfaceInfo(p, { insideLab: nearLabFloor, slopeY });
+    const grip = p.grounded && !p.grapple
+      ? (p.skate ? basinSurf.props.skateDrag : basinSurf.props.traction)
+      : 0.75;
+    const factor = 1 - Math.exp(-grip * DT);
     const dashForward = p.dashTime > 0 && len === 1 && i.forward === 0 && i.side === 0;
     if (p.grapple && !dashForward) {
       p.vx += dx * 13 * DT;
@@ -803,8 +834,17 @@ export class MovementWorld {
       if (!wasGrounded && impact < -2) {
         p.landing = -impact;
         p.landingId++;
+        p.vx *= basinSurf.props.landingDamping;
+        p.vz *= basinSurf.props.landingDamping;
+        if (basinSurf.props.landingBounce > 0 && impact < -10) {
+          p.vy = -impact * basinSurf.props.landingBounce;
+          p.grounded = false;
+        } else {
+          p.vy = 0;
+        }
+      } else {
+        p.vy = 0;
       }
-      p.vy = 0;
     }
     p.yaw = i.yaw;
     p.pitch = i.pitch;

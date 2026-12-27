@@ -16,7 +16,7 @@ import { alignShipToGround, clean3DEntityText, normalizeModelContainer, updateSh
 import { ShipPropulsionFX } from "./thruster-fx";
 import { cosmicAudio } from "./sound-engine";
 import { loadGltfWithRetry, resolvePilotFlightState, type PilotFlightFlags } from "./asset-loader";
-import { GROVE_TREES, OUTPOST_POSTS } from "../shared/colliders";
+import { OUTPOST_POSTS } from "../shared/colliders";
 import { hash, type Vec } from "../shared/map";
 import type { Player, Snapshot } from "../shared/types";
 import { eyePosition } from "../shared/surface";
@@ -335,56 +335,9 @@ export class AdventureView {
     }
   }
   buildGrove() {
-    const bark = new THREE.MeshStandardMaterial({
-      color: 0x304849,
-      roughness: 0.92,
-    });
-    const foliage = new THREE.MeshStandardMaterial({
-      color: 0x789d94,
-      roughness: 0.78,
-      emissive: 0x284436,
-      emissiveIntensity: 0.18,
-    });
-    const trunks = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.32, 0.86, 12, 14),
-      bark,
-      GROVE_TREES.length,
-    );
-    const crowns = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(1, 2),
-      foliage,
-      GROVE_TREES.length * 3,
-    );
-    const buds = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.15, 10, 8),
-      glow(0xc6ddc3),
-      GROVE_TREES.length * 3,
-    );
-    const obj = new THREE.Object3D();
-    GROVE_TREES.forEach((tree, i) => {
-      const { x, y, z, angle, tilt, scale } = tree;
-      obj.position.set(x, y + 6 * scale, z);
-      obj.rotation.set(0, angle, tilt);
-      obj.scale.setScalar(scale);
-      obj.updateMatrix();
-      trunks.setMatrixAt(i, obj.matrix);
-      for (let j = 0; j < 3; j++) {
-        obj.position.set(
-          x + Math.cos(j * 2.1) * 2.2 * scale,
-          y + (9 + j * 2) * scale,
-          z + Math.sin(j * 2.1) * 2.2 * scale,
-        );
-        obj.scale.set(4 * scale, 1.6 * scale, 4 * scale);
-        obj.updateMatrix();
-        crowns.setMatrixAt(i * 3 + j, obj.matrix);
-        obj.position.y -= 1.7;
-        obj.scale.setScalar(scale);
-        obj.updateMatrix();
-        buds.setMatrixAt(i * 3 + j, obj.matrix);
-      }
-    });
-    trunks.castShadow = crowns.castShadow = true;
-    this.scene.add(trunks, crowns, buds);
+    // Articulated botanical trees are rendered by TreeForestRenderer (EZ-Tree + baked
+    // orthographic impostor atlas + crown volumetric AO) so no cylinder/icosahedron
+    // stand-ins are created here. Keep the authored destination landing ring.
     const pad = new THREE.Mesh(
       new THREE.RingGeometry(11, 11.24, 96),
       glow(0xb8e0c3),

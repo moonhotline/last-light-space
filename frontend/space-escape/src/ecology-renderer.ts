@@ -51,6 +51,7 @@ function hash01(a: number, b: number): number {
 export class EcologyRenderer {
   readonly group = new THREE.Group();
   readonly mounted = new Map<string, MountedScatter>();
+  private readonly habitatMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private mountedPlanetId: string | null = null;
   private mountedSeed = -1;
   private drifters: THREE.Points;
@@ -119,7 +120,7 @@ export class EcologyRenderer {
           float d = length(uv);
           if (d >= 0.999) discard;
           float core = exp(-d * d * 5.2);
-          float halo = pow(max(0.0, 1.0 - d), 2.2) * 0.55;
+          float halo = pow(max(1e-5, 1.0 - d), 2.2) * 0.55;
           gl_FragColor = vec4(vColor * (1.1 + core * 0.8), (core + halo) * vAlpha);
         }
       `,
@@ -136,6 +137,10 @@ export class EcologyRenderer {
       this.group.remove(entry.root);
     }
     this.mounted.clear();
+    for (const mat of this.habitatMaterials.values()) {
+      mat.dispose();
+    }
+    this.habitatMaterials.clear();
     this.mountedPlanetId = null;
   }
 
@@ -195,6 +200,32 @@ export class EcologyRenderer {
         if (entry.hydrated) continue;
         const clone = authoredTemplate.clone(true);
         clone.scale.multiplyScalar(entry.point.scale * 0.72);
+        const habitat = entry.point.microHabitat;
+        if (habitat === "shade_fern" || habitat === "thermal_fungi" || habitat === "dry_scree") {
+          const tintHex =
+            habitat === "shade_fern"
+              ? 0x76c79c
+              : habitat === "thermal_fungi"
+                ? 0xffb36b
+                : 0xa89f94;
+          const emissiveHex = habitat === "thermal_fungi" ? 0x5c2c0e : 0x000000;
+          clone.traverse((node) => {
+            if (node instanceof THREE.Mesh && node.material instanceof THREE.MeshStandardMaterial) {
+              const cacheKey = `${node.material.uuid}:${habitat}`;
+              let mat = this.habitatMaterials.get(cacheKey);
+              if (!mat) {
+                mat = node.material.clone();
+                mat.color.lerp(new THREE.Color(tintHex), 0.35);
+                if (habitat === "thermal_fungi") {
+                  mat.emissive.setHex(emissiveHex);
+                  mat.emissiveIntensity = 0.42;
+                }
+                this.habitatMaterials.set(cacheKey, mat);
+              }
+              node.material = mat;
+            }
+          });
+        }
         entry.root.add(clone);
         entry.hydrated = true;
       }

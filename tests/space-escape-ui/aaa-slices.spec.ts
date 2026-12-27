@@ -114,12 +114,13 @@ test("Slices A-D E2E: Atmosphere Director, Houdini SDF roads/colonies, Opus audi
     };
   });
   await expect
-    .poll(() => page.evaluate(() => (window as any).__lastLight.cdlod.stats().visibleNodes), {
+    .poll(() => page.evaluate(() => (window as any).__lastLight.cdlod.stats().maxLevel), {
       timeout: 15000,
     })
     .toBeGreaterThanOrEqual(4);
   const cdlodStats = await page.evaluate(() => (window as any).__lastLight.cdlod.stats());
   expect(cdlodStats.backend).toBe("cpp-wasm");
+  expect(cdlodStats.visibleNodes).toBeGreaterThanOrEqual(4);
   expect(cdlodStats.maxLevel).toBeGreaterThanOrEqual(4);
 
   // Verify snapshot still works with preserveDrawingBuffer: false
