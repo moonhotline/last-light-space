@@ -119,7 +119,7 @@ export class EcologyRenderer {
           float d = length(uv);
           if (d >= 0.999) discard;
           float core = exp(-d * d * 5.2);
-          float halo = pow(max(0.0, 1.0 - d), 2.2) * 0.55;
+          float halo = pow(max(1.0 - d, 1e-4), 2.2) * 0.55;
           gl_FragColor = vec4(vColor * (1.1 + core * 0.8), (core + halo) * vAlpha);
         }
       `,

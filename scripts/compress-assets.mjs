@@ -74,8 +74,9 @@ function probeImageDimensions(filePath) {
   }
 }
 
-function encodeWebp(inputPath, outputPath, { maxDim, quality }) {
+function encodeWebp(inputPath, outputPath, { maxDim, quality, sharpYuv = false }) {
   const args = ["-quiet", "-m", "6", "-q", String(quality)];
+  if (sharpYuv) args.push("-sharp_yuv");
   const dims = probeImageDimensions(inputPath);
   if (dims && maxDim > 0 && (dims.width > maxDim || dims.height > maxDim)) {
     if (dims.width >= dims.height) {
@@ -98,7 +99,7 @@ function pad4(buf, padByte = 0x00) {
  * Re-encodes embedded JPEG/PNG images inside a GLB to WebP with EXT_texture_webp,
  * preserving EXT_meshopt_compression offsets and non-image bufferViews byte-for-byte.
  */
-function compressGlbEmbeddedImages(glbPath, { maxDim, quality }) {
+function compressGlbEmbeddedImages(glbPath, { maxDim, quality, normalQuality = 92, sharpYuv = false }) {
   const originalBytes = fs.statSync(glbPath).size;
   const raw = fs.readFileSync(glbPath);
   if (raw.length < 20 || raw.subarray(0, 4).toString("ascii") !== "glTF") {
@@ -124,11 +125,18 @@ function compressGlbEmbeddedImages(glbPath, { maxDim, quality }) {
 
   const images = gltf.images || [];
   const bufferViews = gltf.bufferViews || [];
+  const normalImageIndices = new Set();
+  for (const mat of gltf.materials || []) {
+    const texIdx = mat?.normalTexture?.index;
+    const srcIdx = typeof texIdx === "number" ? gltf.textures?.[texIdx]?.source : undefined;
+    if (typeof srcIdx === "number") normalImageIndices.add(srcIdx);
+  }
   const imagesByBv = new Map();
-  for (const img of images) {
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
     if (typeof img.bufferView === "number") {
       const list = imagesByBv.get(img.bufferView) || [];
-      list.push(img);
+      list.push({ img, idx: i });
       imagesByBv.set(img.bufferView, list);
     }
   }
@@ -175,7 +183,7 @@ function compressGlbEmbeddedImages(glbPath, { maxDim, quality }) {
         continue;
       }
 
-      const mime = bvImages[0].mimeType;
+      const mime = bvImages[0].img.mimeType;
       if (mime !== "image/jpeg" && mime !== "image/png") {
         const padded = pad4(slice, 0x00);
         bv.byteOffset = cursor;
@@ -186,17 +194,24 @@ function compressGlbEmbeddedImages(glbPath, { maxDim, quality }) {
       }
 
       const ext = mime === "image/png" ? ".png" : ".jpg";
+      const isNormal = bvImages.some(
+        ({ img, idx }) => normalImageIndices.has(idx) || /normal|_nor_gl|_n\b/i.test(img.name || ""),
+      );
       const inFile = path.join(tmpDir, `img_${bvIdx}${ext}`);
       const outFile = path.join(tmpDir, `img_${bvIdx}.webp`);
       fs.writeFileSync(inFile, slice);
-      encodeWebp(inFile, outFile, { maxDim, quality });
+      encodeWebp(inFile, outFile, {
+        maxDim,
+        quality: isNormal ? normalQuality : quality,
+        sharpYuv: isNormal || sharpYuv,
+      });
       const webpBuf = fs.readFileSync(outFile);
 
       if (webpBuf.length < slice.length) {
         const padded = pad4(webpBuf, 0x00);
         bv.byteOffset = cursor;
         bv.byteLength = webpBuf.length;
-        for (const img of bvImages) {
+        for (const { img } of bvImages) {
           img.mimeType = "image/webp";
         }
         newChunks.push(padded);
@@ -281,21 +296,36 @@ function run() {
     .map((d) => path.join(MODELS_DIR, d.name));
 
   const HERO_PLANET_MODELS = new Set(["earth", "mercury", "solar_system"]);
+  const HERO_ASSET_MODELS = new Set(["hmg-379", "dx5-mobility-rifle", "fighter", "hoverboard"]);
 
   for (const modelDir of modelDirs) {
     const modelName = path.basename(modelDir);
-    const maxDim = HERO_PLANET_MODELS.has(modelName) ? 768 : 512;
+    const isHeroAsset = HERO_ASSET_MODELS.has(modelName);
+    const maxDim = isHeroAsset ? 1024 : HERO_PLANET_MODELS.has(modelName) ? 768 : 512;
     const gltfPath = path.join(modelDir, "scene.gltf");
     const gltf = fs.existsSync(gltfPath) ? JSON.parse(fs.readFileSync(gltfPath, "utf8")) : null;
     const uriMap = new Map();
 
+    const normalUris = new Set();
+    if (gltf && Array.isArray(gltf.materials)) {
+      for (const mat of gltf.materials) {
+        const texIdx = mat?.normalTexture?.index;
+        const srcIdx = typeof texIdx === "number" ? gltf.textures?.[texIdx]?.source : undefined;
+        const uri = typeof srcIdx === "number" ? gltf.images?.[srcIdx]?.uri : undefined;
+        if (typeof uri === "string") normalUris.add(decodeURIComponent(uri).replace(/\.(webp|png|jpe?g)$/i, ""));
+      }
+    }
+
     const texFiles = walkFiles(modelDir).filter((f) => /\.(png|jpe?g)$/i.test(f));
     for (const srcPath of texFiles) {
       const beforeBytes = fs.statSync(srcPath).size;
-      const isNormal = /normal/i.test(path.basename(srcPath));
-      const quality = isNormal ? 66 : 58;
+      const base = path.basename(srcPath);
+      const relNoExt = path.relative(modelDir, srcPath).split(path.sep).join("/").replace(/\.(png|jpe?g)$/i, "");
+      const isNormal = normalUris.has(relNoExt) || /normal|_nor_gl/i.test(base);
+      const quality = isNormal ? (modelName === "hoverboard" ? 86 : isHeroAsset ? 88 : 84) : (isHeroAsset ? 72 : 58);
+      const fileMaxDim = /knob_normal/i.test(base) ? 512 : modelName === "hoverboard" && isNormal ? 768 : maxDim;
       const webpPath = srcPath.replace(/\.(png|jpe?g)$/i, ".webp");
-      encodeWebp(srcPath, webpPath, { maxDim, quality });
+      encodeWebp(srcPath, webpPath, { maxDim: fileMaxDim, quality, sharpYuv: isNormal });
       const afterBytes = fs.statSync(webpPath).size;
 
       const relOld = path.relative(modelDir, srcPath).split(path.sep).join("/");
@@ -348,11 +378,11 @@ function run() {
     }
   }
 
-  // 2. Re-encode embedded JPEG/PNG images inside heavy GLBs to compact WebP
+  // 2. Re-encode embedded JPEG/PNG images inside heavy GLBs to compact WebP (hero avatar & survey camera keep sharp normal gradients)
   const glbTargets = [
-    { file: path.join(ASSETS_DIR, "survey-camera.glb"), maxDim: 384, quality: 62 },
-    { file: path.join(ASSETS_DIR, "explorer-v4.glb"), maxDim: 512, quality: 64 },
-    { file: path.join(ASSETS_DIR, "obelisk.glb"), maxDim: 384, quality: 62 },
+    { file: path.join(ASSETS_DIR, "survey-camera.glb"), maxDim: 512, quality: 68, normalQuality: 86, sharpYuv: true },
+    { file: path.join(ASSETS_DIR, "explorer-v4.glb"), maxDim: 1024, quality: 72, normalQuality: 88, sharpYuv: true },
+    { file: path.join(ASSETS_DIR, "obelisk.glb"), maxDim: 384, quality: 62, normalQuality: 84, sharpYuv: false },
   ];
   for (const t of glbTargets) {
     if (fs.existsSync(t.file)) {
@@ -375,10 +405,17 @@ function run() {
   try {
     for (const jpgPath of standaloneJpgs) {
       const beforeBytes = fs.statSync(jpgPath).size;
+      const base = path.basename(jpgPath);
       const dims = probeImageDimensions(jpgPath);
-      const oversized = dims && (dims.width > 768 || dims.height > 768);
-      if (!oversized && beforeBytes <= 140 * 1024) continue;
-      const outTmp = path.join(tmpJpgDir, path.basename(jpgPath));
+      const isTerrain = /^terrain-/i.test(base) || /^warpgate-normal/i.test(base);
+      const isHomePlanet = /^home-planet-/i.test(base);
+      // Preserve native 1024px terrain & warpgate PBR maps cleanly; keep home-planet crisp at 1024px q7.
+      const maxScale = isTerrain ? 1024 : isHomePlanet ? 1024 : 768;
+      const qv = isTerrain ? "3" : isHomePlanet ? "7" : "10";
+      const oversized = dims && (dims.width > maxScale || dims.height > maxScale);
+      if (isTerrain && !oversized) continue;
+      if (!oversized && beforeBytes <= (isHomePlanet ? 180 * 1024 : 140 * 1024)) continue;
+      const outTmp = path.join(tmpJpgDir, base);
       const args = [
         "-y",
         "-v",
@@ -386,9 +423,9 @@ function run() {
         "-i",
         jpgPath,
         "-vf",
-        "scale='min(768,iw)':'min(768,ih)':force_original_aspect_ratio=decrease",
+        `scale='min(${maxScale},iw)':'min(${maxScale},ih)':force_original_aspect_ratio=decrease`,
         "-q:v",
-        "10",
+        qv,
         outTmp,
       ];
       execFileSync(FFMPEG, args, { stdio: ["ignore", "ignore", "pipe"] });

@@ -58,8 +58,8 @@ float wsNoise2( vec2 p ) {
   return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
 }
 
-float wsTriplanarDetail( vec3 wp, vec3 wn ) {
-  vec3 w = pow( abs( wn ), vec3( 4.0 ) );
+float wsTriplanarDetail( vec3 wp, vec3 wn, float microFade ) {
+  vec3 w = pow( max( abs( wn ), vec3( 1e-4 ) ), vec3( 4.0 ) );
   w /= max( w.x + w.y + w.z, 1e-4 );
   float nx = wsNoise2( wp.yz * 0.28 );
   float ny = wsNoise2( wp.xz * 0.28 );
@@ -69,7 +69,7 @@ float wsTriplanarDetail( vec3 wp, vec3 wn ) {
   float my = wsNoise2( wp.xz * 1.45 - 7.1 );
   float mz = wsNoise2( wp.xy * 1.45 + 4.7 );
   float microN = mx * w.x + my * w.y + mz * w.z;
-  return macroN * 0.62 + microN * 0.38;
+  return mix( macroN, macroN * 0.62 + microN * 0.38, microFade );
 }
 
 vec2 wsRainRipples( vec2 xz, float t ) {
@@ -158,7 +158,10 @@ if ( wsRiftBasalt > 0.01 ) {
   return /* glsl */ `
 #include <color_fragment>
 vec3 wsN = length( vWeatherWorldNormal ) > 1e-4 ? normalize( vWeatherWorldNormal ) : vec3( 0.0, 1.0, 0.0 );
-float wsTriDetail = wsTriplanarDetail( vWeatherWorldPos, wsN );
+// Band-limit high-frequency procedural noise by pixel footprint to prevent distant ridge shimmer
+float wsFootprint = length( fwidth( vWeatherWorldPos ) );
+float wsMicroFade = 1.0 - smoothstep( 0.18, 0.95, wsFootprint );
+float wsTriDetail = wsTriplanarDetail( vWeatherWorldPos, wsN, wsMicroFade );
 
 // 1. Triplanar macro/micro breakup on steep cliffs (prevents UV stretching)
 float wsCliffMask = 1.0 - smoothstep( 0.35, 0.58, wsN.y );
@@ -187,11 +190,19 @@ float wsSnowMask = smoothstep(
 ) * smoothstep( 0.02, 0.16, wsSnowCov );
 ${riftSuppress}
 vec3 wsSnowAlbedo = mix( vec3( 0.80, 0.88, 0.96 ), vec3( 0.94, 0.97, 1.0 ), wsTriDetail );
-float wsSparkleSeed = wsHash21( floor( vWeatherWorldPos.xz * 4.5 + vWeatherWorldPos.y * 2.0 ) );
+// Fine band-limited silky snow crystal sheen (replaces blocky floor()/step() white squares & strobe flicker)
+float wsCamDist = length( cameraPosition - vWeatherWorldPos );
+float wsFineDistFade = ( 1.0 - smoothstep( 8.0, 46.0, wsCamDist ) ) * ( 1.0 - smoothstep( 0.06, 0.32, wsFootprint ) );
 vec3 wsSunNorm = length( uSunDir ) > 1e-4 ? normalize( uSunDir ) : vec3( 0.0, 1.0, 0.0 );
-float wsSunGlint = max( 0.0, dot( wsN, wsSunNorm ) );
-float wsSparkle = step( 0.965, wsSparkleSeed ) * wsSnowMask * ( 0.35 + 0.65 * wsSunGlint ) * ( 1.0 - clamp( uNightFactor, 0.0, 1.0 ) * 0.65 );
-diffuseColor.rgb = mix( diffuseColor.rgb, wsSnowAlbedo + vec3( wsSparkle * 0.28 ), wsSnowMask * 0.92 );
+vec3 wsViewDir = wsCamDist > 1e-4 ? normalize( cameraPosition - vWeatherWorldPos ) : vec3( 0.0, 1.0, 0.0 );
+vec3 wsHalf = length( wsSunNorm + wsViewDir ) > 1e-4 ? normalize( wsSunNorm + wsViewDir ) : wsN;
+float wsSnowSpec = pow( max( dot( wsN, wsHalf ), 1e-4 ), 18.0 );
+float wsSnowGrain = wsNoise2( vWeatherWorldPos.xz * 7.5 + vWeatherWorldPos.y * 3.1 ) * 0.65
+                  + wsNoise2( vWeatherWorldPos.xz * 19.0 - 4.7 ) * 0.35;
+float wsMicroGlint = smoothstep( 0.72, 0.98, wsSnowGrain ) * wsSnowSpec * wsSnowMask * wsFineDistFade
+                   * ( 1.0 - clamp( uNightFactor, 0.0, 1.0 ) * 0.65 );
+float wsSnowBroadSheen = wsSnowSpec * 0.09 * wsSnowMask * ( 1.0 - clamp( uNightFactor, 0.0, 1.0 ) * 0.55 );
+diffuseColor.rgb = mix( diffuseColor.rgb, wsSnowAlbedo + vec3( wsSnowBroadSheen + wsMicroGlint * 0.14 ), wsSnowMask * 0.92 );
 ${riftBasaltTint}
 `;
 }

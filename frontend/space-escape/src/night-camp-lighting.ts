@@ -215,7 +215,7 @@ export class NightCampLightingSystem {
           vec2 uv = ( gl_PointCoord - 0.5 ) * 2.0;
           float d = length( uv );
           if ( d >= 1.0 ) discard;
-          float core = pow( max( 0.0, 1.0 - d ), 2.2 );
+          float core = pow( max( 1.0 - d, 1e-4 ), 2.2 );
           vec3 col = mix( vec3( 1.0, 0.34, 0.05 ), vec3( 1.0, 0.86, 0.46 ), clamp( core * 0.65 + vHeat * 0.55, 0.0, 1.0 ) );
           gl_FragColor = vec4( col, core * vAlpha * 0.92 );
         }

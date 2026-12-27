@@ -145,7 +145,42 @@ let uiAt = 0;
 let toastTimer = 0;
 let lastLore = -1;
 let correction = { x: 0, y: 0, z: 0 };
+let prevShipSnapshot: Snapshot["adventure"]["ship"] | null = null;
 const portalActions: PortalAction[] = [];
+
+const lerpNum = (a: number, b: number, t: number) => a + (b - a) * t;
+const lerpAngle = (a: number, b: number, t: number) =>
+  a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+function interpolateShipState(
+  prev: Snapshot["adventure"]["ship"],
+  curr: Snapshot["adventure"]["ship"],
+  alpha: number,
+): Snapshot["adventure"]["ship"] {
+  if (
+    prev.kind !== curr.kind ||
+    prev.grounded !== curr.grounded ||
+    (prev.warpUntil ?? 0) !== (curr.warpUntil ?? 0) ||
+    Math.hypot(curr.x - prev.x, curr.y - prev.y, curr.z - prev.z) > 600
+  ) {
+    return curr;
+  }
+  const t = Math.max(0, Math.min(1, alpha));
+  return {
+    ...curr,
+    x: lerpNum(prev.x, curr.x, t),
+    y: lerpNum(prev.y, curr.y, t),
+    z: lerpNum(prev.z, curr.z, t),
+    vx: lerpNum(prev.vx, curr.vx, t),
+    vy: lerpNum(prev.vy, curr.vy, t),
+    vz: lerpNum(prev.vz, curr.vz, t),
+    yaw: lerpAngle(prev.yaw, curr.yaw, t),
+    pitch: lerpNum(prev.pitch ?? 0, curr.pitch ?? 0, t),
+    bank: lerpNum(prev.bank, curr.bank, t),
+    throttle: lerpNum(prev.throttle ?? 0, curr.throttle ?? 0, t),
+    boostPulse: lerpNum(prev.boostPulse ?? 0, curr.boostPulse ?? 0, t),
+  };
+}
 
 let SimulationCtor: typeof import("../shared/simulation").Simulation | null = null;
 let MovementWorldCtor: typeof import("../shared/physics").MovementWorld | null = null;
@@ -355,6 +390,7 @@ function releaseSession() {
   pitch = 0;
   accumulator = 0;
   correction = { x: 0, y: 0, z: 0 };
+  prevShipSnapshot = null;
   lastEvent = 0;
   lastLore = -1;
   stunts.reset();
@@ -414,6 +450,7 @@ function receive(next: Snapshot) {
     yaw = me.yaw;
     pending = [];
     correction = { x: 0, y: 0, z: 0 };
+    prevShipSnapshot = null;
   }
   const portaled = !!me && (me.portalTransit ?? 0) > previousTransit;
   if (me && portaled) {
@@ -818,6 +855,9 @@ function step() {
   }
   if (sim) {
     if (panel) return;
+    if (state?.adventure.ship) {
+      prevShipSnapshot = { ...state.adventure.ship };
+    }
     const input = makeInput();
     sim.input(me.id, input);
     sim.tick();
@@ -874,14 +914,24 @@ function frame(now: number) {
   for (const axis of ["x", "y", "z"] as const) {
     correction[axis] *= Math.exp(-dt * 18);
   }
+  const localShipSeated = !!(sim && state && me && me.seat >= 0);
+  const canInterpLocalShip = !!(localShipSeated && prevShipSnapshot && !panel);
+  const renderAlpha = Math.max(0, Math.min(1, accumulator / DT));
+  const interpShip = canInterpLocalShip
+    ? interpolateShipState(prevShipSnapshot!, state!.adventure.ship, renderAlpha)
+    : null;
+  const renderState =
+    state && interpShip
+      ? { ...state, adventure: { ...state.adventure, ship: interpShip } }
+      : state;
   const p = predicted || me;
   const cameraPlayer =
     me && p
       ? {
           ...p,
-          x: p.x + correction.x,
-          y: p.y + correction.y,
-          z: p.z + correction.z,
+          x: interpShip ? interpShip.x : p.x + correction.x,
+          y: interpShip ? interpShip.y : p.y + correction.y,
+          z: interpShip ? interpShip.z : p.z + correction.z,
           yaw,
           pitch,
         }
@@ -909,13 +959,14 @@ function frame(now: number) {
         }
     : undefined;
   view.render(
-    state,
+    renderState,
     state?.phase === "lobby" ? null : cameraPlayer,
     dt,
     now / 1000,
     !panel,
     sim?.physics || prediction,
     pilotFlight,
+    localShipSeated,
   );
   measured++;
   measureSeconds += elapsed;
