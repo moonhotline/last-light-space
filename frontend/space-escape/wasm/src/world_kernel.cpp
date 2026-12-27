@@ -608,6 +608,17 @@ inline double exoplanet_relief_d(
       const double gentleBand = fast_sin_d(ny * 2.6 + nx * 1.4 + s) * 0.012;
       return r * clamp_d(orbSwell * 0.046 + gentleBand, kExoplanetMinReliefFrac, kExoplanetMaxReliefFrac);
     }
+    case 12: {  // salt_plateau: saline lake basins, alkali flats, terraced mesas (matches cosmos-genesis.ts)
+      const double basin = fbm3_d(nx * 1.65 + s, ny * 1.65 - s * 0.45, nz * 1.65 + s * 0.62, 3);
+      const double lakeMask = 1.0 - smoothstep_d(-0.34, -0.08, basin);
+      const double mesaRaw = clamp_d(basin * 0.5 + 0.5, 0.0, 1.0);
+      const double terrace = mesaRaw - fast_sin_d(mesaRaw * kPiD * 10.0) * 0.022;
+      const double highland = fast_pow_d(ridges, 1.55) * 0.048 * smoothstep_d(-0.05, 0.36, basin);
+      const double shoreline = (terrace - 0.32) * 0.042 + highland + fine * 0.004 + microFrac * 0.65;
+      const double lakeFloor = -0.016 - fast_max_d(0.0, -0.34 - basin) * 0.026;
+      const double plateauFrac = shoreline * (1.0 - lakeMask) + lakeFloor * lakeMask;
+      return r * clamp_d(plateauFrac, -0.036, 0.068);
+    }
     default: {
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
       break;

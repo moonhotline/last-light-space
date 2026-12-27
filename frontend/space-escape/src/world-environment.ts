@@ -172,7 +172,10 @@ export function buildBasinEnvironment(): BasinEnvironmentResult {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  enhanceTerrainWeatherShader(mat, weatherSurfaceUniforms, riftUniforms.time);
+  // Exact decoded linear RGB mean of shipped public/assets/textures/terrain-albedo.jpg (origin/main)
+  enhanceTerrainWeatherShader(mat, weatherSurfaceUniforms, riftUniforms.time, {
+    albedoMean: new THREE.Vector3(0.2598, 0.2722, 0.2799),
+  });
   const terrain = new THREE.Mesh(g, mat);
   terrain.receiveShadow = true;
 

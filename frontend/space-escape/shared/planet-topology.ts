@@ -71,6 +71,7 @@ const BIOME_ECOLOGY_NOTES: Record<string, string> = {
   verdant_meadow: "温带植物草甸 · 丰沛地表水系与阶地植被群落",
   cloud_sea: "鎏金翡翠云海 · 嵌套域扭曲卷云层与金缮等高裂隙流光",
   diamond_dust: "流麻矿晶浮层 · 翠金微片与透明树脂外壳折射星光",
+  salt_plateau: "高海拔盐湖砾漠 · 均值归一化岩层、盐碱白边浅湖与测绘风标",
 };
 
 export const POI_SCAN_RADIUS = 16;
