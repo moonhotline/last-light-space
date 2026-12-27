@@ -28,6 +28,10 @@ import {
   buildCloudSeaEyeLandmark,
   buildCloudSeaUpperDeckMaterial,
 } from "./cloud-sea-visuals";
+import {
+  buildSaltPlateauSurveyMarker,
+  buildSaltPlateauWaterMesh,
+} from "./salt-plateau-visuals";
 import { LocalTerrainPatch } from "./local-terrain-patch";
 import {
   SphericalCdlodRenderer,
@@ -649,8 +653,9 @@ export class InterplanetarySystem {
     // which render surface-hugging Fresnel limbs directly on planetary curvature)
     const isCloudSea = body.biome === "cloud_sea";
     const isDiamondDust = body.biome === "diamond_dust";
+    const isSaltPlateau = body.biome === "salt_plateau";
     let rayleighMesh: THREE.Mesh | undefined;
-    if (!isCloudSea && !isDiamondDust) {
+    if (!isCloudSea && !isDiamondDust && !isSaltPlateau) {
       const rayleighGeo = new THREE.SphereGeometry(body.radius * (body.procedural ? 1.095 : 1.018), 72, 48);
       const rayleighMat = body.procedural
         ? buildHorizonLimbMaterial(body.atmosphereColor, 0.8)
@@ -671,7 +676,7 @@ export class InterplanetarySystem {
     const atmoGeo = new THREE.SphereGeometry(body.atmosphereRadius, 72, 48);
     const atmoMat = buildAtmosphereMaterial(
       body.atmosphereColor,
-      id === "kepler" ? 0.35 : isDiamondDust ? 0.24 : isCloudSea ? 0.26 : 0.68,
+      id === "kepler" ? 0.35 : isDiamondDust ? 0.24 : isCloudSea ? 0.26 : isSaltPlateau ? 0.30 : 0.68,
       id !== "kepler",
     );
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
@@ -705,11 +710,16 @@ export class InterplanetarySystem {
 
     const rings = body.hasRings ? buildPlanetaryRings(body) : undefined;
     if (rings) pGroup.add(rings);
+    if (isSaltPlateau) {
+      pGroup.add(buildSaltPlateauWaterMesh(body));
+    }
     for (const landmark of body.landmarks) {
       pGroup.add(
         isCloudSea && landmark.kind === "storm"
           ? buildCloudSeaEyeLandmark(body, landmark)
-          : buildLandmark(body, landmark),
+          : isSaltPlateau
+            ? buildSaltPlateauSurveyMarker(body, landmark)
+            : buildLandmark(body, landmark),
       );
     }
 
@@ -891,6 +901,19 @@ export class InterplanetarySystem {
           }
         }
       }
+      if (entry.body.biome === "salt_plateau") {
+        for (const child of entry.group.children) {
+          if (child.name.endsWith("-saline-lakes") && child instanceof THREE.Mesh && child.material instanceof THREE.ShaderMaterial && child.material.uniforms?.time) {
+            child.material.uniforms.time.value = this.elapsedTime;
+          } else if (child.name.startsWith("landmark-")) {
+            child.traverse((sub) => {
+              if (sub instanceof THREE.Mesh && sub.material instanceof THREE.ShaderMaterial && sub.material.uniforms?.time) {
+                sub.material.uniforms.time.value = this.elapsedTime;
+              }
+            });
+          }
+        }
+      }
       if (entry.portal) entry.portal.material.uniforms.time.value += dt;
       if (entry.portalParticles) entry.portalParticles.rotation.z -= dt * 0.35;
       if (entry.cloudMesh) {
@@ -932,7 +955,9 @@ export class InterplanetarySystem {
                 ? THREE.MathUtils.lerp(0.05, 0.11, rayleighBlend)
                 : entry.body.biome === "cloud_sea"
                   ? THREE.MathUtils.lerp(0.18, 0.28, rayleighBlend)
-                  : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
+                  : entry.body.biome === "salt_plateau"
+                    ? THREE.MathUtils.lerp(0.20, 0.32, rayleighBlend)
+                    : THREE.MathUtils.lerp(0.58, 0.85, rayleighBlend);
         }
       }
     }

@@ -268,6 +268,19 @@ export function exoplanetRelief(
       const gentleBand = Math.sin(ny * 2.6 + nx * 1.4 + s) * 0.012;
       return r * clamp(orbSwell * 0.046 + gentleBand, EXOPLANET_MIN_RELIEF_FRAC, EXOPLANET_MAX_RELIEF_FRAC);
     }
+    case "salt_plateau": {
+      // Recessed glassy saline lake basins (relief < -0.005*R), flat alkali shore flats,
+      // C1 terraced sedimentary plateau mesas, and eroded alpine ridge rim.
+      const basin = fbm3(nx * 1.65 + s, ny * 1.65 - s * 0.45, nz * 1.65 + s * 0.62, 3);
+      const lakeMask = 1 - smoothstep(-0.34, -0.08, basin);
+      const mesaRaw = clamp(basin * 0.5 + 0.5, 0, 1);
+      const terrace = mesaRaw - Math.sin(mesaRaw * Math.PI * 10.0) * 0.022;
+      const highland = Math.pow(ridges, 1.55) * 0.048 * smoothstep(-0.05, 0.36, basin);
+      const shoreline = (terrace - 0.32) * 0.042 + highland + fine * 0.004 + microFrac * 0.65;
+      const lakeFloor = -0.016 - Math.max(0, -0.34 - basin) * 0.026;
+      const plateauFrac = shoreline * (1 - lakeMask) + lakeFloor * lakeMask;
+      return r * clamp(plateauFrac, -0.036, 0.068);
+    }
     default:
       rawFrac = base * 0.025 + ridges * 0.03 + microFrac;
   }

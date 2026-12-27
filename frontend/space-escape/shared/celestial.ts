@@ -265,6 +265,43 @@ export const BASE_SOLAR_SYSTEM: Record<string, CelestialBody> = {
       { id: "jade-swirl-basin", name: "Jade Swirl Basin", kind: "basin", latitude: 18, longitude: -22, size: 84, color: 0x20a888 },
     ],
   },
+  salt_plateau: {
+    id: "salt_plateau",
+    name: "盐湖高原星",
+    subtitle: "SALT PLATEAU / HIGHLAND SALINE BASIN",
+    radius: 500,
+    atmosphereRadius: 710,
+    gravity: 7.4,
+    position: { x: -3400, y: 2300, z: 1400 },
+    color: 0x9b6b43,
+    accentColor: 0xdfcdb2,
+    atmosphereColor: 0x9bd2e8,
+    unlocked: true,
+    landable: true,
+    procedural: true,
+    seed: 9241,
+    biome: "salt_plateau",
+    matterState: "solid",
+    hasClouds: false,
+    rotationSpeed: 0.012,
+    landingSite: {
+      x: -3400,
+      y:
+        2300 +
+        celestialSurfaceRadiusAt(
+          { radius: 500, biome: "salt_plateau", seed: 9241, procedural: true },
+          0,
+          1,
+          0,
+        ) +
+        5,
+      z: 1400,
+    },
+    landmarks: [
+      { id: "saline-survey-pass", name: "Survey Relay Pass", kind: "plateau", latitude: 24, longitude: -126, size: 72, color: 0xd8c3a5 },
+      { id: "alkali-basin-north", name: "Alkali Basin", kind: "basin", latitude: 12, longitude: -120, size: 96, color: 0x2c8a86 },
+    ],
+  },
 };
 
 /** Live solar system catalog: authored core bodies + deterministic seeded procedural exoplanets. */

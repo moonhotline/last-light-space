@@ -204,6 +204,11 @@ function classifySubBiome(
   if (biome === "sulfuric_geyser" && geothermalFlux > 0.35) return "sulfur_caldera";
   if (biome === "cloud_sea") return "glacial_shelf";
   if (biome === "diamond_dust") return "crystalline_spire";
+  if (biome === "salt_plateau") {
+    if (relElev < -0.004) return "salt_basin";
+    if (erosion > 0.45) return "sedimentary_canyon";
+    return "basalt_highlands";
+  }
   if (biome === "arid_canyon" && erosion > 0.5) return "sedimentary_canyon";
   return "basalt_highlands";
 }
@@ -293,11 +298,11 @@ export function evaluatePlanetWeather(
   let auroraIntensity = 0.25;
 
   if (cycle > 0.62) {
-    if (biome === "arid_canyon" || biome === "volcanic") {
+    if (biome === "arid_canyon" || biome === "volcanic" || biome === "salt_plateau") {
       regime = "ion_dust_storm";
-      labelZh = "离子沙尘暴";
-      fogTintHex = 0xb87644;
-      auroraIntensity = 0.18;
+      labelZh = biome === "salt_plateau" ? "高原盐尘阵风" : "离子沙尘暴";
+      fogTintHex = biome === "salt_plateau" ? 0xadb8bc : 0xb87644;
+      auroraIntensity = biome === "salt_plateau" ? 0.12 : 0.18;
     } else if (biome === "sulfuric_geyser") {
       regime = "geothermal_venting";
       labelZh = "地热硫雾喷发";

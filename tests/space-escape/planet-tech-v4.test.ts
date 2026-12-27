@@ -21,6 +21,13 @@ import {
   buildCloudSeaEyeLandmark,
   buildCloudSeaUpperDeckMaterial,
 } from "../../frontend/space-escape/src/cloud-sea-visuals";
+import {
+  SALT_PLATEAU_BIOME_INDEX,
+  SALT_PLATEAU_GROUND_MEAN,
+  SALT_PLATEAU_ROCK_MEAN,
+  buildSaltPlateauSurveyMarker,
+  buildSaltPlateauWaterMesh,
+} from "../../frontend/space-escape/src/salt-plateau-visuals";
 import { InterplanetarySystem } from "../../frontend/space-escape/src/interplanetary";
 import { LocalTerrainPatch } from "../../frontend/space-escape/src/local-terrain-patch";
 import { PlanetPoiRenderer } from "../../frontend/space-escape/src/planet-poi-renderer";
@@ -32,7 +39,7 @@ import { idleInput } from "../../frontend/space-escape/shared/types";
 
 await initPhysics();
 
-test("seeded cosmos covers all 6 matter states and 12 procedural biomes and reshapes on seed switch", () => {
+test("seeded cosmos covers all 6 matter states and 13 procedural biomes and reshapes on seed switch", () => {
   const base = Object.values(BASE_SOLAR_SYSTEM);
   const s2026 = Object.values(generateSeededPlanets(2026, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
   const s4096 = Object.values(generateSeededPlanets(4096, base, DEFAULT_PROCEDURAL_PLANET_COUNT));
@@ -54,12 +61,13 @@ test("seeded cosmos covers all 6 matter states and 12 procedural biomes and resh
   }
 
   const biomes = new Set(s2026.map((b) => b.biome));
-  assert.equal(biomes.size, 12, `expected all 12 procedural biomes, got ${biomes.size}`);
+  assert.equal(biomes.size, 13, `expected all 13 procedural biomes, got ${biomes.size}`);
   assert.ok(biomes.has("verdant_meadow"), "expected dedicated verdant_meadow biome");
   assert.ok(biomes.has("sulfuric_geyser"), "expected Pyro sulfuric_geyser biome");
   assert.ok(biomes.has("cryo_ice"), "expected MicroTech cryo_ice biome");
   assert.ok(biomes.has("cloud_sea"), "expected dedicated cloud_sea planetary cloud sea biome");
   assert.ok(biomes.has("diamond_dust"), "expected dedicated diamond_dust mineral glint biome");
+  assert.ok(biomes.has("salt_plateau"), "expected dedicated salt_plateau saline highland biome");
 
   // Switching seed from 2026 to 4096 reshapes world distribution, biome assignments & harmonic palettes
   const changedPositions = s2026.filter(
@@ -73,7 +81,7 @@ test("seeded cosmos covers all 6 matter states and 12 procedural biomes and resh
 });
 
 test("exoplanetRelief produces bounded ground-scale topography across meadow, Pyro sulfur, and MicroTech glacial biomes", () => {
-  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon", "cloud_sea", "diamond_dust"] as const) {
+  for (const biome of ["verdant_meadow", "sulfuric_geyser", "cryo_ice", "volcanic", "arid_canyon", "cloud_sea", "diamond_dust", "salt_plateau"] as const) {
     const body = { procedural: true, radius: 520, seed: 4096, biome };
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -133,10 +141,11 @@ test("buildProceduralPlanetMaterial wires Triplanar PBR detail, radar scan unifo
   );
   mat.dispose();
 
-  // Verify fixed cloud_sea (biome 10) and diamond_dust (biome 11) hero worlds persist across syncCosmosSeed
+  // Verify fixed cloud_sea (biome 10), diamond_dust (biome 11), and salt_plateau (biome 12) hero worlds persist across syncCosmosSeed
   syncCosmosSeed(4096);
   assert.ok(SOLAR_SYSTEM.cloud_sea, "cloud_sea hero world must persist across syncCosmosSeed");
   assert.ok(SOLAR_SYSTEM.diamond_dust, "diamond_dust hero world must persist across syncCosmosSeed");
+  assert.ok(SOLAR_SYSTEM.salt_plateau, "salt_plateau hero world must persist across syncCosmosSeed");
   syncCosmosSeed(DEFAULT_COSMOS_SEED);
   const ddHero = SOLAR_SYSTEM.diamond_dust;
   assert.ok(ddHero && ddHero.procedural && ddHero.biome === "diamond_dust");
@@ -179,6 +188,56 @@ test("buildProceduralPlanetMaterial wires Triplanar PBR detail, radar scan unifo
   deckMat.dispose();
   eyeMesh.geometry.dispose();
   eyeMat.dispose();
+
+  // Verify fixed salt_plateau hero world exposes biome 12 shader, mean-normalized CC0 textures,
+  // dual-scale rotated breakup, fwidth track AA, saline lake shell, and sci-fi survey ribbon markers
+  const saltHero = SOLAR_SYSTEM.salt_plateau;
+  assert.ok(saltHero && saltHero.procedural && saltHero.biome === "salt_plateau");
+  assert.ok(SALT_PLATEAU_GROUND_MEAN.x > 0 && SALT_PLATEAU_ROCK_MEAN.x > 0);
+  const spMat = buildProceduralPlanetMaterial(saltHero);
+  assert.equal(spMat.uniforms.biome.value, SALT_PLATEAU_BIOME_INDEX);
+  assert.equal(SALT_PLATEAU_BIOME_INDEX, 12);
+  assert.ok(spMat.uniforms.uSaltGroundTex.value instanceof THREE.Texture);
+  assert.ok(spMat.uniforms.uSaltRockTex.value instanceof THREE.Texture);
+  assert.ok(spMat.fragmentShader.includes("SP_M_GROUND"));
+  assert.ok(spMat.fragmentShader.includes("SP_M_ROCK"));
+  assert.ok(spMat.fragmentShader.includes("SP_ROT2"));
+  assert.ok(spMat.fragmentShader.includes("treadFw = fwidth(treadPhase)"));
+  assert.ok(spMat.fragmentShader.includes("spShadeSaltPlateau"));
+  assert.equal(spMat.fragmentShader.includes("pow(abs("), false);
+  smoothstepRegex.lastIndex = 0;
+  let spMatch: RegExpExecArray | null;
+  while ((spMatch = smoothstepRegex.exec(spMat.fragmentShader)) !== null) {
+    assert.ok(Number(spMatch[1]) < Number(spMatch[2]), `salt_plateau has inverted smoothstep(${spMatch[1]}, ${spMatch[2]}, ...)`);
+  }
+  const lakeMesh = buildSaltPlateauWaterMesh(saltHero);
+  const depthAttr = lakeMesh.geometry.getAttribute("aDepth");
+  assert.ok(depthAttr && depthAttr.count > 0);
+  let wetVerts = 0;
+  let dryVerts = 0;
+  for (let i = 0; i < depthAttr.count; i++) {
+    if (depthAttr.getX(i) > 0) wetVerts++;
+    else dryVerts++;
+  }
+  assert.ok(wetVerts > 50, `expected recessed saline lake basins (>50 wet vertices), got ${wetVerts}`);
+  assert.ok(dryVerts > 50, `expected dry highland plateau (>50 dry vertices), got ${dryVerts}`);
+  const markerGroup = buildSaltPlateauSurveyMarker(saltHero, saltHero.landmarks[0]);
+  assert.ok(markerGroup.children.length >= 3, "expected wind-survey ribbon banners on survey marker");
+  const lakeMat = lakeMesh.material as THREE.ShaderMaterial;
+  assert.equal(lakeMat.fragmentShader.includes("pow(abs("), false);
+  smoothstepRegex.lastIndex = 0;
+  while ((spMatch = smoothstepRegex.exec(lakeMat.fragmentShader)) !== null) {
+    assert.ok(Number(spMatch[1]) < Number(spMatch[2]), `saline lake has inverted smoothstep(${spMatch[1]}, ${spMatch[2]}, ...)`);
+  }
+  spMat.dispose();
+  lakeMesh.geometry.dispose();
+  lakeMat.dispose();
+  markerGroup.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      if (child.material instanceof THREE.Material) child.material.dispose();
+    }
+  });
 });
 
 test("LocalTerrainPatch projects onto exact spherical relief, triggers radar scan pulses, and resets cleanly on seed swap", (t) => {

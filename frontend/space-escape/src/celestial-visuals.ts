@@ -9,6 +9,11 @@ import {
   CLOUD_SEA_BIOME_INDEX,
   CLOUD_SEA_GLSL_HELPERS,
 } from "./cloud-sea-visuals";
+import {
+  SALT_PLATEAU_BIOME_INDEX,
+  SALT_PLATEAU_GLSL_HELPERS,
+  getSaltPlateauMaps,
+} from "./salt-plateau-visuals";
 
 const planetTextures = new Map<string, THREE.DataTexture>();
 const planetBumpTextures = new Map<string, THREE.DataTexture>();
@@ -646,10 +651,12 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     verdant_meadow: 9,
     cloud_sea: CLOUD_SEA_BIOME_INDEX,
     diamond_dust: 11,
+    salt_plateau: SALT_PLATEAU_BIOME_INDEX,
   };
   const biomeId = biomeIndexMap[body.biome ?? "oceanic"] ?? 0;
   const landing = body.landingSite;
   const detailMaps = getProceduralDetailMaps();
+  const saltMaps = body.biome === "salt_plateau" ? getSaltPlateauMaps() : null;
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       baseColor: { value: new THREE.Color(body.color) },
@@ -666,6 +673,8 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uAmbientOrigin: { value: new THREE.Vector3(landing.x, landing.y, landing.z) },
       uDetailAlbedo: { value: detailMaps.albedo },
       uDetailNormal: { value: detailMaps.normal },
+      uSaltGroundTex: { value: saltMaps?.ground ?? detailMaps.albedo },
+      uSaltRockTex: { value: saltMaps?.rock ?? detailMaps.albedo },
       uCloudSeaPaletteMix: { value: 0.16 },
     },
     vertexShader: `
@@ -705,6 +714,8 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
       uniform float baseRadius;
       uniform sampler2D uDetailAlbedo;
       uniform sampler2D uDetailNormal;
+      uniform sampler2D uSaltGroundTex;
+      uniform sampler2D uSaltRockTex;
       uniform float uCloudSeaPaletteMix;
       varying vec3 vUnit;
       varying vec3 vNormalWorld;
@@ -972,11 +983,42 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
         return accum;
       }
 
+      ${SALT_PLATEAU_GLSL_HELPERS}
+
       void main() {
         #include <logdepthbuf_fragment>
         vec3 baseN = normalize(vNormalWorld);
         vec3 s = normalize(sunDir);
         vec3 v = normalize(cameraPosition - vWorldPos);
+
+        // Early uniform exit for Salt Plateau (biome 12): mean-normalized CC0 detail, strata, wet shore & tracks
+        if (biome >= 11.5) {
+          float spCamDist = length(cameraPosition - vWorldPos);
+          vec3 spCol = spShadeSaltPlateau(
+            vUnit,
+            vLocalPos,
+            baseN,
+            v,
+            s,
+            vRelief,
+            seed,
+            spCamDist,
+            baseColor,
+            accentColor,
+            atmoColor,
+            uSaltGroundTex,
+            uSaltRockTex
+          );
+          float spManualAge = uTime - uScanTime;
+          if (spManualAge >= 0.0 && spManualAge < 4.5) {
+            float waveR = spManualAge * 58.0;
+            float dScan = length(vWorldPos - uScanOrigin);
+            float band = exp(-abs(dScan - waveR) * 0.14) * (1.0 - smoothstep(2.6, 4.5, spManualAge));
+            spCol += uScanColor * band * 1.4;
+          }
+          gl_FragColor = vec4(clamp(max(spCol, vec3(0.0)), vec3(0.0), vec3(6.0)), 1.0);
+          return;
+        }
 
         // Early uniform exit for Diamond Dust (biome 11): linear HDR straight into EffectComposer
         if (biome >= 10.5) {
@@ -1212,7 +1254,18 @@ export function buildProceduralPlanetMaterial(body: CelestialBody) {
     mat.uniforms.uDetailAlbedo.value = proceduralDetailMaps.albedo;
     mat.uniforms.uDetailNormal.value = proceduralDetailMaps.normal;
   });
-  mat.addEventListener("dispose", unsubscribe);
+  const saltSub =
+    body.biome === "salt_plateau"
+      ? getSaltPlateauMaps(() => {
+          const latest = getSaltPlateauMaps();
+          mat.uniforms.uSaltGroundTex.value = latest.ground;
+          mat.uniforms.uSaltRockTex.value = latest.rock;
+        })
+      : null;
+  mat.addEventListener("dispose", () => {
+    unsubscribe();
+    saltSub?.unsubscribe();
+  });
 
   return mat;
 }

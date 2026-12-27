@@ -562,6 +562,7 @@ const BIOME_CODE_TO_NAME: ReadonlyArray<string> = [
   "sulfuric_geyser",
   "cloud_sea",
   "diamond_dust",
+  "salt_plateau",
 ];
 
 function cubeFaceToUnitSphereTs(

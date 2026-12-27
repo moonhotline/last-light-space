@@ -31,7 +31,12 @@ export function createWeatherSurfaceUniforms(): WeatherSurfaceUniforms {
   };
 }
 
+export interface WeatherSurfaceOptions {
+  albedoMean?: THREE.Vector3;
+}
+
 const FRAGMENT_WEATHER_HELPERS = /* glsl */ `
+const mat2 WS_ROT2 = mat2( 0.80, 0.60, -0.60, 0.80 );
 uniform float uSnowCover;
 uniform float uWetness;
 uniform float uNightFactor;
@@ -59,15 +64,17 @@ float wsNoise2( vec2 p ) {
 }
 
 float wsTriplanarDetail( vec3 wp, vec3 wn ) {
-  vec3 w = pow( abs( wn ), vec3( 4.0 ) );
+  vec3 w = max( abs( wn ), vec3( 1e-4 ) );
+  w = w * w;
+  w = w * w;
   w /= max( w.x + w.y + w.z, 1e-4 );
   float nx = wsNoise2( wp.yz * 0.28 );
   float ny = wsNoise2( wp.xz * 0.28 );
   float nz = wsNoise2( wp.xy * 0.28 );
   float macroN = nx * w.x + ny * w.y + nz * w.z;
-  float mx = wsNoise2( wp.yz * 1.45 + 11.3 );
-  float my = wsNoise2( wp.xz * 1.45 - 7.1 );
-  float mz = wsNoise2( wp.xy * 1.45 + 4.7 );
+  float mx = wsNoise2( WS_ROT2 * wp.yz * 0.92 + 11.3 );
+  float my = wsNoise2( WS_ROT2 * wp.xz * 0.92 - 7.1 );
+  float mz = wsNoise2( WS_ROT2 * wp.xy * 0.92 + 4.7 );
   float microN = mx * w.x + my * w.y + mz * w.z;
   return macroN * 0.62 + microN * 0.38;
 }
@@ -200,7 +207,7 @@ ${riftBasaltTint}
 const ROUGHNESS_FRAGMENT_CHUNK = /* glsl */ `
 #include <roughnessmap_fragment>
 float wsWetRough = mix( roughnessFactor, 0.08, wsPuddleMask );
-wsWetRough = mix( wsWetRough, min( wsWetRough, 0.36 ), wsWet * ( 1.0 - wsPuddleMask ) * 0.65 );
+wsWetRough = mix( wsWetRough, min( wsWetRough, 0.42 ), wsWet * ( 1.0 - wsPuddleMask ) * 0.72 );
 roughnessFactor = mix( wsWetRough, 0.58, wsSnowMask );
 roughnessFactor = mix( roughnessFactor, mix( 0.32, 0.72, wsTriDetail ), wsRiftBasalt * 0.85 );
 // Specular AA (Toksvig-style normal-derivative variance): suppresses far-field shimmer
@@ -263,8 +270,22 @@ if ( vRiftGlow > 0.04 ) {
 }
 `;
 
+const MAP_NORMALIZED_FRAGMENT_CHUNK = /* glsl */ `
+#ifdef USE_MAP
+  vec2 wsRotMapUv = WS_ROT2 * ( vMapUv * 0.57 ) + vec2( 0.37, 0.19 );
+  float wsTileBlend = smoothstep( 0.32, 0.68, wsNoise2( vWeatherWorldPos.xz * 0.045 + 11.3 ) );
+  vec4 wsMapA = texture2D( map, vMapUv );
+  vec4 wsMapB = texture2D( map, wsRotMapUv );
+  vec3 wsNormDetail = mix( wsMapA.rgb, wsMapB.rgb, wsTileBlend ) / max( uAlbedoMean, vec3( 0.02 ) );
+  diffuseColor.rgb *= mix( vec3( 1.0 ), wsNormDetail, 0.78 ) * uAlbedoMean;
+  diffuseColor.a *= mix( wsMapA.a, wsMapB.a, wsTileBlend );
+#endif
+`;
+
 /**
  * Safely attach weather-reactive surface snow, rain wetness/puddles, rain ripples,
+ * dual-scale rotated albedo detail breakup (when `options.albedoMean` is given,
+ * normalizes `tex / uAlbedoMean` then re-applies `* uAlbedoMean` to preserve original mean luminance),
  * and triplanar cliff detail breakup to any `THREE.MeshStandardMaterial`.
  * Preserves geothermal `aRiftGlow` emissive pulsing when `riftTimeUniform` is passed.
  */
@@ -272,10 +293,12 @@ export function enhanceTerrainWeatherShader(
   material: THREE.MeshStandardMaterial,
   uniforms: WeatherSurfaceUniforms,
   riftTimeUniform?: { value: number },
+  options?: WeatherSurfaceOptions,
 ): void {
   const hasRift = Boolean(riftTimeUniform);
+  const hasAlbedoNorm = Boolean(options?.albedoMean);
   material.customProgramCacheKey = () =>
-    hasRift ? "weather-surface-shader-v1-rift" : "weather-surface-shader-v1";
+    `weather-surface-shader-v2${hasRift ? "-rift" : ""}${hasAlbedoNorm ? "-norm" : ""}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSnowCover = uniforms.uSnowCover;
@@ -286,6 +309,9 @@ export function enhanceTerrainWeatherShader(
     shader.uniforms.uSunDir = uniforms.uSunDir;
     if (riftTimeUniform) {
       shader.uniforms.uRiftTime = riftTimeUniform;
+    }
+    if (options?.albedoMean) {
+      shader.uniforms.uAlbedoMean = { value: options.albedoMean.clone() };
     }
 
     const vertexCommonDecl = hasRift
@@ -304,15 +330,23 @@ export function enhanceTerrainWeatherShader(
     }
     shader.vertexShader = vertexShader;
 
+    const meanDecl = hasAlbedoNorm ? "\nuniform vec3 uAlbedoMean;" : "";
     const fragmentCommonDecl = hasRift
-      ? `#include <common>\nuniform float uRiftTime;\nvarying float vRiftGlow;\n${FRAGMENT_WEATHER_HELPERS}`
-      : `#include <common>\n${FRAGMENT_WEATHER_HELPERS}`;
+      ? `#include <common>\nuniform float uRiftTime;${meanDecl}\nvarying float vRiftGlow;\n${FRAGMENT_WEATHER_HELPERS}`
+      : `#include <common>${meanDecl}\n${FRAGMENT_WEATHER_HELPERS}`;
 
     let fragmentShader = shader.fragmentShader
       .replace("#include <common>", fragmentCommonDecl)
       .replace("#include <color_fragment>", buildColorFragmentChunk(hasRift))
       .replace("#include <roughnessmap_fragment>", ROUGHNESS_FRAGMENT_CHUNK)
       .replace("#include <normal_fragment_maps>", NORMAL_RIPPLE_FRAGMENT_CHUNK);
+
+    if (hasAlbedoNorm) {
+      fragmentShader = fragmentShader.replace(
+        "#include <map_fragment>",
+        MAP_NORMALIZED_FRAGMENT_CHUNK,
+      );
+    }
 
     if (hasRift) {
       fragmentShader = fragmentShader.replace(
