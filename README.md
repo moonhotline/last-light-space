@@ -55,3 +55,18 @@ Vercel Git deployments use the repository-root `vercel.json` to build the game a
 `docs/source-snapshot.json` describes the original v0.1.0 import; it is not a checksum manifest for later versions. Baseline verification and screenshots remain under `docs/space-escape/planet-*`; chapter evidence uses `echo-*`.
 
 With the built room server running, `npm run space:record` records the complete chapter and exports an MP4 with FFmpeg. Set `SPACE_WEB_URL` if the built room server uses another origin.
+
+
+## Planet-Core Single-Player Engine (`frontend/planet-core`)
+
+`frontend/planet-core` merges the WebGPU procedural universe, planetary terrain/biomes, lighting/atmosphere, seed/galaxy generation, camera-relative flight, and audio architecture directly into this repository without orbital ports (`station`/`zhenhai`) or upstream non-commercial MP3 music. See [docs/architecture/planet-core-mvp-spec.md](docs/architecture/planet-core-mvp-spec.md) for the merge scope and boundaries.
+
+```sh
+npm run planet:dev    # http://127.0.0.1:8000 (WebGPU desktop Chrome/Edge)
+npm run planet:check  # brand, i18n, music, and radio contract checks
+npm run planet:e2e    # hardware WebGPU orbit -> pull-back -> surface walk -> radio E2E
+```
+
+### Upstream Attribution
+
+`frontend/planet-core` incorporates and modifies substantial portions of **"Deep Space" / Eray114514** (<https://github.com/Eray114514/Deep-Space>), licensed under the MIT License with Additional Attribution Requirement (see [frontend/planet-core/LICENSE](frontend/planet-core/LICENSE) and [frontend/planet-core/THIRD_PARTY_NOTICES.md](frontend/planet-core/THIRD_PARTY_NOTICES.md)). This attribution does not imply that the authors of Deep Space endorse this project.
