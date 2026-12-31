@@ -14,10 +14,22 @@ Merge the reusable single-player planetary engine core from `Eray114514/Deep-Spa
   - Physically calibrated material profiles (`src/pbr-materials.js`: `bareAlloy`, `glass`, `paintedDielectric`, `ceramic`, `naturalRough`) driven by dynamic HalfFloat PMREM cubemap reflection probes (`src/scene-radiance.js`, `assets/halcyon/probe-*.hdr`) for ship hull, canopy glass, ocean, and wet surface reflections.
 - **Camera-relative flight, landing, and streaming architecture**: `src/main.js`, `src/controls.js`, `src/autopilot.js`, `src/transit.js`, `src/frame-work-budget.js`, `src/adaptive-quality.js`, `src/destination-preparation.js`.
 - **Audio architecture and original LAST LIGHT audio**: `src/music.js`, `src/radio.js`, `src/audio/`, 5 original LAST LIGHT `.opus` tracks (~1 MB total) plus 2.8 MB interactive SFX (`assets/audio/sfx/`).
-- **Self-contained Three.js 0.188.0 vendor runtime**: `vendor/three.*.js` plus only the 11 required `vendor/addons/` files (~395 KB), avoiding any conflict with root `three@0.185.1` used by `frontend/space-escape/`.
+- **Own LAST LIGHT Fleet (replaces upstream HALCYON VII)**:
+  - Upstream `assets/halcyon/` (54 MB), `assets/props/halcyon/` (5 MB), and `assets/virtual-geometry/` (1.7 MB) are completely removed.
+  - `frontend/planet-core/src/halcyon/ship/model.js` loads LAST LIGHT's own authored spacecraft directly from `/shared-assets/` (`frontend/space-escape/public/assets/`): **PEREGRINE-07** (`models/fighter/scene.gltf`, default) and **VANGUARD-IX** (`models/intergalactic/scene.gltf`), with LYGIA-calibrated PBR metallic/roughness/normal/emissive maps (`src/last-light/pbr-reflection-boost.js`), synthetic PMREM probes, and twin drive exhaust plumes.
+- **Two-Project Dynamic Bridge (`space-escape` <-> `planet-core`)**:
+  - Shared bridge state (`lastlight.bridge.v1` in `localStorage` + URL handoff) via `frontend/planet-core/src/last-light/project-bridge.js` and `frontend/space-escape/src/project-bridge.ts` synchronizes active fleet ship (`light_fighter` / `intergalactic`) and cosmos seed across both runtimes.
+  - Unified launcher `npm run dev` (`scripts/unified-dev.mjs`) boots both `space-escape` (`:5180`) and `planet-core` (`:8000`) concurrently with in-game jump buttons on both title/pause menus.
+- **18-Library Integration Modules (`frontend/planet-core/src/last-light/`)**:
+  - Active in `planet-core`: Three.js (`0.188.0` WebGPU), native WGSL post-processing (FSR/SMAA/Bloom/Exposure), LYGIA-calibrated PBR Fresnel/reflections (`pbr-reflection-boost.js`), procedural terrains (`src/landform/`), procedural trees/flora (`src/vegetation/`), WGSL ocean/cloud/weather fluid fields (`src/cloud/`, `src/webgpu/`), deterministic WaveFunctionCollapse outpost solver (`wfc-outpost.js`), ZzFX procedural SFX (`zzfx.js`), smooth camera/eased UI transition motion (`ui-motion.js` + `OrbitControls`).
+  - Active in `space-escape`: Three.js (`0.185.1` WebGL), `EffectComposer` post-processing, Rapier (`@dimforge/rapier3d-compat`), GSAP.
+  - Excluded competing engines: Babylon.js, PlayCanvas, LittleJS, Q1K3 (never mix competing engines into Three.js).
+  - Phase 2 optional hooks: Spark (3DGS), 00GameDevs VFX, nipplejs.
 
 ## 3. Explicit Exclusions (What We Do NOT Merge)
 
+- **Zero author spacecraft (`HALCYON VII`)**:
+  - Exclude `assets/halcyon/` (54 MB), `assets/props/halcyon/` (5 MB), and `assets/virtual-geometry/` (1.7 MB); load LAST LIGHT's own `PEREGRINE-07` and `VANGUARD-IX` models directly via `/shared-assets/`.
 - **Zero orbital ports**:
   - Exclude `assets/station/` (246 MB) and `assets/zhenhai/` (257 MB).
   - Disable port registration (`PORTS = []`, `OPENING_SITE = null`, `stationOpening = false`) so the game opens directly in home-planet orbit and transitions via orbital pull-back into free flight and seamless planetary landing.

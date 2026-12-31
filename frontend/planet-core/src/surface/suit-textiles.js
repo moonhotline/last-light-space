@@ -10,7 +10,7 @@ export function suitTextiles() {
   const size = 1024;
   const pixels = new Uint8Array(size * size * 4).fill(128);
   packed = new THREE.DataTexture(pixels, size, size);
-  packed.name = 'HALCYON woven and leather normals';
+  packed.name = 'PEREGRINE suit woven and leather normals';
   packed.wrapS = packed.wrapT = THREE.RepeatWrapping;
   packed.generateMipmaps = true;
   packed.minFilter = THREE.LinearMipmapLinearFilter;
@@ -21,7 +21,7 @@ export function suitTextiles() {
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   for (const [file, channel] of [['linen-weave', 0], ['leather-pad', 2]]) {
-    loadImage('/assets/halcyon/surfacing/' + file + '-normal.jpg', { show: view => view.onFoot }).then(scan => {
+    loadImage('/assets/surfaces/suit/' + file + '-normal.jpg', { show: view => view.onFoot }).then(scan => {
       ctx.drawImage(scan, 0, 0, size, size);
       const { data } = ctx.getImageData(0, 0, size, size);
       for (let i = 0; i < pixels.length; i += 4) {

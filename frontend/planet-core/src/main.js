@@ -51,7 +51,8 @@ import { AdaptiveQualityGovernor, FrameGpuTimer } from './adaptive-quality.js';
 import { landingDescentProgress, SHIP_LANDING_PROFILE,
   SkyDome, Ship, ShipWeapons, SHIP_FOREGROUND_LAYER,
   SHIP_INTERIOR_LAYER } from './effects.js';
-import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
+import { getShipPbrSummary, loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
+import { createLastLightApi } from './last-light/ecosystem-manifest.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
 import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
@@ -13393,6 +13394,7 @@ window.NMS = {
   },
   // The live port object for a site id or alias, or the current one.
   port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
+  lastLight: createLastLightApi(getShipPbrSummary),
   get _internals() {
     return {
       arrival,
@@ -13462,6 +13464,16 @@ if (DEV_SERVER && qs.get('scene') === 'bay-approach') {
   window.NMS.setLocalSunAltitude(0, 26, { azimuthHint: course.along });
   window.NMS.setContinuousAtmosphereAltitude(0, 0, pose);
 }
+
+// Wire LAST LIGHT fleet switcher & cross-project jump controls.
+(() => {
+  const ll = window.NMS.lastLight;
+  const shipBadge = document.getElementById('hero-ship-name');
+  if (shipBadge) shipBadge.textContent = ll.getActiveShip().callsign;
+  document.getElementById('hero-ship-btn')?.addEventListener('click', () => ll.switchShip());
+  document.getElementById('hero-coop-btn')?.addEventListener('click', () => ll.jumpToSpaceEscape());
+  document.getElementById('pause-coop-btn')?.addEventListener('click', () => ll.jumpToSpaceEscape());
+})();
 
 if (DEV_SERVER && qs.get('scene') === 'river-approach' && universe.system.planets[0]?.coastalDrainage) {
   const { riverApproach } = await import('./coastal-approach.js');

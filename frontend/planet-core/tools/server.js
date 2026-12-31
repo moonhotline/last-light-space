@@ -2,10 +2,16 @@
 
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
+import { extname, isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = resolvePath(fileURLToPath(new URL('..', import.meta.url)));
+const SHARED_ASSETS_ROOT = resolvePath(ROOT, '..', 'space-escape', 'public', 'assets');
+
+function isInside(base, target) {
+  const rel = relative(base, target);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
 const DEV_BOOTSTRAP = '<script>window.__NMS_DEV_SERVER__=true;</script>';
 const DEV_PLAYTEST_BOOTSTRAP = '<script>window.__NMS_DEV_SERVER__=true;window.__NMS_DEV_INFINITE_PULSE__=true;</script>';
 
@@ -14,6 +20,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.gltf': 'model/gltf+json',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
@@ -32,36 +39,24 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
-        let p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-        if (p === '/') p = '/index.html';
-        const file = normalize(join(ROOT, p));
-        if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
-        // Never attach pages from an older local Blender export.
-        if (p === '/src/geometry-catalog.js') {
-          const catalog = join(ROOT, 'assets/virtual-geometry/catalog.js');
-          try {
-            const baked = (await stat(catalog)).mtimeMs;
-            const inputs = await Promise.all(['assets/halcyon/halcyon.glb', 'src/ship-collision.js'].map(name => stat(join(ROOT, name))));
-            if (inputs.every(input => input.mtimeMs <= baked)) {
-              res.writeHead(200, { 'content-type': MIME['.js'] });
-              res.end(await readFile(catalog));
-              return;
-            }
-          } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        let p;
+        try {
+          p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+        } catch {
+          res.writeHead(400);
+          res.end('bad request');
+          return;
         }
-        // Serve pre-baked virtual geometry hull indices when present.
-        if (/^\/assets\/virtual-geometry\/[a-f0-9]{8}-[a-f0-9]{48}\.bin$/.test(p)) {
-          try {
-            const data = await readFile(file);
-            res.writeHead(200, { 'content-type': 'application/octet-stream' });
-            res.end(data);
-            return;
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-            res.writeHead(404);
-            res.end('not found');
-            return;
-          }
+        if (p === '/') p = '/index.html';
+        let file;
+        if (p.startsWith('/shared-assets/')) {
+          const rel = p.slice('/shared-assets/'.length).replace(/^\/+/, '');
+          file = resolvePath(SHARED_ASSETS_ROOT, rel);
+          if (!isInside(SHARED_ASSETS_ROOT, file)) { res.writeHead(403); res.end(); return; }
+        } else {
+          const rel = p.replace(/^\/+/, '');
+          file = resolvePath(ROOT, rel);
+          if (!isInside(ROOT, file)) { res.writeHead(403); res.end(); return; }
         }
         // Preserve the portal regression fixtures without shipping an unlock.
         let data = archivedRoutes && p === '/src/portal/navigation.js'

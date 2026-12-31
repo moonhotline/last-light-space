@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node scripts/unified-dev.mjs",
     "space:dev": "vite --config frontend/space-escape/vite.config.ts",
     "space:check": "node scripts/check-architecture.mjs",
     "space:build": "tsc -p frontend/space-escape/tsconfig.json && vite build --config frontend/space-escape/vite.config.ts",

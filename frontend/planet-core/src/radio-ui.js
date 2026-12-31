@@ -168,7 +168,7 @@ export class ShipRadioUI {
       <header class="radio-header">
         <div class="radio-titleblock">
           <div class="radio-eyebrow">
-            <span data-vessel>HALCYON VII // RADIO</span>
+            <span data-vessel>PEREGRINE-07 // RADIO</span>
             <span class="radio-freq-badge" data-channel>CH 01</span>
             <span class="radio-freq-badge" data-freq>101.3 MHz</span>
           </div>
@@ -450,7 +450,7 @@ export class ShipRadioUI {
       const { panel } = this.els, key = inRover ? 'radio.titleRover' : 'radio.title';
       panel.querySelector('#ship-radio-title').dataset.i18n = key;
       applyDom(panel);
-      panel.querySelector('[data-vessel]').textContent = inRover ? 'ARGALI // RADIO' : 'HALCYON VII // RADIO';
+      panel.querySelector('[data-vessel]').textContent = inRover ? 'ARGALI // RADIO' : 'PEREGRINE-07 // RADIO';
     }
     this._syncMiniVisibility(this.radio.getState());
   }

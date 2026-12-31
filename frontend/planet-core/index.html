@@ -80,11 +80,11 @@
   </script>
   <div id="app"></div>
 
-  <div id="brand" aria-label="Halcyon flight computer">
+  <div id="brand" aria-label="PEREGRINE-07 flight computer">
     <span>LL</span><i>//</i><b>07</b><small id="sys-name">LAST LIGHT</small>
   </div>
 
-  <div data-i18n-aria="hud.stageLabel" id="ship-hud-stage" aria-label="HALCYON VII 飞船抬头显示器">
+  <div data-i18n-aria="hud.stageLabel" id="ship-hud-stage" aria-label="PEREGRINE-07 飞船抬头显示器">
     <div id="flight-drive" hidden></div>
     <div id="giant-course" hidden>
       <span></span><i aria-hidden="true"></i><b></b>
@@ -131,7 +131,7 @@
   <section data-i18n-aria="route.label" id="route-choice" class="hidden" role="dialog" aria-modal="true" aria-label="选择星际移动方式">
     <header class="route-choice-header">
       <div class="route-choice-titleblock">
-        <span class="route-choice-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span data-i18n="route.protocol">HALCYON VII · 航线协议</span></span>
+        <span class="route-choice-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span data-i18n="route.protocol">PEREGRINE-07 · 航线协议</span></span>
         <strong id="route-choice-name">—</strong>
       </div>
       <button data-i18n-aria="route.cancelLabel" id="route-cancel-btn" type="button" aria-label="取消当前航线">×</button>
@@ -516,7 +516,7 @@
   <canvas id="arrival-cut" width="1" height="1" aria-hidden="true"></canvas>
   <section data-i18n-aria="title.menuScreenLabel" id="hero-overlay" class="hidden" aria-label="启动余晖">
     <div class="hero-topline" aria-hidden="true">
-      <span data-i18n="title.flightComputer">HALCYON VII · 飞行计算机</span><span data-i18n="title.expedition">远征序列 <b>01</b></span>
+      <span data-i18n="title.flightComputer">PEREGRINE-07 · 飞行计算机</span><span data-i18n="title.expedition">远征序列 <b>01</b></span>
     </div>
     <!-- The splash title card travels here and the menu unfolds under its bar:
          one object from boot to main menu. -->
@@ -531,6 +531,12 @@
           </button>
           <button id="hero-continue-btn" class="hero-menu-item menu-item hidden" type="button" disabled aria-disabled="true">
             <span data-i18n="menu.continue" class="menu-item-label">继续航行</span><small data-i18n="menu.noSave">暂无存档</small>
+          </button>
+          <button id="hero-ship-btn" class="hero-menu-item menu-item" type="button">
+            <span data-i18n="menu.switchShip" class="menu-item-label">切换飞船</span><small id="hero-ship-name">PEREGRINE-07</small>
+          </button>
+          <button id="hero-coop-btn" class="hero-menu-item menu-item" type="button">
+            <span data-i18n="menu.echoBasin" class="menu-item-label">跃迁至回声盆地联机</span><small>CO-OP</small>
           </button>
           <button id="hero-settings-btn" class="hero-menu-item menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false">
             <span data-i18n="menu.settings" class="menu-item-label">设置</span>
@@ -661,7 +667,7 @@
     <div class="pause-panel">
       <header class="pause-header">
         <div class="pause-titleblock">
-          <span class="pause-eyebrow"><i class="brand-stripe" aria-hidden="true"></i>HALCYON VII</span>
+          <span class="pause-eyebrow"><i class="brand-stripe" aria-hidden="true"></i>PEREGRINE-07</span>
           <h2 data-i18n="pause.flight.title" id="pause-title">航行暂停</h2>
         </div>
         <div class="pause-state"><i></i><span data-i18n="pause.flight.state" id="pause-state-label">姿态保持</span><b id="pause-state-code">HOLD</b></div>
@@ -675,6 +681,7 @@
           <button id="pause-photo-btn" class="menu-item" type="button"><span data-i18n="menu.photo" class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
           <button id="pause-album-btn" class="menu-item" type="button"><span data-i18n="menu.album" class="menu-item-label">图库与踏勘册</span></button>
           <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span data-i18n="menu.settings" class="menu-item-label">设置</span></button>
+          <button id="pause-coop-btn" class="menu-item" type="button"><span data-i18n="menu.echoBasin" class="menu-item-label">跃迁至回声盆地联机</span><small>CO-OP</small></button>
           <button id="pause-menu-btn" class="menu-item pause-quit" type="button"><span class="menu-item-label" data-i18n="menu.quit">返回主菜单</span><small></small></button>
         </section>
         <p id="pause-wrist-note" class="pause-wrist-note" data-i18n-nodes="pause.wristNote" hidden><kbd>TAB</kbd> 手环：地图、相机、踏勘册、电台、等待日出日落</p>

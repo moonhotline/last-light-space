@@ -23,6 +23,7 @@ const errors = [];
 const failed404s = [];
 const id3RangeRequests = [];
 const externalAssetRequests = [];
+const halcyonAssetRequests = [];
 
 try {
   const started = await startServer(0);
@@ -40,6 +41,7 @@ try {
   page.on('request', (req) => {
     const url = req.url();
     if (url.includes('dp-assets.eray.top')) externalAssetRequests.push(url);
+    if (url.includes('/assets/halcyon/') || url.includes('/assets/props/halcyon/')) halcyonAssetRequests.push(url);
     const range = req.headers().range || '';
     if (url.includes('/assets/audio/') && range.includes('327679')) {
       id3RangeRequests.push({ url, range });
@@ -62,6 +64,8 @@ try {
   const titleState = await page.evaluate(() => ({
     title: document.title,
     heroSeed: document.querySelector('#hero-seed')?.textContent?.trim(),
+    heroShipLabel: document.querySelector('#hero-ship-name')?.textContent?.trim(),
+    hasCoopJumpBtn: Boolean(document.querySelector('#hero-coop-btn')),
     repoHref: document.querySelector('#hero-overlay .hero-repo')?.getAttribute('href'),
     repoText: document.querySelector('#hero-overlay .hero-repo')?.textContent?.trim(),
     heroPortHidden: document.querySelector('#hero-dossier .hero-port')?.hidden ?? true,
@@ -77,6 +81,8 @@ try {
   assert.equal(titleState.hasHomePort, false, 'homePort must be null');
   assert.equal(titleState.heroPortHidden, true, 'orbital port badge must stay hidden');
   assert.equal(titleState.heroSeed, 'LAST LIGHT', 'title universe badge must read LAST LIGHT');
+  assert.equal(titleState.heroShipLabel, 'PEREGRINE-07', 'active ship must be LAST LIGHT PEREGRINE-07');
+  assert.equal(titleState.hasCoopJumpBtn, true, 'dynamic cross-project jump button must be present');
   assert.equal(titleState.repoHref, 'https://github.com/Eray114514/Deep-Space', 'upstream attribution link required');
   assert.ok(titleState.repoText?.includes('Deep Space'), 'visible Deep Space attribution required');
 
@@ -161,12 +167,38 @@ try {
   assert.equal(walkState.reflections.hasSpaceEnv, true, 'space PMREM reflection environment must be active');
   assert.equal(walkState.reflections.hasOutdoorEnv, true, 'outdoor PMREM reflection environment must be active');
 
-  // 5. Zero errors, zero 404s, and zero external upstream CDN requests across entire session
+  // 5. Verify LAST LIGHT own-ship PBR, WFC outpost solver, ZzFX audio, and cross-project bridge
+  const integrationState = await page.evaluate(() => {
+    const ll = window.NMS?.lastLight;
+    const shipPbr = ll?.getShipPbrSummary?.();
+    const outpostA = ll?.getWfcOutpost?.('LAST-LIGHT-TEST');
+    const outpostB = ll?.getWfcOutpost?.('LAST-LIGHT-TEST');
+    return {
+      shipPbr,
+      wfcDeterministic: JSON.stringify(outpostA?.cells) === JSON.stringify(outpostB?.cells),
+      wfcValid: Boolean(outpostA?.valid && outpostA?.cells?.length === 25),
+      wfcCounts: outpostA?.counts,
+      zzfxSamples: ll?.testZzfxBuffer?.() ?? 0,
+      bridgeState: ll?.getBridgeState?.(),
+    };
+  });
+
+  assert.equal(integrationState.shipPbr?.callsign, 'PEREGRINE-07', 'ship must be PEREGRINE-07');
+  assert.equal(integrationState.shipPbr?.assetUrl, '/shared-assets/models/fighter/scene.gltf', 'ship must load from shared space-escape assets');
+  assert.ok(integrationState.shipPbr?.mapsWithAlbedo > 0, 'PEREGRINE-07 must retain PBR albedo maps');
+  assert.ok(integrationState.shipPbr?.mapsWithNormal > 0, 'PEREGRINE-07 must retain PBR normal maps');
+  assert.ok(integrationState.shipPbr?.mapsWithMR > 0, 'PEREGRINE-07 must retain PBR metallicRoughness maps');
+  assert.equal(integrationState.wfcValid, true, 'WFC outpost generator must produce a valid 5x5 grid');
+  assert.equal(integrationState.wfcDeterministic, true, 'WFC outpost generator must be seed-deterministic');
+  assert.ok(integrationState.zzfxSamples > 1000, 'ZzFX procedural SFX synthesizer must generate valid PCM samples');
+
+  // 6. Zero errors, zero 404s, zero author Halcyon requests, and zero external upstream CDN requests
+  assert.deepEqual(halcyonAssetRequests, [], `author Halcyon ship assets must never be requested: ${halcyonAssetRequests.join(', ')}`);
   assert.deepEqual(externalAssetRequests, [], `unexpected external CDN requests: ${externalAssetRequests.join(', ')}`);
   assert.deepEqual(failed404s, [], `unexpected 404 responses: ${failed404s.join(', ')}`);
   assert.deepEqual(errors, [], `unexpected page/console errors: ${errors.join(' | ')}`);
 
-  const report = { titleState, flightState, walkState, radioState, externalAssetRequests, failed404s, errors };
+  const report = { titleState, flightState, walkState, radioState, integrationState, halcyonAssetRequests, externalAssetRequests, failed404s, errors };
   await writeFile(join(OUT_DIR, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   console.log('PASS: planet-core WebGPU orbit-to-surface E2E');
   console.log(JSON.stringify(report, null, 2));

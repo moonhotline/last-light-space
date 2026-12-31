@@ -12,7 +12,11 @@ not imply endorsement by the authors or contributors of Deep Space.
 This module merges the procedural universe, planetary terrain/biomes, lighting,
 WebGPU/WGSL shaders, camera-relative flight/surface controls, and audio engine
 from upstream while excluding orbital port assets and code (`assets/station/`,
-`assets/zhenhai/`, and port builders) as well as upstream non-commercial music.
+`assets/zhenhai/`, and port builders), upstream HALCYON VII spacecraft assets
+(`assets/halcyon/`, `assets/props/halcyon/`), and upstream non-commercial music.
+Spacecraft models are loaded dynamically from `frontend/space-escape/public/assets/models/`
+(see `frontend/space-escape/public/assets/ATTRIBUTION.md`). Procedural UI/warp
+micro-SFX uses ZzFX (MIT License, Frank Force / KilledByAPixel).
 
 ## Soundtrack & Ship Radio
 
