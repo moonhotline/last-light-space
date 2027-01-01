@@ -3,6 +3,7 @@
 // explicit without forking the procedural algorithms.
 
 import { ACTIVE_SCALE, projectSystemScale } from './universe-scale.js';
+import { LAST_LIGHT_SYSTEM } from './last-light/planets-catalog.js';
 
 export const ACTIVE_GALAXY_ID = 'milky-way';
 
@@ -32,73 +33,13 @@ export const WORLD_CONFIG = Object.freeze({
         positionCells: Object.freeze([0, 0, 0]),
       }),
       bodyTuning: Object.freeze({
-        // [2026-11-12] The home world is authored at 1,200 km. The earlier
-        // 6,000 km body was reported by the player as taking far too long to
-        // reach and multiplied every range the renderer has to cover; the
-        // released build used 286 km. 1,200 km sits between the two. The
-        // gameplay envelopes below keep their old proportions of R (atmosphere
-        // ≈ 10.5%, cloudLayer ≈ 3.8–7%). They are not render geometry: the lite
-        // cloud pass owns its own shell (see src/cloud/lite-cloud-pass.js).
+        // Full-scale LAST LIGHT home system generated from celestial.ts via
+        // scripts/generate-last-light-catalog.py (180 km - 5,400 km WebGPU worlds).
         '0,0,0': Object.freeze({
-          'planet-0': Object.freeze({
-            alpineSurvey: true,
-            estuarySite: Object.freeze({
-              direction: Object.freeze([-0.289610982091806, -0.15724754005537944, 0.9441391265053849]),
-              landward: Object.freeze([-0.9340368342676872, -0.16900839046615412, -0.31466070009334984]),
-            }),
-            radiusMeters: 1200000,
-            atmosphereHeightMeters: 126000,
-            cloudCoverage: HOME_CLOUD_COVERAGE,
-            weatherStyle: 'temperate-synoptic',
-            cloudLayer: Object.freeze({
-              minAltitudeMeters: 46000,
-              maxAltitudeMeters: 84000,
-            }),
-            clouds: Object.freeze({
-              coverage: HOME_CLOUD_COVERAGE,
-              probability: 0.9,
-              condensates: Object.freeze(['H₂O液滴', 'H₂O冰晶']),
-              regime: '多层温带锋面与对流云系',
-            }),
-          }),
-          // Preserve the authored moon's 3.6-parent-radius spacing after the
-          // larger planetary curation. StarSystem scales its period with r^1.5.
-          'planet-0-moon-0': Object.freeze({
-            orbitRadiusMeters: 4320000,
-            // Dragon trees in its meadows: the strange world nearest home shows the strangest tree
-            // (src/vegetation/strange-woods.js).
-            trees: Object.freeze(['dragon', 'chalice']),
-          }),
-          // The original prompt explicitly calls for a water-dominated world
-          // with violent open seas, shallow shelves and only scattered land.
-          // Keep it in the home system so the category is immediately visible
-          // in the deterministic system preview and can be visited without
-          // searching the catalogue.
-          'planet-1': Object.freeze({
-            type: 'ocean',
-            radiusMeters: 560000,
-            seaLevelOffset: 210,
-            cloudCoverage: 0.72,
-            oceanProfile: 'pelagic-storm',
-            seaWater: 'temperate-blue',
-            bathymetryScale: 0.24,
-            atmosphere: Object.freeze({
-              composition: Object.freeze(['N₂', 'O₂', 'H₂O']),
-              // (more air than this and its seas and clouds lie under blue milk)
-              pressureBar: 0.8,
-              greenhouseK: 48,
-              state: '稳定湿润温室层',
-            }),
-            clouds: Object.freeze({
-              coverage: 0.72,
-              probability: 0.94,
-              condensates: Object.freeze(['H₂O液滴', 'H₂O冰晶']),
-              regime: '广域风暴云系',
-            }),
-          }),
-          // Its moon is the one airless world near home: a black sky by day, and
-          // shadows with nothing in them but what the lit ground gives back.
+          ...LAST_LIGHT_SYSTEM.bodies,
+          // Keep the airless moon of planet-1 as an airless cratered companion.
           'planet-1-moon-0': Object.freeze({
+            properName: '月卫 · 静海',
             atmosphere: Object.freeze({
               composition: Object.freeze(['He', 'Ne', 'Ar']),
               pressureBar: 3e-15,
@@ -161,6 +102,11 @@ export function applySystemBodyTuning(spec, resolveTuning, scale = ACTIVE_SCALE)
     const tuning = resolveTuning(body.bodyId) || null;
     if (!tuning) return body;
     const tuned = { ...body, orbit: body.orbit ? { ...body.orbit } : body.orbit };
+    if (typeof tuning.properName === 'string') {
+      tuned.properName = tuning.properName;
+      tuned.name = tuning.properName;
+    }
+    if (typeof tuning.latinName === 'string') tuned.latinName = tuning.latinName;
     if (typeof tuning.type === 'string') tuned.type = tuning.type;
     if (Number.isFinite(tuning.radiusMeters)) tuned.radius = Math.max(1000, tuning.radiusMeters);
     if (typeof tuning.oceanProfile === 'string') tuned.oceanProfile = tuning.oceanProfile;
@@ -168,6 +114,7 @@ export function applySystemBodyTuning(spec, resolveTuning, scale = ACTIVE_SCALE)
     if (typeof tuning.oceanClass === 'string') tuned.oceanClass = tuning.oceanClass;
     if (tuning.atmosphere) tuned.atmosphere = { ...tuning.atmosphere };
     if (tuning.clouds) tuned.clouds = { ...tuning.clouds };
+    if (tuning.ringSystem) tuned.ringSystem = { ...tuning.ringSystem };
     if (tuned.orbit && Number.isFinite(tuning.orbitRadiusMeters)) {
       const previousRadius = Math.max(1, tuned.orbit.renderRadius || tuning.orbitRadiusMeters);
       tuned.orbit.renderRadius = Math.max(1000, tuning.orbitRadiusMeters);
@@ -177,8 +124,17 @@ export function applySystemBodyTuning(spec, resolveTuning, scale = ACTIVE_SCALE)
     }
     return tuned;
   };
+  const isHome = spec.id === '0,0,0' || spec.systemId === '0,0,0' || spec.latinName === 'Faraday';
+  const renamed = isHome
+    ? {
+        ...spec,
+        properName: '余晖',
+        latinName: 'Last Light',
+        name: LAST_LIGHT_SYSTEM.systemName,
+      }
+    : spec;
   return projectSystemScale({
-    ...spec,
+    ...renamed,
     bodies: (spec.bodies || []).map(tuneBody),
     compactObjects: (spec.compactObjects || []).map(tuneBody),
   }, scale);

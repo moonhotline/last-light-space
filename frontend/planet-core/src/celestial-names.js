@@ -10,9 +10,9 @@ const list = (text) => text.trim().split(/\s*,\s*/).map((entry) => {
 
 // Known by heart to whoever starts from home: these names never change.
 export const HOME_NAMES = {
-  system: ['法拉第', 'Faraday'],
-  bodies: list('瑞亚 Rhea, 居里 Curie, 伏打 Volta, 开尔文 Kelvin, 安培 Ampere, 奈里德 Nereid, 富兰克林 Franklin'),
-  moons: list('萨莫斯 Samos, 威德尔 Weddell, 焦耳 Joule'),
+  system: ['余晖', 'Last Light'],
+  bodies: list('开普勒-07 Kepler-07, 绿意新星 Emerald Nova, 盐原星 Salt Plateau, 霜晶星 Diamond Dust, 火星 Mars, 金星 Venus, 土星 Saturn'),
+  moons: list('水星 Mercury, 静海 Tranquility, 焦耳 Joule'),
 };
 
 // Star systems.

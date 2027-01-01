@@ -59,13 +59,14 @@ With the built room server running, `npm run space:record` records the complete 
 
 ## Unified Two-Project Dynamic Stack (`space-escape` + `planet-core`)
 
-`frontend/planet-core` merges the WebGPU procedural universe, planetary terrain/biomes, local 1K KTX2 PBR textures, PMREM reflections, lighting/atmosphere, seed/galaxy generation, camera-relative flight, WFC outpost solver, ZzFX procedural audio, and audio engine directly into this repository — without orbital ports (`station`/`zhenhai`), without upstream `HALCYON VII` ship assets (replaced by LAST LIGHT's shared `PEREGRINE-07` / `VANGUARD-IX` fleet via `/shared-assets/`), and without upstream non-commercial MP3 music. Both projects dynamically bridge ship selection and cosmos seed across in-game jump controls. See [docs/architecture/planet-core-mvp-spec.md](docs/architecture/planet-core-mvp-spec.md).
+`frontend/planet-core` merges the WebGPU procedural universe, planetary terrain/biomes, local 1K KTX2 PBR textures, PMREM reflections, lighting/atmosphere, seed/galaxy generation, camera-relative flight, WFC outpost solver, ZzFX procedural audio, and audio engine directly into this repository — without orbital ports (`station`/`zhenhai`), without upstream `HALCYON VII` ship assets (replaced by LAST LIGHT's shared `PEREGRINE-07` / `VANGUARD-IX` fleet via `/shared-assets/`), without upstream title UI, wrist hologram map, or rover (`assets/rover/`), and without upstream non-commercial MP3 music. It features an original GSAP-animated Swiss-editorial UI (`src/last-light/last-light-ui.js`) and full-scale WebGPU versions of the LAST LIGHT planets (`余晖星系`: Ringed `开普勒-07`, `水星 · 卡洛里斯`, `绿意新星`, `盐原星`, `霜晶星`, `火星`, `金星`, and Ringed `土星`) generated from `frontend/space-escape/shared/celestial.ts` via `scripts/generate-last-light-catalog.py`. Both projects dynamically bridge ship selection and cosmos seed across in-game jump controls. See [docs/architecture/planet-core-mvp-spec.md](docs/architecture/planet-core-mvp-spec.md).
 
 ```sh
 npm run dev           # launch BOTH space-escape (:5180) and planet-core (:8000) dynamically linked
 npm run planet:dev    # http://127.0.0.1:8000 (WebGPU desktop Chrome/Edge)
-npm run planet:check  # brand, i18n, music, and radio contract checks
-npm run planet:e2e    # hardware WebGPU PEREGRINE-07 PBR + orbit -> radio -> surface E2E
+npm run planet:check  # Python catalog, brand, i18n, music, and radio contract checks
+npm run planet:e2e    # hardware WebGPU GSAP UI + Ringed Kepler-07 + PEREGRINE-07 PBR + surface E2E
+npm run verify:all    # full polyglot check + 253 regression tests + WebGPU E2E
 ```
 
 ### Upstream Attribution

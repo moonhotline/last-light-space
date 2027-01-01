@@ -53,6 +53,7 @@ import { landingDescentProgress, SHIP_LANDING_PROFILE,
   SHIP_INTERIOR_LAYER } from './effects.js';
 import { getShipPbrSummary, loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { createLastLightApi } from './last-light/ecosystem-manifest.js';
+import { LastLightUi } from './last-light/last-light-ui.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
 import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
@@ -2668,7 +2669,8 @@ renderer.domElement.addEventListener('pointerdown', () => {
   }
 });
 
-if (qs.get('rover') !== '0') {
+// Rover & hoverboard disabled in LAST LIGHT (assets/rover removed).
+if (false && qs.get('rover') !== '0') {
   motorPool = new MotorPool({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees,
     grass: surfaceInteraction, tracks: groundTracks,
@@ -2698,14 +2700,10 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && !e.repeat) clearPendingRoute();
     return;
   }
-  if (e.code === 'KeyM' || e.code === 'Tab') {
+  if (e.code === 'KeyM') {
     e.preventDefault();
     if (departure) return;
     if (starMap?.isOpen) closeStarMap();
-    else if (!paused && state === 'walk' && !outings.aboard) {
-      // on foot the map is on the wrist; with no hand free for it, M still opens the chart
-      if (!e.repeat && !wristMap.key(null, e) && e.code === 'KeyM') openStarMap();
-    }
     else if (!paused && !['warp', 'landing', 'takeoff', 'skydive'].includes(state)) openStarMap();
     return;
   }
@@ -2718,7 +2716,6 @@ window.addEventListener('keydown', (e) => {
     radioUI.handleKey(e);
     return;
   }
-  if (!e.repeat && e.code === 'KeyN' && state === 'walk' && !paused && !outings.aboard && !photoMode.active && !radioUI.isOpen && wristMap.key('radio')) return;
   if (!e.repeat && e.code === 'KeyN' && !pendingRoute && !photoMode.active && canUseRadio()) {
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
     if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
@@ -2954,6 +2951,57 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   lowPowerGpu: LOW_POWER_GPU,
   recommendedQuality: RECOMMENDED_QUALITY,
 });
+const lastLightUi = new LastLightUi({
+  onLaunch: async (targetSpec) => {
+    unlockAudio();
+    audio.setPaused(false);
+    music.setPaused(false);
+    ui.hideHero();
+    const lockAttempt = requestGameplayPointerLock();
+    window.dispatchEvent(new CustomEvent('game-user-start'));
+    const bodyId = targetSpec?.bodyId || 'planet-0';
+    if (bodyId !== 'planet-0') {
+      while (universe.system && !universe.system.built) universe.system.buildNext();
+      const idx = universe.system?.planets?.findIndex((p) => p.bodyId === bodyId) ?? -1;
+      if (idx >= 0) {
+        const planet = universe.system.planets[idx];
+        const ringOuter = planet?.spec?.ringSystem?.outerRadiusRatio || (planet?.ring ? 2.42 : 0);
+        const safeAlt = planet?.isGasGiant
+          ? Math.max(2.6, ringOuter + 0.45 - 1)
+          : ringOuter > 0
+            ? Math.max(0.72, ringOuter + 0.35 - 1)
+            : 0.72;
+        ship.introOffset?.set(0, 0, 0);
+        ui.revealChrome();
+        window.NMS.teleport(idx, safeAlt);
+        spaceCtl.enabled = state === 'space';
+        await lockAttempt;
+        return;
+      }
+    }
+    startHeroPullBack(() => {
+      spaceCtl.enabled = state === 'space';
+      ui.revealChrome();
+    });
+    await lockAttempt;
+  },
+  onSwitchShip: () => window.NMS?.lastLight?.switchShip?.(),
+  onJumpCoop: () => window.NMS?.lastLight?.jumpToSpaceEscape?.(),
+  onOpenSettings: () => ui.showGraphicsSettings(true),
+  getActiveShip: () => window.NMS?.lastLight?.getActiveShip?.(),
+  getLiveRadii: () => {
+    const sys = universe?.system;
+    if (!sys) return {};
+    const out = {};
+    for (const b of sys.spec?.bodies || []) {
+      if (b?.bodyId && Number.isFinite(b.radius)) out[b.bodyId] = b.radius;
+    }
+    for (const p of sys.planets || []) {
+      if (p?.bodyId && Number.isFinite(p.R)) out[p.bodyId] = p.R;
+    }
+    return out;
+  },
+});
 // The maps of worlds and the marks on them: one set, for the star map and for the wrist.
 const worldCharts = new Charts(new ChartCard(() => renderer.backend?.device ?? null)), worldPlaces = new Places();
 starMap = new StarMap({
@@ -3041,7 +3089,7 @@ function canUseRadio() {
   return loadingCleared
     && !document.body.classList.contains('hero-active')
     && !arrival && !fleet.isOpen && !starMap?.isOpen && !photoMode.active
-    && (isShipRadioState(state) || atRoverWheel() || state === 'walk' && wristMap.suitRadio);
+    && (isShipRadioState(state) || state === 'walk');
 }
 let radioEscHeld = false;
 const radioUI = new ShipRadioUI({
@@ -3918,12 +3966,11 @@ function describePause() {
   const system = universe.system?.name, place = departure ? berthed : body?.name;
   say(pauseStatus, () => [system, place].map(part => localName(words(part))).filter(Boolean).join('  ·  '));
   // Ephemeris skips need a world under the ship, not a station berth.
-  // On foot all but the game's own business is on the wrist.
+  // Wrist map is disabled in LAST LIGHT; keep map/album/radio/photo accessible on foot.
   const onFoot = state === 'walk' && !outings.aboard, timeSection = document.querySelector('.pause-time');
   timeSection.hidden = Boolean(departure) || onFoot;
-  for (const id of ['pause-map-btn', 'pause-album-btn']) document.getElementById(id).classList.toggle('hidden', onFoot);
-  if (onFoot) for (const button of [radioButton, photoButton]) button?.classList.add('hidden');
-  document.getElementById('pause-wrist-note').hidden = !onFoot;
+  for (const id of ['pause-map-btn', 'pause-album-btn']) document.getElementById(id).classList.remove('hidden');
+  document.getElementById('pause-wrist-note').hidden = true;
   for (const button of timeSection.querySelectorAll('button')) button.disabled = timeSection.hidden;
   armQuit(false);
 }
@@ -7006,21 +7053,18 @@ function updateWalkHud(dt) {
       weather: skyHere(planet) });
   }
 
-  const wrist = wristMap.map.wanted || wristMap.map.active || !!fieldCamera?.active;      // (either has the picture to itself)
+  const wrist = !!fieldCamera?.active;
   const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight;
   // Back beside it, or it beside the walker: the way in is worth a word again.
   if (recallInFlight || shipFar > BOARD_DISTANCE) shipLeft = true;
   const callShip = { key: 'T', say: t('walk.callShip'), far: parked ? shipFar : 0 };
-  const rover = riding ? null : motorPool?.calling;
   if (surfaceWeapons.armed) walkHud.calls.use('gun');
-  if (wristMap.map.wanted) walkHud.calls.use('wrist');
   const calls = cab || wrist ? {} : {
-    wrist: aboard || walkCtl.swimming ? null : { key: 'Tab', say: t('wrist.open') },
+    wrist: null,
     ship: recallInFlight ? { say: t('walk.shipComing'), coming: true }
       : shipFar > BOARD_DISTANCE ? callShip : shipLeft && !aboard && !riding ? { say: t('walk.boardRamp') } : null,
-    rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
-      : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
-    lift: boardRun?.lift(t) ?? null,
+    rover: null,
+    lift: null,
     // (offered once it is dark, and there while it burns)
     lamp: walkCtl.swimming || riding && !boardRun?.aboard || !lampOn() && envDay > .16 ? null : { key: 'L', say: t(lampOn() ? 'walk.lampOff' : 'walk.lampOn') },
     gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
@@ -7033,13 +7077,6 @@ function updateWalkHud(dt) {
     shipMark.distance = shipFar;
     shipMark.act = `[T] ${t('walk.callShip')}`;
     marks.ship = seenFromLens(shipMark, 7);
-  }
-  const roverSpot = motorPool?.aboard ? null : motorPool?.spot(planet), roverFar = roverSpot?.distanceTo(walkCtl.posLocal) ?? 0;
-  if (roverFar > 14) {
-    planet.localPositionToWorld(roverSpot, roverMark.eye);
-    roverMark.distance = roverFar;
-    roverMark.act = rover === 'bring' ? `[Y] ${t('walk.bringRover')}` : '';
-    marks.rover = seenFromLens(roverMark, 3.2);
   }
   const bound = wristMap.bound(planet, nav.pos);
   if (bound) {
@@ -7197,7 +7234,7 @@ fieldCamera = new FieldCamera({
   settled: () => photoReady(),        // (the ground has all it asked for; it does not move while nothing does)
   freeLens: () => enterPhotoMode(),
   gun: (index) => (index < 0 ? surfaceWeapons.toggleHolster() : surfaceWeapons.take(index)),
-  key: (code) => { if (!wristMap.key(code === 'KeyN' ? 'radio' : null) && code === 'KeyM') openStarMap(); },
+  key: (code) => { if (code === 'KeyM') openStarMap(); },
   holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
   told: () => surveyor.g.told(),
   share: (fov) => shareScenery(false, fov),
@@ -7206,12 +7243,10 @@ fieldCamera = new FieldCamera({
   cue: (kind) => audio.playUi?.(kind === 'shutter' ? 'shutter' : kind === 'hover' ? 'ui_hover' : 'ui_click'),
 }, { canvas: renderer.domElement, surveyor });
 
-function updateWrist(dt) {
+function updateWrist(_dt) {
   camera.updateMatrixWorld();
-  wristMap.update(dt);
-  const up = wristMap.map.wanted || wristMap.map.active;
-  document.body.classList.toggle('wrist-up', up);
-  if (nodePipeline.post) nodePipeline.post.hologram = wristMap.map.active && !photoMode.active ? wristMap.map.scene : null;
+  document.body.classList.remove('wrist-up');
+  if (nodePipeline.post) nodePipeline.post.hologram = null;
 }
 
 function finishRiftCrossing() {
@@ -10783,7 +10818,7 @@ function updateFrame(rafTs) {
     );
 
     radio.setHeroActive(heroActive);
-    radio.setInShip((isShipRadioState(state) && !arrival) || (state === 'walk' && (Boolean(motorPool?.aboard) || wristMap.suitRadio)));
+    radio.setInShip((isShipRadioState(state) && !arrival) || state === 'walk');
     radioUI.setPlace(atRoverWheel(), atRoverWheel() && motorPool.ride.view === 'cab');
     radioUI.setAvailable(canUseRadio());
     music.setExternalOverride(radio.isOverridingBgm());
@@ -11151,6 +11186,7 @@ function updateFrame(rafTs) {
       if (loadingProgress > target) loadingProgress = target;
     }
     ui.setLoadingProgress(loadingProgress);
+    lastLightUi.setBootProgress(loadingProgress);
   }
   if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
@@ -11169,6 +11205,8 @@ function updateFrame(rafTs) {
     window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
+    if (SHOW_HERO) lastLightUi.revealAfterBoot();
+    else lastLightUi.hideBootImmediate();
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   } else if (!loadingCleared && (!arrival || arrival.ready) && Boolean(universe.system?.built)
     && performance.now() - startupWarmStartedAt
@@ -11190,6 +11228,8 @@ function updateFrame(rafTs) {
     window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
+    if (SHOW_HERO) lastLightUi.revealAfterBoot();
+    else lastLightUi.hideBootImmediate();
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   }
 }
@@ -11793,6 +11833,7 @@ window.NMS = {
     ship.hoverMode = null;
     ship.orbitalStandby = false;
     ship.parkedPlanet = null;
+    ship.introOffset?.set(0, 0, 0);
     ship.parkedLocal = null;
     ship.parkedLocalQuat = null;
     ship.parkedPosUniv = null;
@@ -11823,6 +11864,7 @@ window.NMS = {
     ship.hoverMode = null;
     ship.orbitalStandby = false;
     ship.parkedPlanet = null;
+    ship.introOffset?.set(0, 0, 0);
     ship.parkAmt = 0;
     ship.shipQuat?.copy(nav.quat);
     return true;
@@ -11879,6 +11921,7 @@ window.NMS = {
     ship.hoverMode = null;
     ship.orbitalStandby = false;
     ship.parkedPlanet = null;
+    ship.introOffset?.set(0, 0, 0);
     ship.parkedLocal = null;
     ship.parkedLocalQuat = null;
     ship.parkedPosUniv = null;
@@ -13395,6 +13438,7 @@ window.NMS = {
   // The live port object for a site id or alias, or the current one.
   port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
   lastLight: createLastLightApi(getShipPbrSummary),
+  get lastLightUi() { return lastLightUi; },
   get _internals() {
     return {
       arrival,

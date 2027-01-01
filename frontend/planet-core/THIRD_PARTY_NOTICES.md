@@ -13,10 +13,12 @@ This module merges the procedural universe, planetary terrain/biomes, lighting,
 WebGPU/WGSL shaders, camera-relative flight/surface controls, and audio engine
 from upstream while excluding orbital port assets and code (`assets/station/`,
 `assets/zhenhai/`, and port builders), upstream HALCYON VII spacecraft assets
-(`assets/halcyon/`, `assets/props/halcyon/`), and upstream non-commercial music.
+(`assets/halcyon/`, `assets/props/halcyon/`), upstream rover assets (`assets/rover/`),
+upstream title/wrist UI, and upstream non-commercial music.
 Spacecraft models are loaded dynamically from `frontend/space-escape/public/assets/models/`
 (see `frontend/space-escape/public/assets/ATTRIBUTION.md`). Procedural UI/warp
-micro-SFX uses ZzFX (MIT License, Frank Force / KilledByAPixel).
+micro-SFX uses ZzFX (MIT License, Frank Force / KilledByAPixel). Original title/boot
+UI motion uses GSAP (`vendor/gsap/`).
 
 ## Soundtrack & Ship Radio
 
@@ -41,6 +43,7 @@ Unless a row says otherwise it is under the MIT License, whose text follows.
 | [Three.js](https://github.com/mrdoob/three.js) | (c) 2010-2026 Three.js Authors | The 3D library, in `vendor/`, with the loaders the build adds |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | (c) 2016-2026 Arseny Kapoulkine | Its decoder comes with Three.js and unpacks the models |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | (c) Binomial LLC, Apache License 2.0 | Its transcoder, `assets/vendor/basis/`, unpacks textures (`LICENSE` beside it) |
+| [GSAP](https://gsap.com) | (c) 2008-2026 GreenSock / Webflow, Inc., Standard GSAP "No Charge" License | Pure-ESM core animation runtime vendored in `vendor/gsap/` for original LAST LIGHT UI transitions |
 
 **Translated to this game's renderer**
 
@@ -114,17 +117,10 @@ SIL Open Font License 1.1 (`assets/fonts/OFL-Barlow.txt`).
 
 ## Quixel Megascans
 
-Ground layers, plants, rocks and bark are Quixel Megascans assets obtained from
-Fab under its Standard License. That licence does not allow redistributing the
-assets on their own, so neither the downloads nor the bundles converted from
-them are part of this repository: the game fetches them from its own asset host
-(`https://dp-assets.eray.top`) and falls back to CC0 or procedural surfaces when
-they are missing. Every asset's name and Fab listing are recorded beside its use:
-
-- ground layers: `src/terrain-scan-manifest.js`
-- plants: `src/plant-catalog.js`
-- rocks: `src/rock-catalog.js`
-- bark: `src/vegetation/bark-catalog.js`
+Upstream referenced Quixel Megascans assets hosted at `https://dp-assets.eray.top`.
+In LAST LIGHT, all external fetches to `dp-assets.eray.top` are disabled; local
+CC0 1K KTX2 PBR surface textures (`assets/surfaces/`) and procedural fallbacks
+are used instead so there are zero external asset dependencies.
 
 ## CC0 textures
 

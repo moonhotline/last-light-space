@@ -1,9 +1,11 @@
-// End-to-end hardware WebGPU verification for port-free LAST LIGHT planet-core:
-// 1. Boots directly over the live procedural home planet (0 orbital ports, 0 404s, 0 console/page errors)
-// 2. Verifies LAST LIGHT branding and visible Deep Space / Eray114514 attribution on the title screen
-// 3. Clicks Start and verifies orbital pull-back finishes in live space flight (never enters hangar)
-// 4. Seamlessly lands on planet 0 and verifies on-foot walk state with active terrain chunks
-// 5. Opens Ship Radio (KeyN), plays ll-orbit, switches to ll-planet-awake, closes via Escape with 0 ID3 fetches
+// End-to-end hardware WebGPU verification for LAST LIGHT planet-core:
+// 1. Boots directly over Ringed Kepler-07 with original Leonxlnx/GSAP UI (#ll-title)
+// 2. Verifies upstream #hero-splash/#hero-overlay are suppressed, 0 orbital ports, 0 rover assets, 0 Halcyon assets
+// 3. Verifies high-scale LAST LIGHT planets (Kepler-07 ringed, Emerald Nova, Salt Plateau, Diamond Dust, Mars, Venus, Saturn ringed)
+// 4. Launches via #ll-launch-btn into live orbital flight with PEREGRINE-07 PBR
+// 5. Verifies Ship Radio (KeyN) with original LAST LIGHT Opus tracks & 0 ID3 range fetches
+// 6. Lands on Kepler-07 meadow, verifies 6 local 1K KTX2 PBR textures + PMREM reflections, Tab does NOT open wrist map,
+//    and #walk-hud has zero wrist-map or rover-call prompts.
 
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -24,6 +26,7 @@ const failed404s = [];
 const id3RangeRequests = [];
 const externalAssetRequests = [];
 const halcyonAssetRequests = [];
+const roverAssetRequests = [];
 
 try {
   const started = await startServer(0);
@@ -42,6 +45,7 @@ try {
     const url = req.url();
     if (url.includes('dp-assets.eray.top')) externalAssetRequests.push(url);
     if (url.includes('/assets/halcyon/') || url.includes('/assets/props/halcyon/')) halcyonAssetRequests.push(url);
+    if (url.includes('/assets/rover/')) roverAssetRequests.push(url);
     const range = req.headers().range || '';
     if (url.includes('/assets/audio/') && range.includes('327679')) {
       id3RangeRequests.push({ url, range });
@@ -52,49 +56,85 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction('window.NMS?.booted === true', null, { timeout: 180000 });
 
-  // 1. Title screen over live procedural home planet (no orbital ports)
-  await page.click('#hero-splash');
+  // 1. Original Leonxlnx/GSAP Title UI over live Ringed Kepler-07 (zero upstream splash/hero)
   await page.waitForFunction(() => {
-    const hero = document.querySelector('#hero-overlay');
-    const start = document.querySelector('#hero-start-btn');
-    return hero && start && !hero.classList.contains('hidden') && !start.disabled;
-  }, null, { timeout: 10000 });
-  await page.waitForTimeout(800);
+    const title = document.querySelector('#ll-title');
+    const boot = document.querySelector('#ll-boot');
+    return title && !title.classList.contains('is-hidden') && boot?.classList.contains('is-gone');
+  }, null, { timeout: 15000 });
+  await page.waitForTimeout(900);
 
-  const titleState = await page.evaluate(() => ({
-    title: document.title,
-    heroSeed: document.querySelector('#hero-seed')?.textContent?.trim(),
-    heroShipLabel: document.querySelector('#hero-ship-name')?.textContent?.trim(),
-    hasCoopJumpBtn: Boolean(document.querySelector('#hero-coop-btn')),
-    repoHref: document.querySelector('#hero-overlay .hero-repo')?.getAttribute('href'),
-    repoText: document.querySelector('#hero-overlay .hero-repo')?.textContent?.trim(),
-    heroPortHidden: document.querySelector('#hero-dossier .hero-port')?.hidden ?? true,
-    portsCount: window.NMS?._internals?.universe?.system?.ports?.length ?? -1,
-    hasHomePort: Boolean(window.NMS?._internals?.universe?.system?.homePort),
-    backend: window.NMS?.stats?.()?.rendererBackend,
-    state: window.NMS?.state,
-  }));
+  // Exercise GSAP world selector to Saturn and back to Kepler-07
+  await page.click('.ll-world-row[data-body-id="planet-6"]');
+  await page.waitForTimeout(350);
+  const saturnTelemetry = await page.locator('#ll-footer-telemetry').textContent();
+  await page.click('.ll-world-row[data-body-id="planet-0"]');
+  await page.waitForTimeout(350);
+
+  const titleState = await page.evaluate(() => {
+    const system = window.NMS?._internals?.universe?.system;
+    while (system && !system.built) system.buildNext();
+    const planets = (system?.planets || []).map((p) => ({
+      bodyId: p.bodyId,
+      properName: p.properName,
+      radiusM: Math.round(p.R),
+      hasRing: Boolean(p.ring),
+    }));
+    const legacyHeroDisplay = getComputedStyle(document.querySelector('#hero-overlay')).display;
+    const legacySplashDisplay = getComputedStyle(document.querySelector('#hero-splash')).display;
+    return {
+      title: document.title,
+      systemName: system?.name || '',
+      wordmark: document.querySelector('#ll-title .ll-wordmark')?.textContent?.trim(),
+      worldRows: [...document.querySelectorAll('.ll-world-row')].map((el) => el.dataset.bodyId),
+      footerTelemetry: document.querySelector('#ll-footer-telemetry')?.textContent?.trim(),
+      shipLabel: document.querySelector('#ll-ship-name')?.textContent?.trim(),
+      hasCoopJumpBtn: Boolean(document.querySelector('#ll-coop-btn')),
+      creditHref: document.querySelector('#ll-upstream-credit')?.getAttribute('href'),
+      creditText: document.querySelector('#ll-upstream-credit')?.textContent?.trim(),
+      legacyHeroDisplay,
+      legacySplashDisplay,
+      portsCount: system?.ports?.length ?? -1,
+      hasHomePort: Boolean(system?.homePort),
+      planets,
+      backend: window.NMS?.stats?.()?.rendererBackend,
+      state: window.NMS?.state,
+    };
+  });
   await page.screenshot({ path: join(OUT_DIR, '01-title-orbit.png') });
 
   assert.equal(titleState.backend, 'webgpu', `expected webgpu backend, got ${titleState.backend}`);
+  assert.equal(titleState.systemName, '余晖星系', `expected home system 余晖星系, got ${titleState.systemName}`);
+  assert.equal(titleState.wordmark, 'LAST LIGHT', 'original wordmark must read LAST LIGHT');
+  assert.equal(titleState.legacyHeroDisplay, 'none', 'upstream #hero-overlay must be hidden');
+  assert.equal(titleState.legacySplashDisplay, 'none', 'upstream #hero-splash must be hidden');
   assert.equal(titleState.portsCount, 0, 'orbital ports must be excluded');
   assert.equal(titleState.hasHomePort, false, 'homePort must be null');
-  assert.equal(titleState.heroPortHidden, true, 'orbital port badge must stay hidden');
-  assert.equal(titleState.heroSeed, 'LAST LIGHT', 'title universe badge must read LAST LIGHT');
-  assert.equal(titleState.heroShipLabel, 'PEREGRINE-07', 'active ship must be LAST LIGHT PEREGRINE-07');
+  assert.equal(titleState.worldRows.length, 7, 'all 7 LAST LIGHT worlds must be listed');
+  assert.ok(titleState.footerTelemetry?.includes('KEPLER-07') && titleState.footerTelemetry?.includes('2,500 KM') && titleState.footerTelemetry?.includes('RINGED'), `Kepler telemetry mismatch: ${titleState.footerTelemetry}`);
+  assert.ok(saturnTelemetry?.includes('SATURN') && saturnTelemetry?.includes('54,000 KM') && saturnTelemetry?.includes('RINGED'), `Saturn telemetry mismatch: ${saturnTelemetry}`);
+  assert.equal(titleState.shipLabel, 'PEREGRINE-07', 'active ship must be LAST LIGHT PEREGRINE-07');
   assert.equal(titleState.hasCoopJumpBtn, true, 'dynamic cross-project jump button must be present');
-  assert.equal(titleState.repoHref, 'https://github.com/Eray114514/Deep-Space', 'upstream attribution link required');
-  assert.ok(titleState.repoText?.includes('Deep Space'), 'visible Deep Space attribution required');
+  assert.equal(titleState.creditHref, 'https://github.com/Eray114514/Deep-Space', 'upstream attribution link required');
+  assert.ok(titleState.creditText?.includes('Deep Space'), 'visible Deep Space attribution required');
 
-  // 2. Launch from title -> orbital pull-back -> free flight in space (never hangar)
+  const kepler = titleState.planets.find((p) => p.bodyId === 'planet-0');
+  const saturn = titleState.planets.find((p) => p.bodyId === 'planet-6');
+  assert.equal(kepler?.properName, '开普勒-07', 'planet-0 must be high-scale Kepler-07');
+  assert.equal(kepler?.hasRing, true, 'Kepler-07 must render WebGPU planetary rings');
+  assert.equal(saturn?.properName, '土星', 'planet-6 must be high-scale Saturn');
+  assert.equal(saturn?.hasRing, true, 'Saturn must render WebGPU planetary rings');
+
+  // 2. Launch via #ll-launch-btn -> orbital pull-back -> free flight in space (never hangar)
   const statesSeen = new Set();
-  await page.click('#hero-start-btn');
+  await page.click('#ll-launch-btn');
   await page.waitForFunction(() => !document.body.classList.contains('hero-active'), null, { timeout: 30000 });
   await page.waitForTimeout(1600);
 
   const flightState = await page.evaluate(() => ({
     state: window.NMS?.state,
     heroActive: document.body.classList.contains('hero-active'),
+    titleHidden: document.querySelector('#ll-title')?.classList.contains('is-hidden'),
     alt: window.NMS?.stats?.()?.alt,
     planetChunks: window.NMS?._planet?.(0)?.lod?.countChunks?.() ?? 0,
   }));
@@ -102,8 +142,46 @@ try {
   await page.screenshot({ path: join(OUT_DIR, '02-orbit-flight.png') });
 
   assert.equal(flightState.state, 'space', `expected space state after orbital pull-back, got ${flightState.state}`);
-  assert.equal(flightState.heroActive, false, 'hero overlay must be dismissed');
+  assert.equal(flightState.heroActive, false, 'hero-active class must be cleared');
+  assert.equal(flightState.titleHidden, true, '#ll-title must be hidden after launch');
   assert.ok(!statesSeen.has('hangar'), 'port-free opening must never enter hangar state');
+
+  // 2b. Verify non-homeworld launch from #ll-title (Saturn planet-6):
+  //     must teleport to Saturn outside its outer ring disk and clear ship.introOffset.
+  await page.evaluate(() => {
+    window.NMS?._internals?.ship?.introOffset?.set(110, -62, 48);
+    window.NMS?.lastLightUi?.showTitleAgain?.();
+  });
+  await page.waitForFunction(() => !document.querySelector('#ll-title')?.classList.contains('is-hidden'), null, { timeout: 5000 });
+  await page.click('.ll-world-row[data-body-id="planet-6"]');
+  await page.waitForTimeout(200);
+  await page.click('#ll-launch-btn');
+  await page.waitForFunction(() => !document.body.classList.contains('hero-active'), null, { timeout: 10000 });
+  await page.waitForTimeout(500);
+
+  const saturnLaunchState = await page.evaluate(() => {
+    const internals = window.NMS?._internals;
+    const focus = internals?.spaceCtl?.focus;
+    const saturn = internals?.universe?.system?.planets?.find((p) => p.bodyId === 'planet-6');
+    const distFromCenter = saturn ? internals.nav.pos.distanceTo(saturn.posUniv) : 0;
+    const ratio = saturn ? distFromCenter / saturn.R : 0;
+    const introOffsetLen = internals?.ship?.introOffset?.length?.() ?? -1;
+    return {
+      focusBodyId: focus?.bodyId || null,
+      focusName: focus?.properName || null,
+      distRatio: Number(ratio.toFixed(3)),
+      introOffsetLen,
+    };
+  });
+
+  assert.equal(saturnLaunchState.focusBodyId, 'planet-6', `expected Saturn planet-6 focus, got ${saturnLaunchState.focusBodyId}`);
+  assert.equal(saturnLaunchState.focusName, '土星', `expected 土星 focus, got ${saturnLaunchState.focusName}`);
+  assert.equal(saturnLaunchState.introOffsetLen, 0, `ship.introOffset must reset to 0 on non-homeworld launch, got ${saturnLaunchState.introOffsetLen}`);
+  assert.ok(saturnLaunchState.distRatio > 2.5, `Saturn launch must clear outer ring (2.42R), got ${saturnLaunchState.distRatio}R`);
+
+  // Return to Kepler-07 orbit for Ship Radio + surface landing checks
+  await page.evaluate(() => window.NMS.teleport(0, 0.72));
+  await page.waitForTimeout(400);
 
   // 3. Ship Radio verification in space flight (original LAST LIGHT Opus tracks, zero ID3 fetches)
   await page.keyboard.press('KeyN');
@@ -129,7 +207,7 @@ try {
   assert.equal(radioState.bgmOverride, true, 'radio playback overrides scene BGM');
   assert.equal(id3RangeRequests.length, 0, `zero ID3 range fetches on Opus tracks (${id3RangeRequests.length})`);
 
-  // 4. Seamless landing onto procedural planet 0 meadow with PBR textures & reflections
+  // 4. Seamless landing onto procedural Kepler-07 meadow; verify PBR, reflections, and ZERO wrist/rover UI
   await page.evaluate(() => window.NMS.land(0, 0, 'meadow'));
   await page.waitForFunction(() => window.NMS?.state === 'walk', null, { timeout: 30000 });
   await page.waitForFunction(() => {
@@ -138,17 +216,25 @@ try {
     return (stats?.surfaceMaterials?.ready ?? 0) === 6
       && Boolean(rad?.enabled && rad?.spaceEnvironment && rad?.outdoorEnvironment);
   }, null, { timeout: 25000 });
-  await page.waitForTimeout(1800);
+  await page.waitForTimeout(1600);
+
+  // Confirm Tab does NOT activate wrist map on foot
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(250);
 
   const walkState = await page.evaluate(() => {
     const stats = window.NMS?.stats?.();
     const rad = window.NMS?._internals?.sceneRadiance;
+    const walkHudText = document.getElementById('walk-hud')?.textContent?.trim() || '';
     return {
       state: window.NMS?.state,
       planetChunks: window.NMS?._planet?.(0)?.lod?.countChunks?.() ?? 0,
       alt: stats?.alt,
       surfaceMaterials: stats?.surfaceMaterials,
       terrainScans: stats?.terrainScans,
+      wristUp: document.body.classList.contains('wrist-up'),
+      roverPresent: Boolean(window.NMS?.rover),
+      walkHudText,
       reflections: {
         enabled: Boolean(rad?.enabled),
         hasSpaceEnv: Boolean(rad?.spaceEnvironment),
@@ -157,7 +243,7 @@ try {
       },
     };
   });
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(2000);
   await page.screenshot({ path: join(OUT_DIR, '03-planet-surface.png'), timeout: 60000, animations: 'disabled' });
 
   assert.equal(walkState.state, 'walk', `expected walk state after landing, got ${walkState.state}`);
@@ -166,6 +252,10 @@ try {
   assert.equal(walkState.reflections.enabled, true, 'SceneRadianceState PBR reflection probes must be enabled');
   assert.equal(walkState.reflections.hasSpaceEnv, true, 'space PMREM reflection environment must be active');
   assert.equal(walkState.reflections.hasOutdoorEnv, true, 'outdoor PMREM reflection environment must be active');
+  assert.equal(walkState.wristUp, false, 'wrist map must stay permanently disabled');
+  assert.equal(walkState.roverPresent, false, 'rover motorPool must stay permanently disabled');
+  assert.ok(!walkState.walkHudText.includes('手环'), `walk HUD must not show wrist map prompt: ${walkState.walkHudText}`);
+  assert.ok(!walkState.walkHudText.includes('全地形车'), `walk HUD must not show rover call prompt: ${walkState.walkHudText}`);
 
   // 5. Verify LAST LIGHT own-ship PBR, WFC outpost solver, ZzFX audio, and cross-project bridge
   const integrationState = await page.evaluate(() => {
@@ -192,13 +282,27 @@ try {
   assert.equal(integrationState.wfcDeterministic, true, 'WFC outpost generator must be seed-deterministic');
   assert.ok(integrationState.zzfxSamples > 1000, 'ZzFX procedural SFX synthesizer must generate valid PCM samples');
 
-  // 6. Zero errors, zero 404s, zero author Halcyon requests, and zero external upstream CDN requests
+  // 6. Zero errors, zero 404s, zero rover/Halcyon/external CDN requests
+  assert.deepEqual(roverAssetRequests, [], `rover assets must never be requested: ${roverAssetRequests.join(', ')}`);
   assert.deepEqual(halcyonAssetRequests, [], `author Halcyon ship assets must never be requested: ${halcyonAssetRequests.join(', ')}`);
   assert.deepEqual(externalAssetRequests, [], `unexpected external CDN requests: ${externalAssetRequests.join(', ')}`);
   assert.deepEqual(failed404s, [], `unexpected 404 responses: ${failed404s.join(', ')}`);
   assert.deepEqual(errors, [], `unexpected page/console errors: ${errors.join(' | ')}`);
 
-  const report = { titleState, flightState, walkState, radioState, integrationState, halcyonAssetRequests, externalAssetRequests, failed404s, errors };
+  const report = {
+    titleState,
+    saturnTelemetry,
+    flightState,
+    saturnLaunchState,
+    walkState,
+    radioState,
+    integrationState,
+    roverAssetRequests,
+    halcyonAssetRequests,
+    externalAssetRequests,
+    failed404s,
+    errors,
+  };
   await writeFile(join(OUT_DIR, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   console.log('PASS: planet-core WebGPU orbit-to-surface E2E');
   console.log(JSON.stringify(report, null, 2));
