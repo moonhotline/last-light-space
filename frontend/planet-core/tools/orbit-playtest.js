@@ -54,9 +54,25 @@ try {
 
   const url = `http://127.0.0.1:${started.port}/?quality=balanced&post=1&vclouds=1&farflora=1`;
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+  // 0. Frame-0 check: zero black-screen HUD leak during cold WebGPU boot
+  const frame0 = await page.evaluate(() => {
+    const boot = document.getElementById('ll-boot');
+    const hud = document.getElementById('ship-hud-stage');
+    const hudStyle = hud ? getComputedStyle(hud) : null;
+    return {
+      heroActive: document.body.classList.contains('hero-active'),
+      bootVisible: Boolean(boot && getComputedStyle(boot).display !== 'none'),
+      hudHidden: !hudStyle || hudStyle.visibility === 'hidden' || hudStyle.opacity === '0' || hudStyle.display === 'none',
+    };
+  });
+  assert.equal(frame0.heroActive, true, 'body must have hero-active at frame 0');
+  assert.equal(frame0.bootVisible, true, '#ll-boot must be mounted and visible at frame 0');
+  assert.equal(frame0.hudHidden, true, '#ship-hud-stage must stay hidden during boot');
+
   await page.waitForFunction('window.NMS?.booted === true', null, { timeout: 180000 });
 
-  // 1. Original Leonxlnx/GSAP Title UI over live Ringed Kepler-07 (zero upstream splash/hero)
+  // 1. Original 3-Perspective LAST LIGHT Title UI over live Ringed Kepler-07
   await page.waitForFunction(() => {
     const title = document.querySelector('#ll-title');
     const boot = document.querySelector('#ll-boot');
@@ -64,12 +80,27 @@ try {
   }, null, { timeout: 15000 });
   await page.waitForTimeout(900);
 
+  // Exercise the 3 live camera perspectives (01 -> 02 -> 03 -> 01) on Kepler-07
+  const camPos01 = await page.evaluate(() => window.NMS?._internals?.nav?.pos?.toArray?.() || []);
+  await page.click('.ll-shot-btn[data-shot="terminator-arc"]');
+  await page.waitForTimeout(1150);
+  const camPos02 = await page.evaluate(() => window.NMS?._internals?.nav?.pos?.toArray?.() || []);
+  await page.click('.ll-shot-btn[data-shot="low-orbit"]');
+  await page.waitForTimeout(1150);
+  const camPos03 = await page.evaluate(() => window.NMS?._internals?.nav?.pos?.toArray?.() || []);
+  await page.click('.ll-shot-btn[data-shot="ring-horizon"]');
+  await page.waitForTimeout(1150);
+
+  const dist = (a, b) => Math.hypot((a[0] || 0) - (b[0] || 0), (a[1] || 0) - (b[1] || 0), (a[2] || 0) - (b[2] || 0));
+  assert.ok(dist(camPos01, camPos02) > 50000, '02 晨昏极光带 must move live WebGPU camera');
+  assert.ok(dist(camPos02, camPos03) > 50000, '03 近地低轨俯瞰 must move live WebGPU camera');
+
   // Exercise GSAP world selector to Saturn and back to Kepler-07
   await page.click('.ll-world-row[data-body-id="planet-6"]');
   await page.waitForTimeout(350);
   const saturnTelemetry = await page.locator('#ll-footer-telemetry').textContent();
   await page.click('.ll-world-row[data-body-id="planet-0"]');
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(450);
 
   const titleState = await page.evaluate(() => {
     const system = window.NMS?._internals?.universe?.system;
@@ -86,6 +117,7 @@ try {
       title: document.title,
       systemName: system?.name || '',
       wordmark: document.querySelector('#ll-title .ll-wordmark')?.textContent?.trim(),
+      shotButtons: [...document.querySelectorAll('.ll-shot-btn')].map((el) => el.dataset.shot),
       worldRows: [...document.querySelectorAll('.ll-world-row')].map((el) => el.dataset.bodyId),
       footerTelemetry: document.querySelector('#ll-footer-telemetry')?.textContent?.trim(),
       shipLabel: document.querySelector('#ll-ship-name')?.textContent?.trim(),
@@ -106,6 +138,7 @@ try {
   assert.equal(titleState.backend, 'webgpu', `expected webgpu backend, got ${titleState.backend}`);
   assert.equal(titleState.systemName, '余晖星系', `expected home system 余晖星系, got ${titleState.systemName}`);
   assert.equal(titleState.wordmark, 'LAST LIGHT', 'original wordmark must read LAST LIGHT');
+  assert.deepEqual(titleState.shotButtons, ['ring-horizon', 'terminator-arc', 'low-orbit'], 'all 3 original title perspectives must be present');
   assert.equal(titleState.legacyHeroDisplay, 'none', 'upstream #hero-overlay must be hidden');
   assert.equal(titleState.legacySplashDisplay, 'none', 'upstream #hero-splash must be hidden');
   assert.equal(titleState.portsCount, 0, 'orbital ports must be excluded');

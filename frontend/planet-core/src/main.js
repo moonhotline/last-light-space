@@ -2952,6 +2952,7 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   recommendedQuality: RECOMMENDED_QUALITY,
 });
 const lastLightUi = new LastLightUi({
+  onSelectView: (bodyId, shotId, opts) => applyTitlePerspective(bodyId, shotId, opts),
   onLaunch: async (targetSpec) => {
     unlockAudio();
     audio.setPaused(false);
@@ -2982,7 +2983,7 @@ const lastLightUi = new LastLightUi({
     startHeroPullBack(() => {
       spaceCtl.enabled = state === 'space';
       ui.revealChrome();
-    });
+    }, focusPlanet || universe.system.planets[0]);
     await lockAttempt;
   },
   onSwitchShip: () => window.NMS?.lastLight?.switchShip?.(),
@@ -8120,12 +8121,103 @@ function spawn(hero = false) {
   setState('space');
 }
 
+// Live 3-perspective title camera director: smoothly orbits the selected
+// LAST LIGHT world across three distinct cinematic angles on the title screen.
+function computeTitlePose(planet, shotId) {
+  const sys = universe.system;
+  const sunDir = sys.sunDirFrom(planet.posUniv, new THREE.Vector3()).normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const side = new THREE.Vector3().crossVectors(sunDir, worldUp);
+  if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+  else side.normalize();
+  const up = new THREE.Vector3().crossVectors(side, sunDir).normalize();
+
+  const ringOuter = planet?.spec?.ringSystem?.outerRadiusRatio || (planet?.ring ? 2.42 : 0);
+  const minClear = planet?.isGasGiant
+    ? Math.max(3.35, ringOuter + 0.85)
+    : ringOuter > 0
+      ? Math.max(HERO_CLOSE_FACTOR, ringOuter * 0.72)
+      : HERO_CLOSE_FACTOR;
+
+  let dir;
+  let factor;
+  let yaw;
+  let pitch = 0;
+
+  if (shotId === 'terminator-arc') {
+    // 02 晨昏极光带: oblique twilight limb catching volumetric clouds and scatter rim
+    dir = sunDir.clone().multiplyScalar(0.24).addScaledVector(side, 0.90).addScaledVector(up, 0.38).normalize();
+    factor = planet?.isGasGiant ? Math.max(3.55, ringOuter + 1.05) : Math.max(1.74, minClear * 1.08);
+    yaw = 0.22;
+    pitch = -0.04;
+  } else if (shotId === 'low-orbit') {
+    // 03 近地低轨俯瞰: close atmospheric / ring skim over continents and cloud decks
+    dir = sunDir.clone().multiplyScalar(0.72).addScaledVector(side, 0.44).addScaledVector(up, 0.52).normalize();
+    factor = planet?.isGasGiant ? Math.max(2.95, ringOuter + 0.45) : Math.max(1.32, minClear * 0.84);
+    yaw = 0.16;
+    pitch = -0.09;
+  } else {
+    // 01 星环地平线: iconic sunlit ringed-planet horizon framing the right half
+    dir = sunDir.clone().addScaledVector(side, 0.85).normalize();
+    factor = minClear;
+    yaw = HERO_YAW;
+  }
+
+  const pos = planet.posUniv.clone().addScaledVector(dir, planet.R * factor);
+  const quat = lookQuatAt(pos, planet.posUniv, new THREE.Quaternion())
+    .multiply(new THREE.Quaternion().setFromAxisAngle(worldUp, yaw));
+  if (pitch !== 0) {
+    quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+  }
+  return { pos, quat };
+}
+
+function applyTitlePerspective(bodyId, shotId = 'ring-horizon', { animate = true } = {}) {
+  const sys = universe?.system;
+  if (!sys) return false;
+  while (!sys.built) sys.buildNext();
+  const planet = sys.planets.find((p) => p.bodyId === bodyId) || sys.planets[0];
+  if (!planet) return false;
+
+  const samePlanet = focusPlanet === planet;
+  const target = computeTitlePose(planet, shotId);
+  tweens.length = 0;
+  focusPlanet = planet;
+  spaceCtl.focus = planet;
+  nav.vel.set(0, 0, 0);
+  ship.introOffset?.set(110, -62, 48);
+
+  if (!animate || !samePlanet) {
+    nav.pos.copy(target.pos);
+    nav.quat.copy(target.quat);
+    nodePipeline.invalidateTemporalHistory('title-perspective-cut');
+    return true;
+  }
+
+  const startPos = nav.pos.clone();
+  const startQuat = nav.quat.clone();
+  const endPos = target.pos.clone();
+  const endQuat = target.quat.clone();
+  const lastCenter = planet.posUniv.clone();
+  addTween(0.95, (k) => {
+    const shift = planet.posUniv.clone().sub(lastCenter);
+    startPos.add(shift);
+    endPos.add(shift);
+    lastCenter.copy(planet.posUniv);
+    const e = easeInOut(k);
+    nav.pos.lerpVectors(startPos, endPos, e);
+    nav.quat.copy(startQuat).slerp(endQuat, e);
+  }, null, { realTime: true });
+  return true;
+}
+
 // Seamless one-shot: from the limb close-up back out to the full planet while
 // the ship slides into formation. Runs inside the click gesture's call chain
 // so pointer lock requested in onDone still counts as user-activated.
-function startHeroPullBack(onDone) {
+function startHeroPullBack(onDone, targetPlanet = null) {
+  tweens.length = 0;
   heroTransitionActive = true;
-  const planet = universe.system.planets[0];
+  const planet = targetPlanet || universe.system.planets[0];
   const startPos = nav.pos.clone();
   const startQuat = nav.quat.clone();
   const dir = _v.copy(startPos).sub(planet.posUniv).normalize().clone();

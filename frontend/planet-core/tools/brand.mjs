@@ -31,23 +31,20 @@ function onRim(top, rx, foot, r) {
   return point(low);
 }
 
-export const LIGHT = { stroke: 7, star: [21, 10.5], gap: 9, tip: 42, foot: 124, neck: 26, pillar: [20, 128], ground: [157, 170] };
-export const BOLD = { stroke: 13, star: [21, 11], gap: 9, tip: 42, foot: 120, neck: 32.5, pillar: [21, 124], ground: [155, 170] };
-// For sixteen and thirty-two pixels: no pillar, and every part heavier.
-export const SMALL = { stroke: 17, star: [25, 14], gap: 11, tip: 50, foot: 118, neck: 38, pillar: null, ground: [148, 200], starAt: 16 };
+// The LAST LIGHT emblem: a ringed planet and companion moon on an orbital arc,
+// matching the Lucide orbit mark used in LAST LIGHT's wordmark.
+export const LIGHT = { stroke: 9, planet: 34, moon: 11, ringRx: 82, ringRy: 30 };
+export const BOLD = { stroke: 13, planet: 36, moon: 13, ringRx: 82, ringRy: 31 };
+// For sixteen and thirty-two pixels: heavier stroke for crisp browser tab legibility.
+export const SMALL = { stroke: 16, planet: 38, moon: 15, ringRx: 80, ringRy: 32 };
 
-export function emblem({ stroke, star: [high, wide], gap, tip, foot, neck, pillar, ground: [horizon, bend], starAt = 13.5 }) {
-  const r = RIM - stroke / 2, open = Math.asin((wide + gap) / r), end = [100 + r * Math.sin(open), 100 - r * Math.cos(open)];
-  const outer = onRim(tip, 96, foot, r), inX = 96 - stroke * .42, inFoot = foot + stroke, inTop = tip + neck, inner = onRim(inTop, inX, inFoot, r);
-  const other = ([x, y]) => [200 - x, y], ground = (() => { // the ground's circle against the rim's
-    const d = horizon + bend - 100, a = (RIM * RIM - bend * bend + d * d) / (2 * d), h = Math.sqrt(RIM * RIM - a * a);
-    return [100 - h, 100 + a];
-  })();
-  return line(`M${at(...end)}A${r} ${r} 0 1 1 ${at(...other(end))}`, stroke)
-    + solid(`M100 ${n(starAt - high)}L${at(100 + wide, starAt)}L100 ${n(starAt + high)}L${at(100 - wide, starAt)}Z`)
-    + solid(`M100 ${n(tip)}A96 ${n(foot - tip)} 0 0 1 ${at(...outer)}L${at(...inner)}A${n(inX)} ${n(inFoot - inTop)} 0 0 0 100 ${n(inTop)}A${n(inX)} ${n(inFoot - inTop)} 0 0 0 ${at(...other(inner))}L${at(...other(outer))}A96 ${n(foot - tip)} 0 0 1 100 ${n(tip)}Z`)
-    + solid(`M${at(...ground)}A${bend} ${bend} 0 0 1 ${at(...other(ground))}A${RIM} ${RIM} 0 0 1 ${at(...ground)}Z`)
-    + (pillar ? line(`M${100 - pillar[0]} ${pillar[1]}H${100 + pillar[0]}M100 ${pillar[1]}V${horizon + 3}`, stroke) : '');
+export function emblem({ stroke, planet, moon, ringRx, ringRy }) {
+  return `<g transform="rotate(-24 100 100)">`
+    + `<ellipse cx="100" cy="100" rx="${ringRx}" ry="${ringRy}" fill="none" stroke="#e6c08a" stroke-width="${stroke}"/>`
+    + `<circle cx="100" cy="100" r="${planet}" fill="#f4f7f9"/>`
+    + `<path d="M${100 - ringRx} 100A${ringRx} ${ringRy} 0 0 0 ${100 + ringRx} 100" fill="none" stroke="#e6c08a" stroke-width="${stroke}" stroke-linecap="round"/>`
+    + `<circle cx="${100 + ringRx - 6}" cy="${100 - ringRy + 6}" r="${moon}" fill="#e6c08a"/>`
+    + `</g>`;
 }
 
 // The words ("LAST LIGHT"). Spaces are set by eye, pair by pair; `air` is added to every one of them, `gap` stands between the words.
@@ -73,8 +70,8 @@ export const FILM_TITLE = { stroke: 7, air: 62, gap: 150 };
 const word = title(TITLE), TITLE_BOX = [0, 0, n(word.width), 100], EMBLEM_BOX = [4, -8.5, 192, 204];
 const svg = (box, body, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}"${more}>${body}</svg>\n`;
 const NAME = '<title>LAST LIGHT</title>', INK = ' color="#eef2f4"';
-// The page icon: the emblem on a night-dark tile, so that it shows on a light tab and on a dark one.
-const icon = (weight, size, inset) => svg([0, 0, 64, 64], `${NAME}<rect width="64" height="64" rx="14" fill="#0a0f16"/><g transform="translate(32 ${n(32 + size * .032)}) scale(${n(size / 204 * 100) / 100}) translate(-100 -93.5)">${emblem(weight)}</g>`, INK);
+// The page icon: LAST LIGHT's ringed-orbit emblem on a deep cosmos tile (#0d1821).
+const icon = (weight, size) => svg([0, 0, 64, 64], `${NAME}<rect width="64" height="64" rx="14" fill="#0d1821"/><g transform="translate(32 32) scale(${n(size / 200 * 100) / 100}) translate(-100 -100)">${emblem(weight)}</g>`, INK);
 
 export const files = {
   'assets/brand/title.svg': svg(TITLE_BOX, NAME + word.marks, INK),

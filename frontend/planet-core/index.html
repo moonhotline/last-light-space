@@ -40,7 +40,28 @@
     }
   </script>
 </head>
-<body class="ui-space">
+<body class="ui-space hero-active">
+  <script>
+    (() => {
+      const p = new URLSearchParams(location.search);
+      if (p.get('nohero') === '1' || p.has('scene') || p.has('scenery') || location.hash.startsWith('#view=')) {
+        document.body.classList.remove('hero-active');
+      }
+    })();
+  </script>
+  <section id="ll-boot" aria-label="Loading LAST LIGHT">
+    <div class="ll-boot-block">
+      <div class="ll-boot-meta-top">
+        <span>KEPLER / 07</span><i></i><b>余 晖</b>
+      </div>
+      <div class="ll-boot-word">LAST LIGHT</div>
+      <div class="ll-boot-track"><div id="ll-boot-fill" class="ll-boot-fill"></div></div>
+      <div class="ll-boot-meta">
+        <span id="ll-boot-status">初始化 WebGPU 连续宇宙</span>
+        <span id="ll-boot-pct">0%</span>
+      </div>
+    </div>
+  </section>
   <!-- brand: written by tools/brand.mjs -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="brand-title" viewBox="0 0 729 100"><g transform="translate(0 0)"><path d="M6 0V94H48" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(65 0)"><path d="M0 100L40 0L80 100H67.08L40 32.31L12.92 100Z" fill="currentColor"/></g><g transform="translate(160 0)"><path d="M50 6H27A22 22 0 0 0 27 50A22 22 0 0 1 27 94H3" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(231 0)"><path d="M0 6H64M32 6V100" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(357 0)"><path d="M6 0V94H48" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(430 0)"><path d="M8 0V100" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(473 0)"><path d="M76.4 14.8A44 44 0 1 0 76.4 85.2V54H46" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(578 0)"><path d="M6 0V100M58 0V100M6 50H58" fill="none" stroke="currentColor" stroke-width="12"/></g><g transform="translate(665 0)"><path d="M0 6H64M32 6V100" fill="none" stroke="currentColor" stroke-width="12"/></g></symbol>
@@ -232,6 +253,10 @@
       } catch (e) {}
       if (modern && navigator.gpu) return;
       window.deepSpaceUnfit = true;
+      var llBoot = document.getElementById('ll-boot');
+      if (llBoot) llBoot.className = 'is-gone';
+      var loadingEl = document.getElementById('loading');
+      if (loadingEl) loadingEl.className = 'll-force-error';
       var help = document.getElementById('loading-help'), words = help.getElementsByTagName('p')[0];
       words.innerHTML = /^zh/i.test(navigator.language || navigator.userLanguage || '')
         ? '这个浏览器运行不了《余晖》。请在电脑上用最新版的 Chrome 或 Edge 打开；已经在用它们，就先更新一下。'
@@ -410,6 +435,10 @@
         before?.cancel();
         card.style.setProperty('--loading-progress', p.toFixed(4));
         percent.textContent = Math.floor(p * 100) + '%';
+        const llFill = document.getElementById('ll-boot-fill');
+        const llPct = document.getElementById('ll-boot-pct');
+        if (llFill) llFill.style.transform = `scaleX(${p.toFixed(4)})`;
+        if (llPct) llPct.textContent = Math.floor(p * 100) + '%';
         return p;
       };
       const draw = () => {
@@ -432,6 +461,8 @@
           label.textContent = say(key, compiling ? { n: programs.requested - programs.count, total: programs.requested } : {}) ?? '';
           if (still > 300000 && help.classList.contains('hidden')) offer('loading.stuck', `${Math.floor(done * 100)}%`);
         }
+        const llStatus = document.getElementById('ll-boot-status');
+        if (llStatus && label.textContent) llStatus.textContent = label.textContent;
       };
       const timer = setInterval(draw, 250);
       draw();
@@ -457,6 +488,10 @@
         offer(line ? 'loading.broken' : 'loading.stopped', reason, ...lost.slice(0, 3));
       };
       function offer(key, ...reasons) {
+        const llBoot = document.getElementById('ll-boot');
+        if (llBoot) llBoot.classList.add('is-gone');
+        const loadingEl = document.getElementById('loading');
+        if (loadingEl) loadingEl.classList.add('ll-force-error');
         const [words, button, detail] = help.children;
         words.textContent = say(key);
         button.textContent = say('loading.tryAgain');
