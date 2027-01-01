@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node scripts/unified-dev.mjs",
     "space:dev": "vite --config frontend/space-escape/vite.config.ts",
     "space:check": "node scripts/check-architecture.mjs",
     "space:build": "tsc -p frontend/space-escape/tsconfig.json && vite build --config frontend/space-escape/vite.config.ts",
@@ -14,6 +15,10 @@
     "space:ui": "playwright test --config playwright.space.config.ts",
     "space:record": "node frontend/space-escape/scripts/record-echo.mjs",
     "space:prepare-vercel": "npm run space:build && node frontend/space-escape/scripts/prepare-vercel.mjs",
+    "planet:dev": "node frontend/planet-core/tools/server.js",
+    "planet:check": "python3 scripts/generate-last-light-catalog.py --check && node frontend/planet-core/tools/brand.mjs --check && node frontend/planet-core/tools/i18ncheck.js && node frontend/planet-core/tools/musictest.js && node frontend/planet-core/tools/radiotest.js",
+    "planet:e2e": "node frontend/planet-core/tools/orbit-playtest.js",
+    "verify:all": "bash scripts/verify-all.sh",
     "wasm:build": "node scripts/build-wasm-kernel.mjs",
     "assets:compress": "node scripts/compress-assets.mjs",
     "okf:update": "node scripts/update-okf.mjs",

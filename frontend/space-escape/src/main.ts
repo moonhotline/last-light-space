@@ -24,6 +24,11 @@ import {
   type RoomEndpoint,
 } from "./party-room";
 import {
+  buildPlanetCoreJumpUrl,
+  hydrateBridgeSeed,
+  readUnifiedBridge,
+} from "./project-bridge";
+import {
   createIcons,
   Orbit,
   Volume2,
@@ -979,6 +984,13 @@ $("randomizeSeed") &&
 $("launch").onclick = () => {
   if (!loading) mode === "practice" ? void practice(selectedSoloSeed()) : void connect(true);
 };
+hydrateBridgeSeed($("cosmosSeed") as HTMLInputElement | null);
+$("launchPlanetCore") &&
+  ($("launchPlanetCore").onclick = () => {
+    const seed = selectedSoloSeed();
+    const activeShip = readUnifiedBridge().shipId;
+    window.location.href = buildPlanetCoreJumpUrl(seed, activeShip);
+  });
 $("launchGenesis") &&
   ($("launchGenesis").onclick = async () => {
     if (loading || mode !== "practice") return;

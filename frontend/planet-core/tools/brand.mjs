@@ -1,0 +1,110 @@
+// The title and the emblem, drawn from numbers.
+//
+//   node tools/brand.mjs            writes assets/brand/*.svg, the page icons, and the symbols in index.html
+//   node tools/brand.mjs --check    says whether those files are what this script would write
+//
+// The emblem is the character 空 in a circle: its dot is a star, its roof the
+// sky, the two strokes under it a spire, and 工 a pillar on the ground. Every
+// corner of the star faces one thing, across one gap. The title is letters
+// alone: the emblem is the page icon, and does not stand with them.
+// Capitals are 100 high; the emblem's rim has a radius of 93 about (100, 100).
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const n = x => String(+x.toFixed(2));
+const at = (x, y) => `${n(x)} ${n(y)}`;
+const line = (d, width) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${width}"/>`;
+const solid = d => `<path d="${d}" fill="currentColor"/>`;
+const RIM = 93;
+
+// Where a quarter ellipse, upright at (100, top) and level at (100 - rx, foot), comes to a distance r from the centre.
+function onRim(top, rx, foot, r) {
+  let low = 0, high = Math.PI / 2;
+  const point = t => [100 - rx + rx * Math.cos(t), top + (foot - top) * Math.sin(t)];
+  for (let i = 0; i < 50; i++) {
+    const t = (low + high) / 2, [x, y] = point(t);
+    if (Math.hypot(x - 100, y - 100) < r) low = t; else high = t;
+  }
+  return point(low);
+}
+
+// The LAST LIGHT emblem: a ringed planet and companion moon on an orbital arc,
+// matching the Lucide orbit mark used in LAST LIGHT's wordmark.
+export const LIGHT = { stroke: 9, planet: 34, moon: 11, ringRx: 82, ringRy: 30 };
+export const BOLD = { stroke: 13, planet: 36, moon: 13, ringRx: 82, ringRy: 31 };
+// For sixteen and thirty-two pixels: heavier stroke for crisp browser tab legibility.
+export const SMALL = { stroke: 16, planet: 38, moon: 15, ringRx: 80, ringRy: 32 };
+
+export function emblem({ stroke, planet, moon, ringRx, ringRy }) {
+  return `<g transform="rotate(-24 100 100)">`
+    + `<ellipse cx="100" cy="100" rx="${ringRx}" ry="${ringRy}" fill="none" stroke="#e6c08a" stroke-width="${stroke}"/>`
+    + `<circle cx="100" cy="100" r="${planet}" fill="#f4f7f9"/>`
+    + `<path d="M${100 - ringRx} 100A${ringRx} ${ringRy} 0 0 0 ${100 + ringRx} 100" fill="none" stroke="#e6c08a" stroke-width="${stroke}" stroke-linecap="round"/>`
+    + `<circle cx="${100 + ringRx - 6}" cy="${100 - ringRy + 6}" r="${moon}" fill="#e6c08a"/>`
+    + `</g>`;
+}
+
+// The words ("LAST LIGHT"). Spaces are set by eye, pair by pair; `air` is added to every one of them, `gap` stands between the words.
+export function title({ stroke: w, air = 0, gap }) {
+  const a = w / 2, b = 100 - a, bowl = 50 - a, s = (50 - a) / 2, lean = Math.hypot(100, 40) / 100 * w;
+  const L = [48, line(`M${n(a)} 0V${n(b)}H48`, w)];
+  const A = [80, solid(`M0 100L40 0L80 100H${n(80 - lean)}L40 ${n(lean * 2.5)}L${n(lean)} 100Z`)];
+  const S = [54, line(`M50 ${n(a)}H27A${n(s)} ${n(s)} 0 0 0 27 50A${n(s)} ${n(s)} 0 0 1 27 ${n(b)}H3`, w)];
+  const T = [64, line(`M0 ${n(a)}H64M32 ${n(a)}V100`, w)];
+  const I = [16, line(`M8 0V100`, w)];
+  const gx = 50 + bowl * .6, gy = bowl * .8;
+  const G = [82, line(`M${n(gx)} ${n(50 - gy)}A${n(bowl)} ${n(bowl)} 0 1 0 ${n(gx)} ${n(50 + gy)}V54H46`, w)];
+  const H = [64, line(`M${n(a)} 0V100M${n(64 - a)} 0V100M${n(a)} 50H${n(64 - a)}`, w)];
+  let x = 0;
+  const letters = [[L, 14 + air], [A, 12 + air], [S, 14 + air], [T, gap], [L, 22 + air], [I, 24 + air], [G, 20 + air], [H, 20 + air], [T, 0]]
+    .map(([[wide, drawing], after]) => { const letter = { x, wide, drawing }; x += wide + after; return letter; });
+  return { width: x, letters, marks: letters.map(({ x, drawing }) => `<g transform="translate(${n(x)} 0)">${drawing}</g>`).join('') };
+}
+// As it stands over the game, and as it stands over a film: as light as the emblem, and set wide.
+export const TITLE = { stroke: 12, air: 3, gap: 62 };
+export const FILM_TITLE = { stroke: 7, air: 62, gap: 150 };
+
+const word = title(TITLE), TITLE_BOX = [0, 0, n(word.width), 100], EMBLEM_BOX = [4, -8.5, 192, 204];
+const svg = (box, body, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}"${more}>${body}</svg>\n`;
+const NAME = '<title>LAST LIGHT</title>', INK = ' color="#eef2f4"';
+// The page icon: LAST LIGHT's ringed-orbit emblem on a deep cosmos tile (#0d1821).
+const icon = (weight, size) => svg([0, 0, 64, 64], `${NAME}<rect width="64" height="64" rx="14" fill="#0d1821"/><g transform="translate(32 32) scale(${n(size / 200 * 100) / 100}) translate(-100 -100)">${emblem(weight)}</g>`, INK);
+
+export const files = {
+  'assets/brand/title.svg': svg(TITLE_BOX, NAME + word.marks, INK),
+  'assets/brand/emblem.svg': svg(EMBLEM_BOX, NAME + emblem(LIGHT), INK),
+  'assets/brand/emblem-bold.svg': svg(EMBLEM_BOX, NAME + emblem(BOLD), INK),
+  'assets/deep-space.svg': icon(SMALL, 56),
+};
+const symbols = `<!-- brand: written by tools/brand.mjs -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="brand-title" viewBox="${TITLE_BOX.join(' ')}">${word.marks}</symbol>
+  </svg>
+  <!-- /brand -->`;
+const page = html => html.replace(/<!-- brand: [^]*?<!-- \/brand -->/, () => html.includes('\r\n') ? symbols.replace(/\n/g, '\r\n') : symbols);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const html = await readFile(join(ROOT, 'index.html'), 'utf8'), wanted = { ...files, 'index.html': page(html) };
+  if (process.argv.includes('--check')) {
+    const stale = [];
+    for (const [path, text] of Object.entries(wanted)) if ((await readFile(join(ROOT, path), 'utf8').catch(() => '')).replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) stale.push(path);
+    if (stale.length) { console.error('Not what tools/brand.mjs writes: ' + stale.join(', ')); process.exit(1); }
+    console.log('brand files are current');
+  } else {
+    await mkdir(join(ROOT, 'assets/brand'), { recursive: true });
+    for (const [path, text] of Object.entries(wanted)) await writeFile(join(ROOT, path), text);
+    const { chromium } = await import('@playwright/test'), { resolveSystemChromePath } = await import('./browser.js');
+    const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || resolveSystemChromePath(), headless: true, args: ['--disable-gpu'] });
+    // The home-screen icon is large enough for the whole emblem, and the phone rounds its corners.
+    for (const [size, weight, part, square] of [[32, SMALL, 58, false], [180, BOLD, 47, true]]) {
+      const tab = await browser.newPage({ viewport: { width: size, height: size } });
+      await tab.setContent(`<style>body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${icon(weight, part).replace('rx="14"', square ? '' : 'rx="14"')}`);
+      await tab.screenshot({ path: join(ROOT, `assets/deep-space-${size}.png`), omitBackground: !square });
+    }
+    await browser.close();
+    console.log('wrote ' + Object.keys(wanted).join(', ') + ' and the PNG icons');
+  }
+}
